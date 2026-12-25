@@ -38,7 +38,8 @@ type Engine interface {
 	// Embed is the speaker embedding of the voice in an audio file, in the
 	// space of one embedder: the vector `speech embed-speaker <path>
 	// --engine <embedder> --json` prints, unrounded. It fails with
-	// ErrTooShort for a clip too short for the embedder.
+	// ErrTooShort for a clip under 2 seconds for ReDimNet2, or under 0.1
+	// seconds for the others.
 	Embed(ctx context.Context, path string, embedder Embedder) ([]float32, error)
 	// Transcribe turns the speech of an audio file into text, with Qwen3-ASR:
 	// voice activity detection cuts it where people pause, into pieces of

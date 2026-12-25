@@ -168,9 +168,11 @@ final class SpeechEngine: Engine, @unchecked Sendable {
         let segments = try await recognizer.with(id, load: { try await self.loadRecognizer(k, reporter) },
                                                  unload: { $0.unload() }) { r in
             let started = Date()
-            // MLX's errors are thrown here rather than ending the process.
-            let segments = try MLX.withError {
-                try r.transcribe(audio, language: language, context: context.isEmpty ? nil : context, reporter: reporter)
+            // MLX's errors are thrown here rather than ending the process,
+            // after the piece they happened in.
+            let segments = try MLX.withError { errors in
+                try r.transcribe(audio, language: language, context: context.isEmpty ? nil : context,
+                                 reporter: reporter, errors: errors)
             }
             note(String(format: "transcribed %.1f s of audio in %.2f s with %@: %d segments",
                         Double(audio.count) / Double(Self.rate), Date().timeIntervalSince(started), id, segments.count))
@@ -349,7 +351,8 @@ final class Recognizer {
     }
 
     /// StreamingASR.transcribeStream's loop, without partial results.
-    func transcribe(_ samples: [Float], language: String?, context: String?, reporter: Reporter) throws -> [Segment] {
+    func transcribe(_ samples: [Float], language: String?, context: String?, reporter: Reporter,
+                    errors: ErrorBox) throws -> [Segment] {
         let rate = SpeechEngine.rate
         let total = samples.count
         let processor = StreamingVADProcessor(model: vad, config: .sileroDefault)
@@ -368,6 +371,7 @@ final class Recognizer {
                 maxTokens: Self.maxTokens(Double(b - lo) / Double(rate)), language: language, context: context)
             let text = try asr.transcribeCheckingCancellation(
                 audio: Array(samples[lo..<b]), sampleRate: rate, options: options)
+            try errors.check()
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 out.append(Segment(start: Double(a) / Double(rate), end: Double(b) / Double(rate), text: trimmed))

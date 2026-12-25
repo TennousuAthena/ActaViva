@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -286,8 +287,12 @@ func TestLive(t *testing.T) {
 			for i := range got.SpeakerEmbeddings {
 				least = min(least, cosine(got.SpeakerEmbeddings[i], want.SpeakerEmbeddings[i]))
 			}
-			t.Logf("speakers=%d: largest boundary difference %.4f s, least speaker embedding cosine %.6f, same JSON: %v",
-				speakers, worst, least, bytes.Equal(bytes.TrimSpace(raw), bytes.TrimSpace(ref)))
+			// The CLI's keys come in no order: the same JSON is the same values.
+			var a, b any
+			_ = json.Unmarshal(raw, &a)
+			_ = json.Unmarshal(ref, &b)
+			t.Logf("speakers=%d: largest boundary difference %.4f s, least speaker embedding cosine %.6f, the same values as the CLI's: %v",
+				speakers, worst, least, reflect.DeepEqual(a, b))
 			if worst > 0.1 || least < 0.999 {
 				t.Errorf("differs from the CLI: %.4f s, cosine %.6f", worst, least)
 			}

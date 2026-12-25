@@ -230,13 +230,13 @@ final class Downloads: @unchecked Sendable {
         do {
             let root = try HuggingFaceDownloader.getCacheDirectory(for: k.id)
             let dir = Catalog.filesDir(k, root: root)
+            let shown = Throttle()
             let work = Task { [weak self] in
-                var last = -1.0
                 try await HuggingFaceDownloader.downloadWeights(
                     modelId: k.id, to: dir, additionalFiles: k.files,
                     progressHandler: { fraction in
-                        guard fraction - last >= 0.005 || fraction >= 1 else { return }
-                        last = fraction
+                        // Ranges of a file download at once, each telling.
+                        guard shown.next(fraction) else { return }
                         self?.send(Downloading(model: k.id, fraction: fraction, done: false, error: ""))
                         do {
                             try progress?.report(Progress(stage: .fetching, model: k.id, fraction: fraction, seconds: 0))
@@ -273,6 +273,20 @@ final class Downloads: @unchecked Sendable {
         note(String(format: "downloaded %@ (%.0f MB) in %.1f s", k.id,
                     Double(Catalog.bytes(Catalog.dir(k.id))) / 1e6, Date().timeIntervalSince(started)))
         return true
+    }
+}
+
+/// Lets a fraction through once it moved on by half a percent, or is done.
+final class Throttle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = -1.0
+
+    func next(_ fraction: Double) -> Bool {
+        lock.withLock {
+            guard fraction - last >= 0.005 || (fraction >= 1 && last < 1) else { return false }
+            last = fraction
+            return true
+        }
     }
 }
 
