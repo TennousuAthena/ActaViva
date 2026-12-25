@@ -1,0 +1,1213 @@
+package core
+
+// Transcribing a recording through a speech-to-text service: the oMLX app on
+// this Mac (the default) or any OpenAI-compatible one. This is the Go form of
+// the mlx-audio-transcription skill's HTTP backend (scripts/omlx_transcribe.py,
+// as `transcribe.py --backend omlx --no-fallback` or `--backend api` runs it),
+// kept step for step so the same answers make the same files:
+//
+//	silences  ffmpeg's silencedetect, -40 dB for a second, on the 16 kHz samples
+//	chunks    the speech, gaps under 0.6 s merged, padded 0.3 s, 0.6 to 60 s long
+//	requests  a multipart POST per chunk, three tries each, and when the model
+//	          loops, again with a little silence around the chunk
+//	text      repetition loops collapsed, chunks of only fillers dropped, each
+//	          sentence timed by its share of the chunk's characters
+//	files     <stem>.json, .srt, .md and .txt, as the skill writes them
+//
+// Where Python's arithmetic decides a value (round, sum, int), it is done the
+// same way here, so timestamps match to the millisecond.
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The skill's model for oMLX when the settings name none.
+const omlxASRModel = "mlx-community--Qwen3-ASR-1.7B-8bit"
+
+// How the skill finds speech and cuts it (its defaults: silencedetect
+// noise=-40dB:d=1.0, --merge-gap 0.6, --pad 0.3, --chunk-seconds 60,
+// --min-speech 0.6).
+const (
+	// vadQuiet is -40 dB on 16-bit samples as silencedetect rounds it,
+	// int16(0.01 × 32767): a sample is quiet when -327 < x < 327.
+	vadQuiet      = 327
+	vadMinSilence = 1.0
+	vadMergeGap   = 0.6
+	vadPad        = 0.3
+	vadMaxChunk   = 60.0
+	vadMinSpeech  = 0.6
+)
+
+// loopPads are the silences (before, after) a chunk is sent with, tried in
+// turn while the model's answer is a loop.
+var loopPads = [][2]float64{{0, 0}, {0.3, 0.2}, {0.15, 0.2}, {0.45, 0.2}}
+
+// The wait between a chunk's tries (2 s, then 4 s) and the time each try may
+// take, as in the skill; tests shorten them.
+var (
+	asrRetryWait = 2 * time.Second
+	asrTimeout   = 600 * time.Second
+)
+
+var asrClient = &http.Client{}
+
+// Transcript is a transcription as the skill writes it to <stem>.json, what
+// the importer and the merge stage read.
+type Transcript struct {
+	// SourceFile is the audio, an absolute path; the Markdown is titled by
+	// its name.
+	SourceFile string
+	// Engine says who transcribed: "oMLX / <model>" for the skill's backend.
+	Engine string
+	Model  string
+	// Language is the language asked for, "" for auto.
+	Language string
+	// Duration is the audio's length and Speech the part of it sent to the
+	// model, in seconds.
+	Duration float64
+	Speech   float64
+	// Chunks is how many pieces the speech went in.
+	Chunks   int
+	Segments []Segment
+	// Errors are the chunks that failed: "chunk <i>: <reason>".
+	Errors []string
+}
+
+// Segment is a stretch of a transcript, its times in seconds.
+type Segment struct {
+	Start float64
+	End   float64
+	Text  string
+}
+
+// TranscribeFile transcribes wav, 16 kHz mono 16-bit PCM (the prepare stage's
+// audio16k.wav), into outDir as <stem>.json, .srt, .md and .txt, the way the
+// skill's transcribe.py does with the same settings: oMLX by default, checked
+// first and asked with its own key, or else the OpenAI-compatible service a
+// names, with a.APIKey. lang is a language's name or code, or "auto".
+// progress, when set, hears after each chunk.
+//
+// A chunk that still fails after its tries is left out and listed under the
+// transcript's errors, as the skill does. What fails before the requests (no
+// oMLX key, oMLX not healthy, audio it can't read), a cancelled ctx and files
+// that can't be written return an error, the files unwritten.
+func TranscribeFile(ctx context.Context, a ASRSettings, wav, lang, outDir string, progress func(done, total int)) error {
+	j, err := newASRJob(ctx, a)
+	if err != nil {
+		return err
+	}
+	j.language = normalizeLanguage(lang)
+	src := resolvePath(wav)
+	if outDir == "" {
+		outDir = filepath.Join(filepath.Dir(src), "transcripts")
+	}
+	w, err := openWAV(src)
+	if err != nil {
+		return err
+	}
+	defer w.f.Close()
+	duration := w.duration()
+	if duration <= 0 {
+		return fmt.Errorf("%s: could not read duration", filepath.Base(src))
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+	runs, err := w.silences(vadQuiet, int64(math.Round(vadMinSilence*float64(w.rate))))
+	if err != nil {
+		return err
+	}
+	chunks := buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, vadMaxChunk, vadMinSpeech)
+	lengths := make([]float64, len(chunks))
+	for i, c := range chunks {
+		lengths[i] = c[1] - c[0]
+	}
+
+	texts := make([]string, len(chunks))
+	var failed []string
+	for i, c := range chunks {
+		frames, err := w.cut(c[0], c[1])
+		if err != nil {
+			return err
+		}
+		text, err := j.transcribe(ctx, frames, w.rate, estimateMaxTokens(c[1]-c[0]))
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failed = append(failed, fmt.Sprintf("chunk %d: %v", i, err))
+			logf("transcribe: %s chunk %d: %v", filepath.Base(src), i, err)
+		}
+		texts[i] = text
+		if progress != nil {
+			progress(i+1, len(chunks))
+		}
+	}
+
+	return WriteTranscript(outDir, asrStem(src, outDir), Transcript{
+		SourceFile: src, Engine: "oMLX / " + j.model, Model: j.model, Language: j.language,
+		Duration: duration, Speech: pySum(lengths), Chunks: len(chunks),
+		Segments: chunkSegments(chunks, texts), Errors: failed,
+	})
+}
+
+// MARK: - The service
+
+// asrJob is where a transcription's requests go and what they say.
+type asrJob struct {
+	endpoint, key, model, language string
+	// api is an OpenAI-compatible service rather than oMLX: no oMLX key or
+	// max_tokens, ISO language codes, response_format=json.
+	api bool
+}
+
+func newASRJob(ctx context.Context, a ASRSettings) (*asrJob, error) {
+	if a.Provider != "" && a.Provider != "omlx" {
+		return &asrJob{endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: ASRModel(a), api: true}, nil
+	}
+	a.Provider = "omlx"
+	j := &asrJob{endpoint: ASREndpoint(a), model: a.Model}
+	if j.model == "" {
+		j.model = omlxASRModel
+	}
+	var err error
+	if j.key, err = omlxASRKey(); err != nil {
+		return nil, err
+	}
+	if err := omlxHealthy(ctx, j.endpoint); err != nil {
+		return nil, err
+	}
+	return j, nil
+}
+
+// omlxASRKey finds the oMLX app's key as the skill does: OMLX_API_KEY, then
+// auth.api_key in its settings (OMLXSettings, then ~/.config/omlx/settings.json).
+func omlxASRKey() (string, error) {
+	if k := pyTrim(os.Getenv("OMLX_API_KEY")); k != "" {
+		return k, nil
+	}
+	paths := []string{OMLXSettings}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".config", "omlx", "settings.json"))
+	}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var v struct {
+			Auth *struct {
+				APIKey string `json:"api_key"`
+			} `json:"auth"`
+		}
+		if json.Unmarshal(raw, &v) != nil || v.Auth == nil {
+			continue
+		}
+		if k := pyTrim(v.Auth.APIKey); k != "" {
+			return k, nil
+		}
+	}
+	return "", errors.New("no oMLX API key found: start the oMLX app, or set OMLX_API_KEY " +
+		"(the key is kept in ~/.omlx/settings.json under auth.api_key)")
+}
+
+// omlxHealthy asks oMLX's /health whether it is ready, as the skill does
+// before it transcribes anything.
+func omlxHealthy(ctx context.Context, endpoint string) error {
+	base := endpointBase(endpoint)
+	fail := func(why any) error { return fmt.Errorf("oMLX is not healthy at %s: %v", base, why) }
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
+	if err != nil {
+		return fail(err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := asrClient.Do(req)
+	if err != nil {
+		return fail(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fail(fmt.Sprintf("HTTP %d", resp.StatusCode))
+	}
+	var h struct {
+		Status any `json:"status"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&h); err != nil {
+		return fail(err)
+	}
+	if h.Status != "healthy" {
+		return fail("status != healthy")
+	}
+	return nil
+}
+
+// endpointBase turns .../v1/audio/transcriptions into the server's root.
+func endpointBase(endpoint string) string {
+	v := strings.TrimRight(endpoint, "/")
+	for _, suffix := range []string{"/v1/audio/transcriptions", "/v1"} {
+		if strings.HasSuffix(v, suffix) {
+			v = strings.TrimSuffix(v, suffix)
+			break
+		}
+	}
+	return strings.TrimRight(v, "/")
+}
+
+// transcribe sends one chunk, again with silence around it while the answer
+// is a loop (100 characters or more, over half of them repeats the cleanup
+// takes out), and returns the cleaned text of the best answer: one that
+// isn't a loop, else the longest.
+func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens int) (string, error) {
+	best, bestClean, bestLen := "", -1, -1
+	for _, p := range loopPads {
+		raw, err := j.request(ctx, wavBytes(frames, rate, p[0], p[1]), maxTokens)
+		if err != nil {
+			return "", err
+		}
+		cleaned := cleanChunkText(raw)
+		n, m := runeLen(raw), runeLen(cleaned)
+		severe := n >= 100 && float64(m) < 0.5*float64(n)
+		clean := 1
+		if severe {
+			clean = 0
+		}
+		if clean > bestClean || (clean == bestClean && m > bestLen) {
+			best, bestClean, bestLen = cleaned, clean, m
+		}
+		if !severe {
+			break
+		}
+	}
+	return best, nil
+}
+
+// request posts a chunk, three tries in all.
+func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (string, error) {
+	fields := [][2]string{{"model", j.model}}
+	if j.api {
+		fields = append(fields, [2]string{"response_format", "json"})
+		if code := langCodes[j.language]; code != "" {
+			fields = append(fields, [2]string{"language", code})
+		}
+	} else {
+		fields = append(fields, [2]string{"max_tokens", strconv.Itoa(max(64, maxTokens))})
+		if j.language != "" {
+			fields = append(fields, [2]string{"language", j.language})
+		}
+	}
+	var last error
+	for attempt := 1; attempt <= 3; attempt++ {
+		text, err := j.post(ctx, fields, audio)
+		if err == nil {
+			return text, nil
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		last = err
+		if attempt < 3 {
+			sleepCtx(ctx, time.Duration(attempt)*asrRetryWait)
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+		}
+	}
+	return "", fmt.Errorf("transcription request failed: %v", last)
+}
+
+func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte) (string, error) {
+	body, contentType := asrMultipart(fields, audio)
+	ctx, cancel := context.WithTimeout(ctx, asrTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	if j.key != "" {
+		req.Header.Set("Authorization", "Bearer "+j.key)
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := asrClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		who := "oMLX"
+		if j.api {
+			who = "the service"
+		}
+		return "", fmt.Errorf("HTTP %d from %s: %s", resp.StatusCode, who, firstRunes(string(raw), 300))
+	}
+	return transcriptionText(raw)
+}
+
+// transcriptionText is the text of a transcription answer, trimmed.
+func transcriptionText(raw []byte) (string, error) {
+	var payload any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return "", err
+	}
+	obj, ok := payload.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("unexpected answer: %s", firstRunes(string(raw), 100))
+	}
+	text, _ := obj["text"].(string)
+	return pyTrim(text), nil
+}
+
+// asrMultipart is the skill's form: the fields in order, then the chunk as
+// file=chunk.wav.
+func asrMultipart(fields [][2]string, audio []byte) ([]byte, string) {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	boundary := "----omlx-asr-" + hex.EncodeToString(b)
+	var body bytes.Buffer
+	for _, f := range fields {
+		fmt.Fprintf(&body, "--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n", boundary, f[0], f[1])
+	}
+	fmt.Fprintf(&body, "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"chunk.wav\"\r\n"+
+		"Content-Type: audio/wav\r\n\r\n", boundary)
+	body.Write(audio)
+	fmt.Fprintf(&body, "\r\n--%s--\r\n", boundary)
+	return body.Bytes(), "multipart/form-data; boundary=" + boundary
+}
+
+// estimateMaxTokens bounds what the model may write for a chunk, so a loop
+// on music or noise can't run away: 7.5 a second and 60 more, 160 to 2000.
+func estimateMaxTokens(seconds float64) int {
+	return max(160, min(2000, int(seconds*7.5)+60))
+}
+
+var langAliases = map[string]string{
+	"zh": "Chinese", "cn": "Chinese", "chinese": "Chinese", "中文": "Chinese",
+	"粤语": "Cantonese", "cantonese": "Cantonese",
+	"en": "English", "english": "English",
+	"ja": "Japanese", "japanese": "Japanese", "日语": "Japanese",
+	"ko": "Korean", "korean": "Korean", "韩语": "Korean",
+	"de": "German", "german": "German",
+	"es": "Spanish", "spanish": "Spanish",
+	"fr": "French", "french": "French",
+	"it": "Italian", "italian": "Italian",
+	"pt": "Portuguese", "portuguese": "Portuguese",
+	"ru": "Russian", "russian": "Russian",
+}
+
+// langCodes are the ISO 639-1 codes OpenAI-compatible services take.
+var langCodes = map[string]string{
+	"Chinese": "zh", "Cantonese": "zh", "English": "en", "Japanese": "ja", "Korean": "ko", "German": "de",
+	"Spanish": "es", "French": "fr", "Italian": "it", "Portuguese": "pt", "Russian": "ru",
+}
+
+// normalizeLanguage is the language's name as oMLX takes it, "" for auto.
+func normalizeLanguage(v string) string {
+	key := pyTrim(v)
+	low := strings.ToLower(key)
+	switch low {
+	case "", "auto", "自动", "auto-detect", "autodetect":
+		return ""
+	}
+	if name, ok := langAliases[low]; ok {
+		return name
+	}
+	return key
+}
+
+// MARK: - Audio
+
+// wavFile is 16 kHz mono 16-bit PCM, read where it lies.
+type wavFile struct {
+	f      *os.File
+	rate   int
+	offset int64 // where the samples start
+	frames int64
+}
+
+func openWAV(path string) (*wavFile, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	w, err := readWAVHeader(f)
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	return w, nil
+}
+
+func readWAVHeader(f *os.File) (*wavFile, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := st.Size()
+	head := make([]byte, 12)
+	if _, err := f.ReadAt(head, 0); err != nil || string(head[:4]) != "RIFF" || string(head[8:]) != "WAVE" {
+		return nil, errors.New("not a WAV file")
+	}
+	var format, channels, bits uint16
+	var rate uint32
+	haveFmt := false
+	chunk := make([]byte, 8)
+	for pos := int64(12); pos+8 <= size; {
+		if _, err := f.ReadAt(chunk, pos); err != nil {
+			return nil, err
+		}
+		id, n := string(chunk[:4]), int64(binary.LittleEndian.Uint32(chunk[4:]))
+		body := pos + 8
+		switch id {
+		case "fmt ":
+			if n < 16 {
+				return nil, errors.New("bad fmt chunk")
+			}
+			fm := make([]byte, min(n, 40))
+			if _, err := f.ReadAt(fm, body); err != nil {
+				return nil, err
+			}
+			format, channels = binary.LittleEndian.Uint16(fm), binary.LittleEndian.Uint16(fm[2:])
+			rate, bits = binary.LittleEndian.Uint32(fm[4:]), binary.LittleEndian.Uint16(fm[14:])
+			if format == 0xFFFE && len(fm) >= 26 { // WAVE_FORMAT_EXTENSIBLE: the sub-format says
+				format = binary.LittleEndian.Uint16(fm[24:])
+			}
+			haveFmt = true
+		case "data":
+			if !haveFmt {
+				return nil, errors.New("no fmt chunk before the data")
+			}
+			if format != 1 || channels != 1 || bits != 16 || rate != 16000 {
+				return nil, fmt.Errorf("want 16 kHz mono 16-bit PCM, not format %d, %d Hz, %d channels, %d bits",
+					format, rate, channels, bits)
+			}
+			// A header written while streaming may say more than is there.
+			n = min(n, size-body)
+			return &wavFile{f: f, rate: int(rate), offset: body, frames: n / 2}, nil
+		}
+		pos = body + n + n&1
+	}
+	return nil, errors.New("no audio data")
+}
+
+// duration is the length ffprobe reports for the file: its samples, to the
+// microsecond (rounded as libavformat rescales).
+func (w *wavFile) duration() float64 {
+	us := (w.frames*1_000_000 + int64(w.rate)/2) / int64(w.rate)
+	return float64(us) / 1e6
+}
+
+// silences finds what ffmpeg's silencedetect does: runs of at least minRun
+// samples with -quiet < x < quiet, as [first quiet sample, first loud one),
+// the last one ending with the audio.
+func (w *wavFile) silences(quiet int16, minRun int64) ([][2]int64, error) {
+	var out [][2]int64
+	run, start := int64(0), int64(-1)
+	r := io.NewSectionReader(w.f, w.offset, w.frames*2)
+	buf := make([]byte, 64<<10)
+	var i int64
+	for {
+		n, err := io.ReadFull(r, buf)
+		for k := 0; k+1 < n; k += 2 {
+			x := int16(binary.LittleEndian.Uint16(buf[k:]))
+			if x < quiet && x > -quiet {
+				if start < 0 {
+					if run++; run >= minRun {
+						start = i + 1 - minRun
+					}
+				}
+			} else {
+				if start >= 0 {
+					out = append(out, [2]int64{start, i})
+				}
+				run, start = 0, -1
+			}
+			i++
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if start >= 0 {
+		out = append(out, [2]int64{start, i})
+	}
+	return out, nil
+}
+
+// silenceSeconds turns sample runs into the skill's silences: seconds within
+// the audio, rounded to the millisecond.
+func silenceSeconds(runs [][2]int64, rate int, duration float64) [][2]float64 {
+	var out [][2]float64
+	for _, r := range runs {
+		start := math.Max(0, float64(r[0])/float64(rate))
+		end := math.Min(duration, float64(r[1])/float64(rate))
+		if end > start {
+			out = append(out, [2]float64{pyRound(start, 3), pyRound(end, 3)})
+		}
+	}
+	return out
+}
+
+// buildChunks is what lies between the silences, gaps of at most mergeGap
+// joined, padded, those shorter than minSpeech dropped and those longer than
+// maxChunk cut into equal parts; rounded to the millisecond.
+func buildChunks(duration float64, silences [][2]float64, pad, mergeGap, maxChunk, minSpeech float64) [][2]float64 {
+	sorted := append([][2]float64(nil), silences...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i][0] != sorted[j][0] {
+			return sorted[i][0] < sorted[j][0]
+		}
+		return sorted[i][1] < sorted[j][1]
+	})
+	var speech [][2]float64
+	cursor := 0.0
+	for _, s := range sorted {
+		if s[0] > cursor {
+			speech = append(speech, [2]float64{cursor, math.Min(s[0], duration)})
+		}
+		cursor = math.Max(cursor, s[1])
+	}
+	if cursor < duration {
+		speech = append(speech, [2]float64{cursor, duration})
+	}
+
+	var merged [][2]float64
+	for _, s := range speech {
+		if s[1]-s[0] <= 0 {
+			continue
+		}
+		if n := len(merged); n > 0 && s[0]-merged[n-1][1] <= mergeGap {
+			merged[n-1][1] = s[1]
+		} else {
+			merged = append(merged, s)
+		}
+	}
+
+	var padded [][2]float64
+	for _, s := range merged {
+		start, end := math.Max(0, s[0]-pad), math.Min(duration, s[1]+pad)
+		if n := len(padded); n > 0 && start-padded[n-1][1] <= mergeGap {
+			padded[n-1][1] = end
+		} else {
+			padded = append(padded, [2]float64{start, end})
+		}
+	}
+
+	var chunks [][2]float64
+	for _, s := range padded {
+		length := s[1] - s[0]
+		if length < minSpeech {
+			continue
+		}
+		if length <= maxChunk {
+			chunks = append(chunks, s)
+			continue
+		}
+		pieces := max(1, int(math.Ceil(length/maxChunk)))
+		step := length / float64(pieces)
+		for i := 0; i < pieces; i++ {
+			// float64(…) keeps each product rounded on its own, as Python does
+			// (no fused multiply-add).
+			chunks = append(chunks, [2]float64{s[0] + float64(float64(i)*step), s[0] + float64(float64(i+1)*step)})
+		}
+	}
+	for i := range chunks {
+		chunks[i] = [2]float64{pyRound(chunks[i][0], 3), pyRound(chunks[i][1], 3)}
+	}
+	return chunks
+}
+
+// cut is the PCM of a chunk, as the skill's WavCutter takes it: int(start·rate)
+// frames in, int((end−start)·rate) of them, fewer at the end.
+func (w *wavFile) cut(start, end float64) ([]byte, error) {
+	from := max(0, int64(start*float64(w.rate)))
+	n := max(0, int64((end-start)*float64(w.rate)))
+	if from > w.frames {
+		return nil, errors.New("position not in range")
+	}
+	n = min(n, w.frames-from)
+	buf := make([]byte, 2*n)
+	if got, err := w.f.ReadAt(buf, w.offset+2*from); err != nil && !(err == io.EOF && got == len(buf)) {
+		return nil, err
+	}
+	return buf, nil
+}
+
+// wavBytes makes a chunk's WAV file, with head and tail seconds of silence
+// around it.
+func wavBytes(frames []byte, rate int, head, tail float64) []byte {
+	h, t := 2*int(float64(rate)*head), 2*int(float64(rate)*tail)
+	size := h + len(frames) + t
+	out := make([]byte, 44+size)
+	copy(out, "RIFF")
+	binary.LittleEndian.PutUint32(out[4:], uint32(36+size))
+	copy(out[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(out[16:], 16)
+	binary.LittleEndian.PutUint16(out[20:], 1) // PCM
+	binary.LittleEndian.PutUint16(out[22:], 1) // mono
+	binary.LittleEndian.PutUint32(out[24:], uint32(rate))
+	binary.LittleEndian.PutUint32(out[28:], uint32(2*rate))
+	binary.LittleEndian.PutUint16(out[32:], 2)
+	binary.LittleEndian.PutUint16(out[34:], 16)
+	copy(out[36:], "data")
+	binary.LittleEndian.PutUint32(out[40:], uint32(size))
+	copy(out[44+h:], frames)
+	return out
+}
+
+// MARK: - Text
+
+// sentenceEnds end a sentence; so does "." with spaces after it.
+const sentenceEnds = "。！？!?；;"
+
+// splitSentences splits as the skill's (?<=[。！？!?；;])|(?<=\.)\s+ does
+// with Python's re.split, each piece trimmed, empty ones dropped.
+func splitSentences(text string) []string {
+	rs := []rune(text)
+	var pieces []string
+	keep := func(p []rune) {
+		if s := pyTrim(string(p)); s != "" {
+			pieces = append(pieces, s)
+		}
+	}
+	last, from, advance := 0, 0, false
+	for {
+		start, end, ok := nextSentenceBreak(rs, from, advance)
+		if !ok {
+			break
+		}
+		keep(rs[last:start])
+		// After an empty match the next must not be empty at the same place.
+		advance = start == end
+		last, from = end, end
+	}
+	keep(rs[last:])
+	return pieces
+}
+
+func nextSentenceBreak(rs []rune, from int, advance bool) (start, end int, ok bool) {
+	for p := max(from, 1); p <= len(rs); p++ {
+		prev := rs[p-1]
+		if strings.ContainsRune(sentenceEnds, prev) {
+			if !(advance && p == from) {
+				return p, p, true
+			}
+		} else if prev == '.' && p < len(rs) && isPySpace(rs[p]) {
+			e := p
+			for e < len(rs) && isPySpace(rs[e]) {
+				e++
+			}
+			return p, e, true
+		}
+	}
+	return 0, 0, false
+}
+
+// collapseRepetition collapses a sentence, or a run of two to four, said
+// again and again: three times in a row, or twice for a sentence of fifteen
+// characters or more. With three sentences or more the text is put back
+// together from them.
+func collapseRepetition(text string) string {
+	if text == "" {
+		return text
+	}
+	pieces := splitSentences(text)
+	if len(pieces) < 3 {
+		return text
+	}
+	var cleaned []string
+	for i := 0; i < len(pieces); {
+		matched := false
+		for width := 1; width <= 4 && i+width <= len(pieces); width++ {
+			block := pieces[i : i+width]
+			repeats, cursor := 1, i+width
+			for cursor+width <= len(pieces) && equalStrings(pieces[cursor:cursor+width], block) {
+				repeats++
+				cursor += width
+			}
+			threshold := 3
+			if width == 1 && runeLen(block[0]) >= 15 {
+				threshold = 2
+			}
+			if repeats >= threshold {
+				cleaned = append(cleaned, block...)
+				i, matched = cursor, true
+				break
+			}
+		}
+		if !matched {
+			cleaned = append(cleaned, pieces[i])
+			i++
+		}
+	}
+	var b strings.Builder
+	for _, p := range cleaned {
+		if r, _ := utf8.DecodeLastRuneInString(b.String()); b.Len() > 0 && strings.ContainsRune(".!?;:", r) && isPyAlnum(firstRuneOf(p)) {
+			b.WriteByte(' ')
+		}
+		b.WriteString(p)
+	}
+	if out := b.String(); pyTrim(out) != "" {
+		return out
+	}
+	return text
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// collapseInlineLoops collapses a phrase looped within a sentence, such as
+// 这，咱俩，咱俩，咱俩，…: the skill's
+// (?P<unit>[^\s，,、。！？!?；;]{1,20}?)(?:[，,、]?(?P=unit)){7,}, replaced by
+// its unit up to three times over.
+func collapseInlineLoops(text string) string {
+	for range 3 {
+		updated := replaceInlineLoops(text)
+		if updated == text {
+			break
+		}
+		text = updated
+	}
+	return text
+}
+
+func replaceInlineLoops(text string) string {
+	rs := []rune(text)
+	var out []rune
+	last := 0
+	for i := 0; i < len(rs); {
+		unit, end := inlineLoopAt(rs, i)
+		if unit == 0 {
+			i++
+			continue
+		}
+		out = append(out, rs[last:i+unit]...)
+		i, last = end, end
+	}
+	if last == 0 {
+		return text
+	}
+	return string(append(out, rs[last:]...))
+}
+
+// inlineLoopAt matches the inline loop at i, as Python's re would: the
+// shortest unit (1–20 characters) that follows itself seven or more times,
+// each time maybe after a comma; it returns the unit's length and where the
+// repeats end, or 0.
+func inlineLoopAt(rs []rune, i int) (unit, end int) {
+	for n := 1; n <= 20 && i+n <= len(rs); n++ {
+		if c := rs[i+n-1]; isPySpace(c) || strings.ContainsRune("，,、。！？!?；;", c) {
+			return 0, 0
+		}
+		pos, count := i+n, 0
+		for {
+			p := pos
+			if p < len(rs) && strings.ContainsRune("，,、", rs[p]) {
+				p++
+			}
+			if p+n > len(rs) || !equalRunes(rs[p:p+n], rs[i:i+n]) {
+				break
+			}
+			pos, count = p+n, count+1
+		}
+		if count >= 7 {
+			return n, pos
+		}
+	}
+	return 0, 0
+}
+
+func equalRunes(a, b []rune) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanChunkText is the skill's cleanup of a chunk's text.
+func cleanChunkText(raw string) string {
+	return collapseInlineLoops(collapseRepetition(raw))
+}
+
+// isFiller tells a chunk that says nothing but 嗯、啊 and the like.
+func isFiller(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !strings.ContainsRune("嗯啊哦呃唉诶额呀吧呢嘛哈噢喔、，。.?!？！…", r) && !isPySpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// chunkSegments are the chunks' texts as timed sentences: each text cleaned
+// (again, as the skill does), fillers dropped, the same sentence on both
+// sides of a chunk boundary joined, in order of time.
+func chunkSegments(chunks [][2]float64, texts []string) []Segment {
+	var segs []Segment
+	for i, c := range chunks {
+		if texts[i] == "" {
+			continue
+		}
+		cleaned := cleanChunkText(texts[i])
+		if runeLen(cleaned) <= 6 && isFiller(cleaned) {
+			continue
+		}
+		segs = append(segs, sentenceSegments(cleaned, c[0], c[1]-c[0])...)
+	}
+	var out []Segment
+	for _, s := range segs {
+		if n := len(out); n > 0 && out[n-1].Text == s.Text && s.Start-out[n-1].End < 1.0 {
+			out[n-1].End = s.End
+			continue
+		}
+		out = append(out, s)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	return out
+}
+
+// sentenceSegments times a chunk's sentences by their share of its
+// characters, at least 0.4 s each.
+func sentenceSegments(text string, offset, length float64) []Segment {
+	pieces := splitSentences(text)
+	if len(pieces) == 0 {
+		if t := pyTrim(text); t != "" {
+			return []Segment{{offset, offset + length, t}}
+		}
+		return nil
+	}
+	total := 0
+	for _, p := range pieces {
+		total += runeLen(p)
+	}
+	if total == 0 {
+		total = 1
+	}
+	var segs []Segment
+	cursor := offset
+	for _, p := range pieces {
+		span := math.Max(0.4, length*float64(runeLen(p))/float64(total))
+		segs = append(segs, Segment{cursor, math.Min(offset+length, cursor+span), p})
+		cursor += span
+	}
+	return segs
+}
+
+// MARK: - Files
+
+// WriteTranscript writes a transcript into outDir as <stem>.txt, .srt, .md
+// and .json, the skill's four files, the same to the byte.
+func WriteTranscript(outDir, stem string, t Transcript) error {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+	texts := make([]string, len(t.Segments))
+	for i, s := range t.Segments {
+		texts[i] = s.Text
+	}
+	full := pyTrim(strings.Join(texts, "\n"))
+	txt := full
+	if txt != "" {
+		txt += "\n"
+	}
+	for _, f := range []struct{ ext, content string }{
+		{".txt", txt}, {".srt", transcriptSRT(t)}, {".md", transcriptMarkdown(t)}, {".json", transcriptJSON(t, full)},
+	} {
+		if err := os.WriteFile(filepath.Join(outDir, stem+f.ext), []byte(f.content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func transcriptSRT(t Transcript) string {
+	blocks := make([]string, len(t.Segments))
+	for i, s := range t.Segments {
+		blocks[i] = fmt.Sprintf("%d\n%s --> %s\n%s\n", i+1, srtTime(s.Start), srtTime(s.End), s.Text)
+	}
+	return strings.Join(blocks, "\n")
+}
+
+func transcriptMarkdown(t Transcript) string {
+	lines := []string{
+		"# Transcript: " + pyStem(filepath.Base(t.SourceFile)),
+		"",
+		"- source: `" + t.SourceFile + "`",
+		"- engine: `" + t.Engine + "`",
+		"- language: `" + cmp.Or(t.Language, "auto") + "`",
+		"- duration: `" + asrClock(t.Duration) + "`",
+		"",
+		"## Transcript",
+		"",
+	}
+	if len(t.Segments) == 0 {
+		lines = append(lines, "（未检测到语音 / no speech detected）", "")
+	}
+	for _, s := range t.Segments {
+		lines = append(lines, "**["+asrClock(s.Start)+"]** "+s.Text, "")
+	}
+	if len(t.Errors) > 0 {
+		lines = append(lines, "## Errors", "")
+		for _, e := range t.Errors {
+			lines = append(lines, "- "+e)
+		}
+		lines = append(lines, "")
+	}
+	return strings.TrimRightFunc(strings.Join(lines, "\n"), isPySpace) + "\n"
+}
+
+// transcriptJSON is what Python's json.dumps(…, ensure_ascii=False, indent=2)
+// writes for the skill's payload.
+func transcriptJSON(t Transcript, full string) string {
+	var b strings.Builder
+	b.WriteString("{\n")
+	b.WriteString(`  "source_file": ` + pyJSONString(t.SourceFile) + ",\n")
+	b.WriteString(`  "engine": ` + pyJSONString(t.Engine) + ",\n")
+	b.WriteString(`  "model": ` + pyJSONString(t.Model) + ",\n")
+	b.WriteString(`  "language": ` + pyJSONString(cmp.Or(t.Language, "auto")) + ",\n")
+	b.WriteString(`  "duration_sec": ` + pyFloat(pyRound(t.Duration, 3)) + ",\n")
+	speech := pyFloat(pyRound(t.Speech, 3))
+	if t.Chunks == 0 && t.Speech == 0 {
+		speech = "0" // the sum of no chunks is Python's int 0
+	}
+	b.WriteString(`  "speech_sec": ` + speech + ",\n")
+	b.WriteString(`  "chunk_count": ` + strconv.Itoa(t.Chunks) + ",\n")
+	b.WriteString(`  "text": ` + pyJSONString(full) + ",\n")
+	if len(t.Segments) == 0 {
+		b.WriteString(`  "segments": [],` + "\n")
+	} else {
+		b.WriteString(`  "segments": [` + "\n")
+		for i, s := range t.Segments {
+			b.WriteString("    {\n")
+			b.WriteString(`      "start": ` + pyFloat(pyRound(s.Start, 3)) + ",\n")
+			b.WriteString(`      "end": ` + pyFloat(pyRound(s.End, 3)) + ",\n")
+			b.WriteString(`      "text": ` + pyJSONString(s.Text) + "\n")
+			b.WriteString("    }")
+			if i < len(t.Segments)-1 {
+				b.WriteByte(',')
+			}
+			b.WriteByte('\n')
+		}
+		b.WriteString("  ],\n")
+	}
+	if len(t.Errors) == 0 {
+		b.WriteString(`  "errors": []` + "\n")
+	} else {
+		b.WriteString(`  "errors": [` + "\n")
+		for i, e := range t.Errors {
+			b.WriteString("    " + pyJSONString(e))
+			if i < len(t.Errors)-1 {
+				b.WriteByte(',')
+			}
+			b.WriteByte('\n')
+		}
+		b.WriteString("  ]\n")
+	}
+	b.WriteString("}\n")
+	return b.String()
+}
+
+// srtTime is 00:01:02,345, the milliseconds rounded half to even.
+func srtTime(seconds float64) string {
+	ms := max(0, int64(math.RoundToEven(seconds*1000)))
+	return fmt.Sprintf("%02d:%02d:%02d,%03d", ms/3_600_000, ms/60_000%60, ms/1000%60, ms%1000)
+}
+
+// asrClock is the skill's 01:02, or 01:02:03 past the hour.
+func asrClock(seconds float64) string {
+	total := max(0, int(seconds))
+	h, m, s := total/3600, total%3600/60, total%60
+	if h > 0 {
+		return fmt.Sprintf("%02d:%02d:%02d", h, m, s)
+	}
+	return fmt.Sprintf("%02d:%02d", m, s)
+}
+
+// asrStem names a source's files as the skill does: its own stem next to
+// it, elsewhere with anything but word characters, dots and dashes made _.
+func asrStem(src, outDir string) string {
+	stem := pyStem(filepath.Base(src))
+	if resolvePath(outDir) == filepath.Dir(src) {
+		return stem
+	}
+	return safeStem(stem)
+}
+
+// safeStem is the skill's safe_stem: runs of anything but word characters,
+// dots and dashes made _, dots and _ trimmed.
+func safeStem(stem string) string {
+	var b strings.Builder
+	other := false
+	for _, r := range stem {
+		if r == '_' || r == '.' || r == '-' || isPyAlnum(r) {
+			b.WriteRune(r)
+			other = false
+		} else if !other {
+			b.WriteByte('_')
+			other = true
+		}
+	}
+	return cmp.Or(strings.Trim(b.String(), "._"), "transcript")
+}
+
+// pyStem is a file name without its extension, as Python's Path.stem.
+func pyStem(name string) string {
+	if i := strings.LastIndex(name, "."); i > 0 && i < len(name)-1 {
+		return name[:i]
+	}
+	return name
+}
+
+// resolvePath is the absolute path with links resolved, as Path.resolve().
+func resolvePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		return r
+	}
+	return abs
+}
+
+// MARK: - Python's ways with numbers and text
+
+// pyRound is Python's round(x, n): x's exact value rounded half to even.
+func pyRound(x float64, n int) float64 {
+	r, _ := strconv.ParseFloat(strconv.FormatFloat(x, 'f', n, 64), 64)
+	return r
+}
+
+// pySum is Python 3.12's sum() of floats, compensated (Neumaier).
+func pySum(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	f, c := xs[0], 0.0
+	for _, x := range xs[1:] {
+		t := f + x
+		if math.Abs(f) >= math.Abs(x) {
+			c += (f - t) + x
+		} else {
+			c += (x - t) + f
+		}
+		f = t
+	}
+	if c != 0 && !math.IsInf(c, 0) && !math.IsNaN(c) {
+		f += c
+	}
+	return f
+}
+
+// pyFloat is Python's repr of a float, as json.dumps writes it.
+func pyFloat(x float64) string {
+	switch {
+	case math.IsNaN(x):
+		return "NaN"
+	case math.IsInf(x, 1):
+		return "Infinity"
+	case math.IsInf(x, -1):
+		return "-Infinity"
+	}
+	e := strconv.FormatFloat(x, 'e', -1, 64)
+	if exp, _ := strconv.Atoi(e[strings.IndexByte(e, 'e')+1:]); x != 0 && (exp < -4 || exp >= 16) {
+		return e
+	}
+	f := strconv.FormatFloat(x, 'f', -1, 64)
+	if !strings.ContainsAny(f, ".") {
+		f += ".0"
+	}
+	return f
+}
+
+// pyJSONString is a string as json.dumps(…, ensure_ascii=False) writes it.
+func pyJSONString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// isPySpace is Python's str.isspace for one character.
+func isPySpace(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) }
+
+// isPyAlnum is Python's str.isalnum for one character.
+func isPyAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+
+// pyTrim is Python's str.strip().
+func pyTrim(s string) string { return strings.TrimFunc(s, isPySpace) }
+
+// firstRunes is s cut to n characters.
+func firstRunes(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
+}
