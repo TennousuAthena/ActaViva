@@ -141,7 +141,7 @@ function App() {
  * Says what an import did. Files already in the library aren't added again:
  * one such file opens; new ones are shown in the library (toLibrary).
  */
-function afterImport(r: { ids: string[]; new: number }, toLibrary: boolean) {
+function afterImport(r: { ids: string[]; new: number; refused: number }, toLibrary: boolean) {
   if (!r.ids.length) return;
   const known = r.ids.length - r.new;
   if (!r.new) {
@@ -149,7 +149,7 @@ function afterImport(r: { ids: string[]; new: number }, toLibrary: boolean) {
     if (known === 1) nav("#/r/" + r.ids[0]);
     return;
   }
-  toast(`导入了 ${r.new} 个文件${known ? ` · ${known} 个已在录音库里` : ""}`);
+  toast(`导入了 ${r.new} 个文件${known ? ` · ${known} 个已在录音库里` : ""}${r.refused ? ` · ${r.refused} 个要先装 FFmpeg` : ""}`);
   if (toLibrary && !/^#?\/?(\?|$)/.test(location.hash)) nav("#/", { root: true });
 }
 

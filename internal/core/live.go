@@ -11,12 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -142,7 +140,7 @@ func FinishLive(ctx context.Context, dir string, heard map[string]bool) (string,
 // rewrapped; two are added, the microphone and the Mac's sound being
 // different voices, and kept from clipping.
 func mixTracks(ctx context.Context, tracks []string, out string) error {
-	args := []string{"-y", "-v", "error"}
+	args := []string{}
 	for _, t := range tracks {
 		args = append(args, "-i", t)
 	}
@@ -153,29 +151,29 @@ func mixTracks(ctx context.Context, tracks []string, out string) error {
 			"amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.97:level=false",
 			"-ac", "1", "-ar", "48000", "-c:a", "aac", "-b:a", "96k")
 	}
-	args = append(args, "-movflags", "+faststart", out)
-	if _, err := run(ctx, "ffmpeg", args, nil, ""); err != nil {
-		_ = os.Remove(out)
+	args = append(args, "-movflags", "+faststart")
+	if err := convert(ctx, out, func() error { return Media.M4A(ctx, tracks, out, 96) }, args...); err != nil {
 		return fmt.Errorf("录音没合成：%w", err)
 	}
 	return nil
 }
 
-var maxVolumeRe = regexp.MustCompile(`max_volume:\s*(-?[\d.]+|-inf) dB`)
-
 // hasSound says whether a file has more than silence: its loudest sample
-// above -60 dB.
+// above -60 dB. One nothing here reads is taken to have.
 func hasSound(ctx context.Context, path string) bool {
-	var m []string
-	_, err := run(ctx, "ffmpeg", []string{"-hide_banner", "-nostats", "-i", path, "-af", "volumedetect", "-f", "null", "-"},
-		func(line string) {
-			if found := maxVolumeRe.FindStringSubmatch(line); found != nil {
-				m = found
-			}
-		}, "")
-	if err != nil || m == nil {
+	tmp, err := os.CreateTemp("", "actaviva-*.wav")
+	if err != nil {
 		return true
 	}
-	v, err := strconv.ParseFloat(strings.TrimSpace(m[1]), 64)
-	return err == nil && v > -60
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+	if err := toWAV(ctx, path, tmp.Name(), 16000, 0, 0); err != nil {
+		return true
+	}
+	w, err := openWAV(tmp.Name())
+	if err != nil {
+		return true
+	}
+	defer w.f.Close()
+	return float64(loudest(io.NewSectionReader(w.f, w.offset, 2*w.frames))) > 32.768
 }

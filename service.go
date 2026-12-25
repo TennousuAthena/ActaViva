@@ -392,6 +392,8 @@ func (Library) Reprocess(id, from string) error {
 type Imported struct {
 	IDs []string `json:"ids"`
 	New int      `json:"new"`
+	// Refused is how many need FFmpeg, which this computer hasn't.
+	Refused int `json:"refused"`
 }
 
 // Import queues audio and video files, and the media inside folders.
@@ -401,7 +403,7 @@ func (Library) Import(paths []string) (Imported, error) {
 
 func importPaths(paths []string) (Imported, error) {
 	ids := []string{}
-	added := 0
+	added, refused := 0, 0
 	var firstErr error
 	for _, p := range paths {
 		st, err := os.Stat(p)
@@ -428,6 +430,9 @@ func importPaths(paths []string) (Imported, error) {
 				if firstErr == nil {
 					firstErr = err
 				}
+				if errors.Is(err, core.ErrNeedsFFmpeg) {
+					refused++
+				}
 				continue
 			}
 			ids = append(ids, id)
@@ -438,7 +443,7 @@ func importPaths(paths []string) (Imported, error) {
 	if len(ids) == 0 && firstErr != nil {
 		return Imported{IDs: ids}, firstErr
 	}
-	return Imported{IDs: ids, New: added}, nil
+	return Imported{IDs: ids, New: added, Refused: refused}, nil
 }
 
 // ChooseAndImport opens the system's file dialog and queues what was chosen.

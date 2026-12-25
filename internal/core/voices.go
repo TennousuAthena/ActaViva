@@ -22,7 +22,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -406,25 +405,26 @@ func rebuildVoice(vid string) (float64, error) {
 	}
 	defer os.RemoveAll(tmp)
 	share := math.Max(30, maxVoiceSeconds/float64(len(clips)))
-	var list strings.Builder
+	var joined []byte
 	for _, c := range clips {
 		p := clipPath(vid, c.ID)
 		if !isFile(p) {
 			continue
 		}
-		fmt.Fprintf(&list, "file '%s'\n", strings.ReplaceAll(p, "'", `'\''`))
+		take := 0.0
 		if c.Seconds > share {
-			fmt.Fprintf(&list, "outpoint %.2f\n", share)
+			take = share
 		}
+		piece, err := wavSamples(context.Background(), p, take)
+		if err != nil {
+			return 0, fmt.Errorf("拼接声音失败：%w", err)
+		}
+		joined = append(joined, piece...)
 	}
-	listPath := filepath.Join(tmp, "list.txt")
-	if err := os.WriteFile(listPath, []byte(list.String()), 0o600); err != nil {
-		return 0, err
-	}
+	joined = joined[:min(len(joined), 2*16000*int(maxVoiceSeconds))]
 	wav := filepath.Join(tmp, vid+".wav")
-	if out, err := exec.Command("ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listPath,
-		"-t", fmt.Sprintf("%.0f", maxVoiceSeconds), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav).CombinedOutput(); err != nil {
-		return 0, fmt.Errorf("拼接声音失败：%s", truncate(string(out), 200))
+	if err := saveWAV(wav, joined); err != nil {
+		return 0, fmt.Errorf("拼接声音失败：%w", err)
 	}
 	embs := map[string][]float64{}
 	for _, e := range VoiceEngines() {
@@ -516,23 +516,19 @@ func cutTurns(audio string, turns []turn, clip string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	listing := []string{}
+	var joined []byte
 	for i, t := range turns {
 		p := filepath.Join(tmp, fmt.Sprintf("p%d.wav", i))
-		if out, err := exec.Command("ffmpeg", "-y", "-v", "error", "-ss", fmt.Sprintf("%.2f", t.a), "-to", fmt.Sprintf("%.2f", t.b),
-			"-i", audio, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", p).CombinedOutput(); err != nil {
-			return fmt.Errorf("切出声音失败：%s", truncate(string(out), 200))
+		if err := toWAV(context.Background(), audio, p, 16000, t.a, t.b-t.a); err != nil {
+			return fmt.Errorf("切出声音失败：%s", truncate(err.Error(), 200))
 		}
-		listing = append(listing, "file '"+p+"'")
+		piece, err := wavSamples(context.Background(), p, 0)
+		if err != nil {
+			return fmt.Errorf("切出声音失败：%w", err)
+		}
+		joined = append(joined, piece...)
 	}
-	list := filepath.Join(tmp, "list.txt")
-	if err := os.WriteFile(list, []byte(strings.Join(listing, "\n")+"\n"), 0o600); err != nil {
-		return err
-	}
-	if out, err := exec.Command("ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", clip).CombinedOutput(); err != nil {
-		return fmt.Errorf("拼接声音失败：%s", truncate(string(out), 200))
-	}
-	return nil
+	return saveWAV(clip, joined)
 }
 
 // addClip adds a clip to the voice of name (a new voice when they have
@@ -631,9 +627,11 @@ func AddVoiceFromFile(name, path string) (VoiceResult, error) {
 	voiceMu.Lock()
 	defer voiceMu.Unlock()
 	return addClip(name, func(clip string) (Sample, error) {
-		if out, err := exec.Command("ffmpeg", "-y", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "16000",
-			"-t", fmt.Sprintf("%.0f", maxClipSeconds), "-c:a", "pcm_s16le", clip).CombinedOutput(); err != nil {
-			return Sample{}, fmt.Errorf("读不了这个文件：%s", truncate(string(out), 200))
+		if err := toWAV(context.Background(), path, clip, 16000, 0, maxClipSeconds); err != nil {
+			if errors.Is(err, ErrNeedsFFmpeg) || Media != nil && !HasFFmpeg() {
+				return Sample{}, CheckMedia(context.Background(), path)
+			}
+			return Sample{}, fmt.Errorf("读不了这个文件：%s", truncate(err.Error(), 200))
 		}
 		secs := wavSeconds(clip)
 		if secs < minFileSeconds {
@@ -871,13 +869,14 @@ func CheckVoice(vid string) (VoiceCheck, error) {
 		return VoiceCheck{}, err
 	}
 	defer os.RemoveAll(tmp)
-	half := fmt.Sprintf("%.2f", secs/2)
-	a, b := filepath.Join(tmp, "a.wav"), filepath.Join(tmp, "b.wav")
-	if out, err := exec.Command("ffmpeg", "-y", "-v", "error", "-i", wav, "-t", half, a).CombinedOutput(); err != nil {
-		return VoiceCheck{}, fmt.Errorf("切分声音失败：%s", truncate(string(out), 200))
+	all, err := wavSamples(context.Background(), wav, 0)
+	if err != nil {
+		return VoiceCheck{}, fmt.Errorf("切分声音失败：%w", err)
 	}
-	if out, err := exec.Command("ffmpeg", "-y", "-v", "error", "-ss", half, "-i", wav, b).CombinedOutput(); err != nil {
-		return VoiceCheck{}, fmt.Errorf("切分声音失败：%s", truncate(string(out), 200))
+	a, b := filepath.Join(tmp, "a.wav"), filepath.Join(tmp, "b.wav")
+	half := len(all) / 4 * 2
+	if err := errors.Join(saveWAV(a, all[:half]), saveWAV(b, all[half:])); err != nil {
+		return VoiceCheck{}, fmt.Errorf("切分声音失败：%w", err)
 	}
 	ea, err := EmbedSpeaker(context.Background(), a, "coreml")
 	if err != nil {

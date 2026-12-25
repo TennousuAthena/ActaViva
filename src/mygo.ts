@@ -196,6 +196,8 @@ export interface HitRec {
 export interface Imported {
   ids: string[];
   new: number;
+  /** Refused is how many need FFmpeg, which this computer hasn't. */
+  refused: number;
 }
 
 export interface Insight {

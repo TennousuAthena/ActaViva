@@ -89,7 +89,7 @@ func IdentifySpeakers(ctx context.Context, wav string, segs []segment, voiceprin
 			out[key] = SpeakerMatch{Reason: "insufficient speech"}
 			continue
 		}
-		clip, err := speakerAudio(ctx, wav, turns, sp, tmp)
+		clip, err := speakerAudio(wav, turns, sp, tmp)
 		if err != nil {
 			return nil, err
 		}
@@ -283,33 +283,24 @@ func longestTurns(turns []segment) ([]segment, float64) {
 }
 
 // speakerAudio cuts a voice's turns out of wav and joins them into one clip,
-// with the script's ffmpeg commands: cut from and to the hundredth of a
-// second, copying, so each piece starts and ends on ffmpeg's packets of the
-// wav (up to 1024 samples late). Slicing the wav here instead would have to
-// do the same to embed the same audio.
-func speakerAudio(ctx context.Context, wav string, turns []segment, speaker int, dir string) (string, error) {
-	var list strings.Builder
-	for i, t := range turns {
-		part := filepath.Join(dir, fmt.Sprintf("sp%d_%d.wav", speaker, i))
-		if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-i", wav,
-			"-ss", fmt.Sprintf("%.2f", t.Start), "-to", fmt.Sprintf("%.2f", t.End), "-c", "copy", part}, nil, ""); err != nil {
-			if ctx.Err() != nil {
-				return "", ctx.Err()
-			}
+// each piece starting and ending where the script's ffmpeg cut it (see
+// cutPackets), so the same audio is embedded.
+func speakerAudio(wav string, turns []segment, speaker int, dir string) (string, error) {
+	w, err := openWAV(wav)
+	if err != nil {
+		return "", fmt.Errorf("切出声音失败：%w", err)
+	}
+	defer w.f.Close()
+	var joined []byte
+	for _, t := range turns {
+		piece, err := w.cutPackets(t.Start, t.End)
+		if err != nil {
 			return "", fmt.Errorf("切出声音失败：%w", err)
 		}
-		fmt.Fprintf(&list, "file '%s'\n", strings.ReplaceAll(part, "'", `'\''`))
-	}
-	listPath := filepath.Join(dir, fmt.Sprintf("sp%d.txt", speaker))
-	if err := os.WriteFile(listPath, []byte(list.String()), 0o600); err != nil {
-		return "", err
+		joined = append(joined, piece...)
 	}
 	clip := filepath.Join(dir, fmt.Sprintf("sp%d_combo.wav", speaker))
-	if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listPath,
-		"-c", "copy", clip}, nil, ""); err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
+	if err := saveWAV(clip, joined); err != nil {
 		return "", fmt.Errorf("拼接声音失败：%w", err)
 	}
 	return clip, nil

@@ -92,6 +92,7 @@ func main() {
 			mygo.App.Quit()
 			return
 		}
+		startMedia()
 		startSpeech()
 		core.OnChange = recordingChanged
 		core.OnReady = notifyReady

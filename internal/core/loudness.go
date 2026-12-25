@@ -6,11 +6,11 @@ package core
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"sort"
 )
 
@@ -32,15 +32,21 @@ func Loudness(src, cache string) ([]byte, error) {
 		}
 	}
 	const rate = 8000
-	cmd := exec.Command("ffmpeg", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", fmt.Sprint(rate), "-f", "s16le", "-")
-	out, err := cmd.StdoutPipe()
+	tmp, err := os.CreateTemp("", "actaviva-*.wav")
 	if err != nil {
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("读不了音频：%v", err)
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+	if err := toWAV(context.Background(), src, tmp.Name(), rate, 0, 0); err != nil {
+		return nil, fmt.Errorf("读不了音频：%w", err)
 	}
-	r := bufio.NewReaderSize(out, 1<<16)
+	w, err := openPCM(tmp.Name())
+	if err != nil {
+		return nil, fmt.Errorf("读不了音频：%w", err)
+	}
+	defer w.f.Close()
+	r := bufio.NewReaderSize(io.NewSectionReader(w.f, w.offset, 2*w.frames), 1<<16)
 	win := make([]byte, 2*rate/LoudRate)
 	rms := []float64{}
 	for {
@@ -56,9 +62,6 @@ func Loudness(src, cache string) ([]byte, error) {
 		if err != nil {
 			break
 		}
-	}
-	if err := cmd.Wait(); err != nil {
-		return nil, fmt.Errorf("读不了音频：%v", err)
 	}
 	levels := scaleLoud(rms)
 	if cache != "" {

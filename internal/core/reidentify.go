@@ -224,8 +224,7 @@ func Reidentify(ctx context.Context, rec *Recording) (int, error) {
 	}
 	defer os.RemoveAll(tmp)
 	wav := filepath.Join(tmp, "audio16k.wav")
-	if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-i", audio, "-vn", "-ac", "1", "-ar", "16000",
-		"-c:a", "pcm_s16le", wav}, nil, ""); err != nil {
+	if err := toWAV(ctx, audio, wav, 16000, 0, 0); err != nil {
 		return 0, err
 	}
 	lines := GetLines(rec.ID)

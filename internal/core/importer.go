@@ -1,11 +1,11 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -19,42 +19,11 @@ var importedStages = map[string]string{"transcribe": "imported", "diarize": "imp
 func localISO(t time.Time) string { return t.Local().Format("2006-01-02T15:04:05-07:00") }
 
 // ProbeDuration is a media file's length in seconds, or 0.
-func ProbeDuration(path string) float64 {
-	out, err := exec.Command("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path).Output()
-	if err != nil {
-		return 0
-	}
-	f, _ := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
-	return f
-}
+func ProbeDuration(path string) float64 { return mediaInfo(path).Seconds }
 
 func creationTime(path string) (time.Time, bool) {
-	out, err := exec.Command("ffprobe", "-v", "error", "-show_entries",
-		"format_tags=creation_time,com.apple.quicktime.creationdate", "-of", "json", path).Output()
-	if err != nil {
-		return time.Time{}, false
-	}
-	var v struct {
-		Format struct {
-			Tags map[string]string `json:"tags"`
-		} `json:"format"`
-	}
-	if json.Unmarshal(out, &v) != nil {
-		return time.Time{}, false
-	}
-	raw := v.Format.Tags["com.apple.quicktime.creationdate"]
-	if raw == "" {
-		raw = v.Format.Tags["creation_time"]
-	}
-	if raw == "" {
-		return time.Time{}, false
-	}
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05-0700", "2006-01-02 15:04:05"} {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
+	t := mediaInfo(path).Created
+	return t, !t.IsZero()
 }
 
 // RecordingStart is when a recording started. Recorders disagree on what the
@@ -163,6 +132,10 @@ func AddMedia(path, kind, title string, copyIn bool, numSpeakers int) (string, e
 		if r, _ := DB.Q1("SELECT id FROM recordings WHERE source_path=?", abs); r != nil {
 			return r.S("id"), nil
 		}
+	}
+	// Said now, not when its turn comes.
+	if err := CheckMedia(context.Background(), abs); err != nil {
+		return "", err
 	}
 	if kind == "" || (kind != "auto" && KindName(kind) == "") {
 		kind = "auto"

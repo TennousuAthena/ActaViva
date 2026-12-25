@@ -56,7 +56,11 @@ func runCLI(args []string) (bool, int) {
 		return true, 1
 	}
 	defer core.Close()
-	if args[0] == "process" || args[0] == "reprocess" {
+	switch args[0] {
+	case "import", "mcp":
+		startMedia()
+	case "process", "reprocess":
+		startMedia()
 		startSpeech()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

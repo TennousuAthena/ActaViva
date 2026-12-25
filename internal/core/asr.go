@@ -440,7 +440,7 @@ func normalizeLanguage(v string) string {
 
 // MARK: - Audio
 
-// wavFile is 16 kHz mono 16-bit PCM, read where it lies.
+// wavFile is mono 16-bit PCM, read where it lies.
 type wavFile struct {
 	f      *os.File
 	rate   int
@@ -449,6 +449,16 @@ type wavFile struct {
 }
 
 func openWAV(path string) (*wavFile, error) {
+	w, err := openPCM(path)
+	if err == nil && w.rate != 16000 {
+		w.f.Close()
+		return nil, fmt.Errorf("%s: want 16 kHz, not %d Hz", filepath.Base(path), w.rate)
+	}
+	return w, err
+}
+
+// openPCM opens a mono 16-bit PCM WAV of any rate.
+func openPCM(path string) (*wavFile, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -500,8 +510,8 @@ func readWAVHeader(f *os.File) (*wavFile, error) {
 			if !haveFmt {
 				return nil, errors.New("no fmt chunk before the data")
 			}
-			if format != 1 || channels != 1 || bits != 16 || rate != 16000 {
-				return nil, fmt.Errorf("want 16 kHz mono 16-bit PCM, not format %d, %d Hz, %d channels, %d bits",
+			if format != 1 || channels != 1 || bits != 16 || rate == 0 {
+				return nil, fmt.Errorf("want mono 16-bit PCM, not format %d, %d Hz, %d channels, %d bits",
 					format, rate, channels, bits)
 			}
 			// A header written while streaming may say more than is there.

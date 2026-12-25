@@ -226,8 +226,7 @@ func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (
 	audio := filepath.Join(RecDir(rec.ID), "audio.m4a")
 	if !isFile(audio) {
 		progress(0.1)
-		if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-i", src, "-vn", "-ac", "1", "-c:a", "aac",
-			"-b:a", "64k", "-movflags", "+faststart", audio}, nil, ""); err != nil {
+		if err := toM4A(ctx, src, audio, 64); err != nil {
 			return "", err
 		}
 	}
@@ -236,8 +235,7 @@ func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (
 		wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
 		if !isFile(wav) {
 			progress(0.6)
-			if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
-				"-c:a", "pcm_s16le", wav}, nil, ""); err != nil {
+			if err := toWAV(ctx, src, wav, 16000, 0, 0); err != nil {
 				return "", err
 			}
 		}
@@ -262,8 +260,7 @@ func wav16k(ctx context.Context, rec *Recording) (string, error) {
 	if !isFile(src) {
 		return "", &stageError{"找不到这条录音的音频"}
 	}
-	if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
-		"-c:a", "pcm_s16le", wav}, nil, ""); err != nil {
+	if err := toWAV(ctx, src, wav, 16000, 0, 0); err != nil {
 		return "", err
 	}
 	return wav, nil
@@ -346,14 +343,12 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 		return 0, "", err
 	}
 	defer os.RemoveAll(tmp)
-	aiff, wav := filepath.Join(tmp, "test.aiff"), filepath.Join(tmp, "test.wav")
-	if exec.CommandContext(ctx, "say", "-v", "Tingting", "-o", aiff, "你好，这是记得的转写测试。").Run() != nil {
-		if err := exec.CommandContext(ctx, "say", "-o", aiff, "Hello, this is a transcription test.").Run(); err != nil {
-			return 0, "", fmt.Errorf("没法生成测试录音")
-		}
+	wav := filepath.Join(tmp, "test.wav")
+	say := func(args ...string) error {
+		return exec.CommandContext(ctx, "say", append([]string{"-o", wav, "--data-format=LEI16@16000"}, args...)...).Run()
 	}
-	if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-i", aiff, "-ac", "1", "-ar", "16000", wav}, nil, ""); err != nil {
-		return 0, "", err
+	if say("-v", "Tingting", "你好，这是记得的转写测试。") != nil && say("Hello, this is a transcription test.") != nil {
+		return 0, "", fmt.Errorf("没法生成测试录音")
 	}
 	start := time.Now()
 	if a.Provider == "builtin" {
@@ -937,6 +932,7 @@ func failureText(st string, err error) string {
 }
 
 func (p *Pipeline) watch() {
+	refused := map[string]string{}
 	for {
 		s := LoadSettings()
 		folders := []string{InboxDir()}
@@ -970,9 +966,18 @@ func (p *Pipeline) watch() {
 						continue
 					}
 				}
+				// A file nothing here reads isn't tried again until it changes
+				// or the app restarts.
+				stamp := info.ModTime().String()
+				if refused[path] == stamp {
+					continue
+				}
 				if id, err := AddMedia(path, "auto", "", inbox, 0); err == nil {
 					logf("watch: queued %s as %s", name, id)
 					p.Kick()
+				} else {
+					refused[path] = stamp
+					logf("watch: %s: %v", name, err)
 				}
 			}
 		}
