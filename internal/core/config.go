@@ -17,10 +17,9 @@ import (
 	"testing"
 )
 
-// Paths of the library and of the machine-wide transcription skill it uses.
+// Paths of the library, its voiceprints, and the tools it runs.
 var (
 	Home          string
-	SkillDir      string
 	SpeechBin     string
 	VoiceprintDir string
 	OMLXSettings  string
@@ -35,7 +34,6 @@ var MediaExts = map[string]bool{
 
 func init() {
 	home, _ := os.UserHomeDir()
-	SkillDir = filepath.Join(home, ".agents/skills/mlx-audio-transcription")
 	SpeechBin = filepath.Join(home, ".agents/tools/speech-swift/.build/release/speech")
 	OMLXSettings = filepath.Join(home, ".omlx/settings.json")
 	Home = os.Getenv("ACTAVIVA_HOME")

@@ -127,11 +127,6 @@ func run(ctx context.Context, name string, argv []string, onLine func(string), s
 	return stdout.String(), nil
 }
 
-func skillPython(ctx context.Context, script string, argv []string, onLine func(string), env ...string) (string, error) {
-	full := append([]string{"run", "--project", SkillDir, "python", filepath.Join(SkillDir, "scripts", script)}, argv...)
-	return run(ctx, "uv", full, onLine, "", env...)
-}
-
 // MARK: - Finding moved files
 
 var searchRoots = []string{"Downloads", "Documents", "Desktop", "Movies", "Music"}
@@ -291,28 +286,32 @@ func ensureOMLX(ctx context.Context) error {
 	return &waiting{"oMLX 没开，开了就继续"}
 }
 
-var chunksRe = regexp.MustCompile(`(\d+)/(\d+) chunks`)
-
-// transcribeArgs are the skill's arguments for the transcription settings.
-// oMLX goes its own way; anything else is the skill's OpenAI-compatible
-// backend, its key in the environment rather than the arguments.
-func transcribeArgs(a ASRSettings, wav, lang, out string) (argv, env []string) {
-	argv = []string{wav, "--language", lang, "-o", out, "--formats", "json,srt,md,txt"}
-	if a.Provider == "omlx" {
-		argv = append(argv, "--backend", "omlx", "--no-fallback")
-		if ep := ASREndpoint(a); ep != defaultASRBase+"/audio/transcriptions" {
-			argv = append(argv, "--endpoint", ep)
-		}
-		if a.Model != "" {
-			argv = append(argv, "-m", a.Model)
-		}
-		return argv, nil
+// failedTranscript is an error when every chunk of a transcription failed:
+// TranscribeFile lists failed chunks and goes on, as the skill did.
+func failedTranscript(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return &stageError{"转写没有产出结果"}
 	}
-	argv = append(argv, "--backend", "api", "--endpoint", ASREndpoint(a), "-m", ASRModel(a))
-	if a.APIKey != "" {
-		env = []string{"ASR_API_KEY=" + a.APIKey}
+	var t struct {
+		Segments []struct {
+			Text string `json:"text"`
+		} `json:"segments"`
+		Errors []string `json:"errors"`
 	}
-	return argv, env
+	if json.Unmarshal(raw, &t) != nil || len(t.Errors) == 0 {
+		return nil
+	}
+	for _, seg := range t.Segments {
+		if strings.TrimSpace(seg.Text) != "" {
+			return nil
+		}
+	}
+	msg := t.Errors[0]
+	if i := strings.Index(msg, ": "); strings.HasPrefix(msg, "chunk ") && i > 0 {
+		msg = msg[i+2:]
+	}
+	return &stageError{"转写没成：" + msg}
 }
 
 // TestASR transcribes a short spoken clip with the given settings: the whole
@@ -332,9 +331,11 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 	if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-i", aiff, "-ac", "1", "-ar", "16000", wav}, nil, ""); err != nil {
 		return 0, "", err
 	}
-	argv, env := transcribeArgs(a, wav, "Chinese", tmp)
 	start := time.Now()
-	if _, err := skillPython(ctx, "transcribe.py", argv, nil, env...); err != nil {
+	if err := TranscribeFile(ctx, a, wav, "Chinese", tmp, nil); err != nil {
+		return 0, "", err
+	}
+	if err := failedTranscript(filepath.Join(tmp, "test.json")); err != nil {
 		return 0, "", err
 	}
 	text, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
@@ -358,24 +359,19 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 	if lang == "" {
 		lang = "Chinese"
 	}
-	argv, env := transcribeArgs(a, wav, lang, out)
 	if !ASRLocal(a) {
 		logf("%s: transcribing with %s (uploads the audio)", rec.ID, ASRName(a))
 	}
-	_, err := skillPython(ctx, "transcribe.py", argv, func(line string) {
-		if m := chunksRe.FindStringSubmatch(line); m != nil {
-			a, _ := strconv.Atoi(m[1])
-			b, _ := strconv.Atoi(m[2])
-			if b > 0 {
-				progress(float64(a) / float64(b))
-			}
+	err := TranscribeFile(ctx, a, wav, lang, out, func(done, total int) {
+		if total > 0 {
+			progress(float64(done) / float64(total))
 		}
-	}, env...)
+	})
 	if err != nil {
 		return "", err
 	}
-	if !isFile(filepath.Join(out, "audio16k.json")) {
-		return "", &stageError{"转写没有产出结果"}
+	if err := failedTranscript(filepath.Join(out, "audio16k.json")); err != nil {
+		return "", err
 	}
 	return "done", nil
 }
@@ -423,8 +419,12 @@ func stageIdentify(ctx context.Context, rec *Recording, progress func(float64)) 
 	if rec.Stages["diarize"] != "done" || !isFile(diar) || len(VoiceIDs()) == 0 {
 		return "skipped", nil
 	}
+	raw, err := os.ReadFile(diar)
+	if err != nil {
+		return "skipped", nil
+	}
 	wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
-	out, err := skillPython(ctx, "identify_speakers.py", []string{wav, diar, "--voiceprint-dir", VoiceprintDir}, nil)
+	result, err := IdentifySpeakers(ctx, wav, segmentsOf(raw), VoiceprintDir, EmbedSpeaker)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", err
@@ -432,21 +432,14 @@ func stageIdentify(ctx context.Context, rec *Recording, progress func(float64)) 
 		logf("%s: voiceprint identification failed: %v", rec.ID, err)
 		return "skipped", nil
 	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	result := map[string]any{}
-	if len(lines) == 0 || json.Unmarshal([]byte(lines[len(lines)-1]), &result) != nil {
-		return "skipped", nil
-	}
 	speakers := map[string]string{}
 	for k, v := range rec.Speakers {
 		speakers[k] = v
 	}
-	for sp, v := range result {
-		if m, ok := v.(map[string]any); ok {
-			if name, _ := m["name"].(string); name != "" {
-				if _, set := speakers[sp]; !set {
-					speakers[sp] = VoiceName(name)
-				}
+	for sp, m := range result {
+		if m.Name != nil && *m.Name != "" {
+			if _, set := speakers[sp]; !set {
+				speakers[sp] = VoiceName(*m.Name)
 			}
 		}
 	}
@@ -459,34 +452,34 @@ func stageMerge(ctx context.Context, rec *Recording, progress func(float64)) (st
 	}
 	asr := filepath.Join(RecDir(rec.ID), "asr", "audio16k.json")
 	diar := filepath.Join(RecDir(rec.ID), "diarization.json")
-	var raw []byte
-	if rec.Stages["diarize"] == "done" && isFile(diar) {
-		if _, err := skillPython(ctx, "merge_diarize.py", []string{asr, diar, "-o", filepath.Dir(asr)}, nil); err == nil {
-			raw, _ = os.ReadFile(filepath.Join(filepath.Dir(asr), "audio16k.speakers.json"))
-		} else if ctx.Err() != nil {
-			return "", err
-		} else {
-			logf("%s: merge failed, keeping one voice: %v", rec.ID, err)
-		}
-	}
-	if raw == nil {
-		var err error
-		if raw, err = os.ReadFile(asr); err != nil {
-			return "", err
-		}
+	raw, err := os.ReadFile(asr)
+	if err != nil {
+		return "", err
 	}
 	var t transcriptFile
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return "", err
 	}
-	lines := []Line{}
+	// Every segment, empty ones too: the speaker before carries over them.
+	all := make([]Line, 0, len(t.Segments))
 	for _, s := range t.Segments {
-		if text := strings.TrimSpace(s.Text); text != "" {
-			sp := -1
-			if s.Speaker != nil {
-				sp = *s.Speaker
+		sp := -1
+		if s.Speaker != nil {
+			sp = *s.Speaker
+		}
+		all = append(all, Line{Start: s.Start, End: s.End, Speaker: sp, Conf: s.SpeakerConf, Text: strings.TrimSpace(s.Text)})
+	}
+	if rec.Stages["diarize"] == "done" && isFile(diar) {
+		if d, err := os.ReadFile(diar); err == nil {
+			if segs := segmentsOf(d); len(segs) > 0 {
+				all = MergeSpeakers(all, segs)
 			}
-			lines = append(lines, Line{Start: s.Start, End: s.End, Speaker: sp, Conf: s.SpeakerConf, Text: text})
+		}
+	}
+	lines := []Line{}
+	for _, l := range all {
+		if l.Text != "" {
+			lines = append(lines, l)
 		}
 	}
 	if len(lines) == 0 {

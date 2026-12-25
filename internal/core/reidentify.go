@@ -230,6 +230,7 @@ func Reidentify(ctx context.Context, rec *Recording) (int, error) {
 	}
 	lines := GetLines(rec.ID)
 	diar := filepath.Join(RecDir(rec.ID), "diarization.json")
+	var segs []segment
 	if !hasVoices(lines) {
 		if !isFile(diar) {
 			if _, err := run(ctx, SpeechBin, []string{"diarize", wav, "--engine", "community1", "--json"}, nil, diar); err != nil {
@@ -238,28 +239,26 @@ func Reidentify(ctx context.Context, rec *Recording) (int, error) {
 			}
 		}
 		raw, _ := os.ReadFile(diar)
-		segs := segmentsOf(raw)
-		if len(segs) == 0 {
+		if segs = segmentsOf(raw); len(segs) == 0 {
 			return 0, nil
 		}
 		if err := SetLineSpeakers(rec.ID, assignSpeakers(lines, segs)); err != nil {
 			return 0, err
 		}
 		MarkStage(rec.ID, "diarize", "done")
-	} else if !isFile(diar) {
-		raw, _ := json.Marshal(map[string]any{"segments": segmentsFromLines(lines)})
-		diar = filepath.Join(tmp, "diarization.json")
-		if err := os.WriteFile(diar, raw, 0o600); err != nil {
-			return 0, err
-		}
+	} else if isFile(diar) {
+		raw, _ := os.ReadFile(diar)
+		segs = segmentsOf(raw)
+	} else {
+		segs = segmentsFromLines(lines)
 	}
-	out, err := skillPython(ctx, "identify_speakers.py", []string{wav, diar, "--voiceprint-dir", VoiceprintDir}, nil)
+	matches, err := IdentifySpeakers(ctx, wav, segs, VoiceprintDir, EmbedSpeaker)
 	if err != nil {
 		return 0, err
 	}
-	rows := strings.Split(strings.TrimSpace(out), "\n")
+	// The rules below edit each voice's result as JSON does.
 	result := map[string]any{}
-	if len(rows) == 0 || json.Unmarshal([]byte(rows[len(rows)-1]), &result) != nil {
+	if raw, err := json.Marshal(matches); err != nil || json.Unmarshal(raw, &result) != nil {
 		return 0, errors.New("认人的结果读不出来")
 	}
 	rec = GetRec(rec.ID)

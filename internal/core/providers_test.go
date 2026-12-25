@@ -100,10 +100,6 @@ func TestASREndpoints(t *testing.T) {
 	if m := ASRModel(ASRSettings{Provider: "groq"}); m != "whisper-large-v3-turbo" {
 		t.Errorf("default Groq model = %q", m)
 	}
-	argv, env := transcribeArgs(ASRSettings{Provider: "groq", APIKey: "gsk_test"}, "a.wav", "Chinese", "out")
-	if strings.Contains(strings.Join(argv, " "), "gsk_test") || len(env) != 1 || env[0] != "ASR_API_KEY=gsk_test" {
-		t.Errorf("the key must travel in the environment only: argv=%v env=%v", argv, env)
-	}
 }
 
 func TestDropRefused(t *testing.T) {

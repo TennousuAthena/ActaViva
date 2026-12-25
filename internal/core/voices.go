@@ -14,6 +14,7 @@ package core
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -290,6 +291,13 @@ func cosine(a, b []float64) float64 {
 		return 0
 	}
 	return dot / math.Sqrt(na*nb)
+}
+
+// EmbedSpeaker is the speaker embedding of an audio file in one engine's
+// space, as the speech engine works it out. The app points it at its
+// native module; until then it is the speech CLI.
+var EmbedSpeaker = func(ctx context.Context, wav, engine string) ([]float64, error) {
+	return embed(wav, engine)
 }
 
 // embed is the speaker embedding of an audio file in one engine's space.
