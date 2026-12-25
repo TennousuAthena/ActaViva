@@ -151,6 +151,7 @@ func runCLI(args []string) (bool, int) {
 			return true, 2
 		}
 		n, _ := strconv.Atoi(flags["speakers"])
+		added := 0
 		for _, p := range pos {
 			files := []string{p}
 			if st, err := os.Stat(p); err == nil && st.IsDir() {
@@ -169,7 +170,11 @@ func runCLI(args []string) (bool, int) {
 					continue
 				}
 				fmt.Printf("%s  %s\n", id, filepath.Base(f))
+				added++
 			}
+		}
+		if added == 0 {
+			return true, 1
 		}
 		fmt.Println("已加入队列；「记得」开着时会自动处理（或者运行 actaviva process）")
 	case "import-transcripts":
