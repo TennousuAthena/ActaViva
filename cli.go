@@ -1,0 +1,263 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"actaviva/internal/core"
+)
+
+const usage = `记得：本机 AI 录音纪要库
+
+用法：actaviva <命令> [参数]
+
+  list [--limit N]                    最近的录音
+  search <关键词> [--json]             搜原话、听错的写法和同音字
+  find <描述>                          按描述找录音（AI）
+  show <id> [--transcript] [--json]    看一条录音的纪要（和原文）
+  ask <问题> [--rec <id>]              问整个库，或一条录音
+  todos [--all]                       待办
+  import <文件或文件夹…> [--kind K] [--speakers N]
+  import-transcripts <文件夹>          导入 mlx-audio-transcription 已有的转写
+  reprocess <id> [--from notes|transcribe|…]
+  process                             在终端里把队列跑完（「记得」没开时用）
+  mcp                                 给 agent 用的 MCP 服务（stdio）
+
+不带命令运行时打开桌面窗口。录音库：` + "%s\n"
+
+var cliCommands = map[string]bool{"list": true, "search": true, "find": true, "show": true, "ask": true, "todos": true,
+	"import": true, "import-transcripts": true, "reprocess": true, "process": true, "mcp": true, "help": true,
+	"-h": true, "--help": true, "version": true}
+
+// runCLI runs a command when args start with one; otherwise the app opens.
+func runCLI(args []string) (bool, int) {
+	cmd := args[0]
+	if !cliCommands[cmd] {
+		return false, 0
+	}
+	if cmd == "help" || cmd == "-h" || cmd == "--help" {
+		fmt.Printf(usage, core.Home)
+		return true, 0
+	}
+	if cmd == "version" {
+		fmt.Println("actaviva 0.2.0")
+		return true, 0
+	}
+	pos, flags := splitArgs(args[1:])
+	if err := core.Open(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return true, 1
+	}
+	defer core.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	fail := func(err error) (bool, int) {
+		fmt.Fprintln(os.Stderr, "出错了：", err)
+		return true, 1
+	}
+	need := func(n int) bool {
+		if len(pos) < n {
+			fmt.Printf(usage, core.Home)
+			return false
+		}
+		return true
+	}
+	switch cmd {
+	case "mcp":
+		if err := core.ServeMCP(ctx, os.Stdin, os.Stdout); err != nil {
+			return fail(err)
+		}
+	case "list":
+		limit := 30
+		if v, err := strconv.Atoi(flags["limit"]); err == nil && v > 0 {
+			limit = v
+		}
+		for i, r := range core.AllRecs("ORDER BY recorded_at DESC") {
+			if i >= limit {
+				break
+			}
+			fmt.Printf("%s  %-16.16s  %3dmin  %-9s %-10s %s\n", r.ID, r.RecordedAt, int(r.Duration)/60, r.Kind, r.Status, r.Title)
+		}
+	case "search":
+		if !need(1) {
+			return true, 2
+		}
+		res := core.Search(strings.Join(pos, " "), nil, 0)
+		if _, ok := flags["json"]; ok {
+			printJSON(res)
+		} else {
+			fmt.Println(core.FormatSearch(res))
+		}
+	case "find":
+		if !need(1) {
+			return true, 2
+		}
+		r, err := core.Find(ctx, strings.Join(pos, " "))
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(core.FormatFind(r))
+	case "show":
+		if !need(1) {
+			return true, 2
+		}
+		rec := core.GetRec(pos[0])
+		if rec == nil {
+			return fail(fmt.Errorf("没有 id 为 %s 的录音", pos[0]))
+		}
+		if _, ok := flags["json"]; ok {
+			printJSON(map[string]any{"recording": rec, "lines": core.GetLines(pos[0])})
+		} else {
+			_, t := flags["transcript"]
+			fmt.Print(core.Markdown(pos[0], t))
+		}
+	case "ask":
+		if !need(1) {
+			return true, 2
+		}
+		var ans core.Answer
+		var err error
+		if id := flags["rec"]; id != "" {
+			ans, err = core.AskRecording(ctx, id, strings.Join(pos, " "), nil)
+		} else {
+			ans, err = core.AskLibrary(ctx, strings.Join(pos, " "), nil)
+		}
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(core.FormatAnswer(ans))
+	case "todos":
+		status := "open"
+		if _, ok := flags["all"]; ok {
+			status = "all"
+		}
+		fmt.Println(core.FormatTodos(status))
+	case "import":
+		if !need(1) {
+			return true, 2
+		}
+		n, _ := strconv.Atoi(flags["speakers"])
+		for _, p := range pos {
+			files := []string{p}
+			if st, err := os.Stat(p); err == nil && st.IsDir() {
+				files = nil
+				entries, _ := os.ReadDir(p)
+				for _, e := range entries {
+					if !e.IsDir() && core.MediaExts[strings.ToLower(filepath.Ext(e.Name()))] {
+						files = append(files, filepath.Join(p, e.Name()))
+					}
+				}
+			}
+			for _, f := range files {
+				id, err := core.AddMedia(f, flags["kind"], "", false, n)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, f+"：", err)
+					continue
+				}
+				fmt.Printf("%s  %s\n", id, filepath.Base(f))
+			}
+		}
+		fmt.Println("已加入队列；「记得」开着时会自动处理（或者运行 actaviva process）")
+	case "import-transcripts":
+		if !need(1) {
+			return true, 2
+		}
+		for _, p := range core.ScanTranscripts(pos[0]) {
+			id, err := core.AddTranscript(p, flags["kind"])
+			switch {
+			case err != nil:
+				fmt.Fprintln(os.Stderr, filepath.Base(p)+"：", err)
+			case id == "":
+				fmt.Printf("%-12s  %s\n", "已在库里", filepath.Base(p))
+			default:
+				fmt.Printf("%s  %s\n", id, filepath.Base(p))
+			}
+		}
+	case "reprocess":
+		if !need(1) {
+			return true, 2
+		}
+		from := flags["from"]
+		if from == "" {
+			from = "notes"
+		}
+		if err := core.Requeue(pos[0], from); err != nil {
+			return fail(err)
+		}
+		fmt.Printf("%s 从「%s」重新处理\n", pos[0], core.StageLabel[from])
+	case "process":
+		if err := core.Queue.Start(); err != nil {
+			return fail(err)
+		}
+		defer core.Queue.Stop()
+		for {
+			busy := core.AllRecs("WHERE status IN ('queued','processing')")
+			if len(busy) == 0 {
+				break
+			}
+			parts := []string{}
+			for i, b := range busy {
+				if i >= 4 {
+					break
+				}
+				parts = append(parts, fmt.Sprintf("%s %s %d%%", truncateTitle(b.Title), core.StageLabel[b.Stage], int(b.Progress*100)))
+			}
+			fmt.Printf("\r  %s   ", strings.Join(parts, " | "))
+			select {
+			case <-ctx.Done():
+				fmt.Println()
+				return true, 130
+			case <-time.After(3 * time.Second):
+			}
+		}
+		fmt.Println("\n队列跑完了")
+	}
+	return true, 0
+}
+
+func truncateTitle(s string) string {
+	rs := []rune(s)
+	if len(rs) > 14 {
+		return string(rs[:14])
+	}
+	return s
+}
+
+// splitArgs separates positional arguments from --flags (with or without values).
+func splitArgs(args []string) ([]string, map[string]string) {
+	pos, flags := []string{}, map[string]string{}
+	valued := map[string]bool{"limit": true, "kind": true, "speakers": true, "rec": true, "from": true}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "--") {
+			pos = append(pos, a)
+			continue
+		}
+		name := strings.TrimPrefix(a, "--")
+		if k, v, ok := strings.Cut(name, "="); ok {
+			flags[k] = v
+			continue
+		}
+		if valued[name] && i+1 < len(args) {
+			flags[name] = args[i+1]
+			i++
+			continue
+		}
+		flags[name] = ""
+	}
+	return pos, flags
+}
+
+func printJSON(v any) {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", " ")
+	_ = enc.Encode(v)
+}

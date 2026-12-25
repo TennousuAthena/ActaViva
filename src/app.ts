@@ -1,0 +1,1290 @@
+import { html } from "htm/preact";
+import { render } from "preact";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { onFileDrop } from "mygo-runtime";
+import {
+  Library, events,
+  type Brief, type Detail, type DetailLine, type HitLine, type Insight, type KindInfo, type Notes, type Ref,
+  type SearchResult, type FindResult, type SpeakerInfo, type TodoRow, type Turn, type Topic,
+} from "./mygo";
+import { I, Icon, type IconType } from "./icons";
+import { Menu, type MenuItem } from "./menu";
+import { Avatar } from "./avatar";
+import {
+  back, backLabel, baseKind, clock, confirmBox, ContextHost, Confirm, copyText, debounce, dueLabel, errText, fail, kindList, kindName,
+  loadPeople, loadStatus, longDate, marked, md, minutes, Modal, nav, openContext, parseDate, overall, pct, personHash, score, seconds,
+  selectionItems, shortDate, soundClass, status as statusStore, takeRestore, Toast, toast, trunc, useDismiss,
+  usePeople, useRoute, value, WD, type Route,
+} from "./ui";
+import { PersonPage, reidentify, VoicesPage, watchVoiceJob } from "./voices";
+import { SettingsPage } from "./settings";
+import { NewKindModal } from "./words";
+import { Faces, KindBadge, kindIconOf, kindInk, kindOf, loadTags, Tag, tagNames, useTags } from "./looks";
+import { loudness, speakerAt, talkWith } from "./talk";
+import { LiveCard, RecordButton, SideLive, watchLive } from "./record";
+
+// The look follows DESIGN.md: neutral surfaces, one accent, no explanations,
+// and the manners of a Mac app: no web view menus, links or history.
+
+const CONCL: Record<string, string> = { meeting: "结论", call: "结论", lecture: "要点回顾", media: "要点回顾", interview: "要点回顾", memo: "主要想法" };
+const QUEST: Record<string, string> = { meeting: "待定问题", call: "待定问题", interview: "待定问题", lecture: "复习题", media: "复习题", memo: "留下的问题" };
+const INSIGHT: Record<string, string> = { sprout: "发芽", critique: "点评", interrogate: "拷问", polish: "润色" };
+// Shown only as tooltips.
+const INSIGHT_HINT: Record<string, string> = {
+  sprout: "连起旧录音，长出新想法",
+  critique: "直言点评",
+  interrogate: "问最难答的问题",
+  polish: "整理成能发的文字",
+};
+const INSIGHT_ICON: Record<string, IconType> = { sprout: I.sprout, critique: I.critique, interrogate: I.interrogate, polish: I.polish };
+const nobody = (name: string) => !name || /^说话人\d+$/.test(name) || name === "未识别" || name === "未知";
+
+// MARK: - Shell
+
+function App() {
+  const route = useRoute();
+  const [drag, setDrag] = useState(false);
+  useEffect(() => {
+    loadStatus();
+    loadPeople();
+    loadTags();
+    const later = debounce(loadStatus, 600);
+    const off = events.recordingChanged.on(later);
+    const offPeople = events.peopleChanged.on(debounce(loadPeople, 200));
+    const offJob = watchVoiceJob();
+    const offLive = watchLive();
+    const iv = setInterval(loadStatus, 15000);
+    const offNav = events.navigate.on((r) => {
+      if (r.includes("focus=search")) {
+        nav("#/", { root: true });
+        setTimeout(() => document.querySelector<HTMLInputElement>(".search input")?.focus(), 80);
+      } else nav(r, { root: true });
+    });
+    // A Mac app's right-click: its own menus where it has them, the text
+    // field's in text fields, and nothing anywhere else.
+    const ctx = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, [contenteditable='true']")) return;
+      e.preventDefault();
+      const sel = getSelection()?.toString().trim();
+      if (sel && t.closest(".selectable")) openContext(e, selectionItems(sel));
+    };
+    // Citations are moments to go to, not links.
+    const click = (e: MouseEvent) => {
+      const el = (e.target as HTMLElement).closest<HTMLElement>("[data-go]");
+      if (el?.dataset.go) { e.preventDefault(); nav(el.dataset.go); }
+    };
+    const key = (e: KeyboardEvent) => {
+      const el = (e.target as HTMLElement).closest?.<HTMLElement>("[data-go]");
+      if (el?.dataset.go && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); nav(el.dataset.go); }
+    };
+    document.addEventListener("contextmenu", ctx);
+    document.addEventListener("click", click);
+    document.addEventListener("keydown", key);
+    return () => {
+      off(); offPeople(); offJob(); offLive(); offNav(); clearInterval(iv);
+      document.removeEventListener("contextmenu", ctx);
+      document.removeEventListener("click", click);
+      document.removeEventListener("keydown", key);
+    };
+  }, []);
+  useEffect(() => {
+    let depth = 0;
+    const has = (e: DragEvent) => [...(e.dataTransfer?.types || [])].includes("Files");
+    const enter = (e: DragEvent) => { if (has(e)) { depth++; setDrag(true); } };
+    const leave = () => { depth = Math.max(0, depth - 1); if (!depth) setDrag(false); };
+    const over = (e: DragEvent) => { if (has(e)) e.preventDefault(); };
+    const drop = (e: DragEvent) => { e.preventDefault(); depth = 0; setDrag(false); };
+    addEventListener("dragenter", enter); addEventListener("dragleave", leave); addEventListener("dragover", over); addEventListener("drop", drop);
+    const off = onFileDrop(async ({ paths }) => {
+      depth = 0;
+      setDrag(false);
+      if (!paths.length) return;
+      try { afterImport(await Library.import(paths), true); } catch (e) { fail(e); }
+    });
+    return () => { off(); removeEventListener("dragenter", enter); removeEventListener("dragleave", leave); removeEventListener("dragover", over); removeEventListener("drop", drop); };
+  }, []);
+  const main = useRef<HTMLElement>(null);
+  // A new page starts at the top; going back puts the page where it was,
+  // once its rows are in.
+  useEffect(() => {
+    const m = main.current;
+    if (!m) return;
+    const to = takeRestore();
+    if (to == null) { m.scrollTo(0, 0); return; }
+    let tries = 0;
+    const put = () => {
+      m.scrollTo(0, to);
+      if (Math.abs(m.scrollTop - to) > 4 && tries++ < 20) setTimeout(put, 50);
+    };
+    put();
+  }, [route.raw.split("?")[0], route.page, route.id, route.name]);
+  const pages: Record<string, () => unknown> = {
+    library: () => html`<${LibraryPage} route=${route} />`,
+    rec: () => html`<${RecordingPage} key=${route.id} id=${route.id!} t=${route.t} raw=${route.raw} />`,
+    search: () => html`<${SearchPage} q=${route.params.q || ""} />`,
+    ask: () => html`<${AskPage} />`,
+    todos: () => html`<${TodosPage} />`,
+    voices: () => html`<${VoicesPage} />`,
+    person: () => html`<${PersonPage} key=${route.name} name=${route.name!} />`,
+    settings: () => html`<${SettingsPage} tab=${route.params.tab || "general"} />`,
+  };
+  return html`<div class="shell">
+    <${Side} route=${route} />
+    <main class="main" ref=${main}><div class="dragbar"></div><div class="content">${(pages[route.page] || pages.library!)()}</div></main>
+    ${drag && html`<div class="drop"><div class="drop-in"><${Icon} of=${I.inbox} />松手导入</div></div>`}
+    <${Toast} /><${Confirm} /><${ContextHost} />
+  </div>`;
+}
+
+/**
+ * Says what an import did. Files already in the library aren't added again:
+ * one such file opens; new ones are shown in the library (toLibrary).
+ */
+function afterImport(r: { ids: string[]; new: number }, toLibrary: boolean) {
+  if (!r.ids.length) return;
+  const known = r.ids.length - r.new;
+  if (!r.new) {
+    toast(known > 1 ? `都在录音库里了 · ${known} 条` : "已在录音库里");
+    if (known === 1) nav("#/r/" + r.ids[0]);
+    return;
+  }
+  toast(`导入了 ${r.new} 个文件${known ? ` · ${known} 个已在录音库里` : ""}`);
+  if (toLibrary && !/^#?\/?(\?|$)/.test(location.hash)) nav("#/", { root: true });
+}
+
+function Side({ route }: { route: Route }) {
+  const status = statusStore.use();
+  const active = route.page === "rec" || route.page === "search" ? "library" : route.page === "person" ? "voices" : route.page;
+  const q = status?.queue || [];
+  const running = q.filter((x) => x.status === "processing");
+  const waiting = q.length - running.length;
+  const owner = status?.owner || "我";
+  const items: [string, string, IconType, string, number][] = [
+    ["library", "#/", I.library, "录音", 0], ["ask", "#/ask", I.ask, "问问", 0], ["todos", "#/todos", I.todos, "待办", status?.todos_mine || 0],
+    ["voices", "#/voices", I.voices, "声纹", 0], ["settings", "#/settings", I.settings, "设置", 0],
+  ];
+  const meOn = route.page === "person" && route.name === owner;
+  return html`<aside class="side">
+    <nav class="navs">
+      ${items.map(([page, href, icon, label, badge]) => html`<button class=${"nav" + (active === page && !meOn ? " on" : "")} aria-current=${active === page ? "page" : undefined}
+        onClick=${() => nav(href, { root: true })}><${Icon} of=${icon} /><span class="grow">${label}</span>${badge ? html`<span class="count">${badge}</span>` : ""}</button>`)}
+    </nav>
+    <div class="side-gap"></div>
+    <div class="side-foot">
+      <${SideLive} onLibrary=${active === "library"} />
+      ${running.slice(0, 2).map((r) => html`<button class="side-job" onClick=${() => nav("#/r/" + r.id)}>
+        <span class="side-job-t">${r.title || r.source_name}</span>
+        <span class="side-job-s"><span>${r.stage_label || "处理中"}</span><b>${pct(overall(r.stage, r.progress))}%</b></span>
+        <span class="bar"><i style=${`width:${pct(overall(r.stage, r.progress))}%`}></i></span>
+      </button>`)}
+      ${waiting > 0 && html`<div class="side-note">排队 ${waiting} 条</div>`}
+      ${status && status.asr && !status.asr.up && html`<button class="side-note" title=${status.asr.name + " 没开"} onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />转写没开</button>`}
+      ${status && !status.llm?.configured && html`<button class="side-note" onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />还没选大模型</button>`}
+      ${status && !status.processing && html`<div class="side-note" title="新录音交给它处理"><${Icon} of=${I.alert} />另一个「记得」在处理</div>`}
+    </div>
+    <button class=${"me-row" + (meOn ? " on" : "")} onClick=${() => nav(personHash(owner), { root: true })}><${Avatar} name=${owner} size=${32} /><span class="grow">${owner}</span></button>
+  </aside>`;
+}
+
+// MARK: - Library
+
+function SearchBox({ initial = "" }: { initial?: string }) {
+  const [q, setQ] = useState(initial);
+  useEffect(() => setQ(initial), [initial]);
+  return html`<form class="search" role="search" onSubmit=${(e: Event) => { e.preventDefault(); if (q.trim()) nav(`#/search?q=${encodeURIComponent(q.trim())}`); }}>
+    <${Icon} of=${I.search} />
+    <input class="input" value=${q} placeholder="搜索" aria-label="搜索" onInput=${(e: Event) => setQ(value(e))} />
+  </form>`;
+}
+
+/** What can be done to a recording, from its ⋯ and its right-click menus. */
+function recordingItems(r: { id: string; kind: string; status: string; imported?: boolean; tags: string[] }, act: {
+  open?: () => void; rename: () => void; setKind: (k: string) => void; newKind: () => void; newTag: () => void; reload?: () => void;
+}): MenuItem[] {
+  const busy = r.status === "queued" || r.status === "processing";
+  // Both throw away what's there, so they ask first and say what goes.
+  const reprocess = async (from: "notes" | "transcribe") => {
+    const ok = from === "notes"
+      ? await confirmBox("重写纪要？", "重写", "现在的纪要换成新写的；勾掉的待办不动")
+      : await confirmBox("重新转写？", "重新转写", "原文和纪要都重来；改过的字、没存声纹的名字会丢", true);
+    if (!ok) return;
+    try { await Library.reprocess(r.id, from); toast(from === "notes" ? "重写纪要中" : "重新转写中"); act.reload?.(); } catch (e) { fail(e); }
+  };
+  const items: MenuItem[] = [];
+  if (act.open) items.push({ label: "打开", icon: I.note, run: act.open });
+  items.push(
+    { label: "改名…", icon: I.rename, run: act.rename },
+    { label: "类型", icon: kindIconOf(kindOf(r.kind)?.icon || "folder"), items: [
+      ...kindList().map((k) => ({ label: k.name, icon: kindIconOf(k.icon || "folder"), checked: r.kind === k.id, run: () => { if (r.kind !== k.id) act.setKind(k.id); } })),
+      { label: "新类型…", icon: I.add, gap: true, run: act.newKind },
+    ] },
+    { label: "标签", icon: I.tag, items: [
+      ...allTags().map((t) => ({ label: t, checked: r.tags.includes(t), run: () => setTagsOf(r.id, r.tags.includes(t) ? r.tags.filter((x) => x !== t) : [...r.tags, t], act.reload) })),
+      { label: "新标签…", icon: I.add, gap: allTags().length > 0, run: act.newTag },
+    ] },
+    { label: "重新处理", icon: I.redo, disabled: busy, items: [
+      { label: "重写纪要", run: () => reprocess("notes") },
+      ...(r.imported ? [] : [{ label: "重新转写", run: () => reprocess("transcribe") }]),
+      { label: "重新认说话人", icon: I.scan, run: () => reidentify([r.id]) },
+    ] },
+    { label: "导出", icon: I.export, disabled: busy, items: [
+      { label: "复制纪要", icon: I.copy, run: () => { Library.copyNotes(r.id).then(() => toast("复制好了"), fail); } },
+      { label: "存成 Markdown…", icon: I.note, run: async () => { try { const p = await Library.saveMarkdown(r.id); if (p) toast("存好了：" + p); } catch (e) { fail(e); } } },
+    ] },
+    { label: "显示原文件", icon: I.folder, run: () => { Library.reveal(r.id).catch(fail); } },
+    { label: "删除…", icon: I.trash, gap: true, run: async () => {
+      try { if (await Library.delete(r.id)) { toast("已删除"); if (location.hash.startsWith("#/r/" + r.id)) back(); else act.reload?.(); } } catch (e) { fail(e); }
+    } },
+  );
+  return items;
+}
+
+const allTags = tagNames;
+
+async function setTagsOf(id: string, tags: string[], reload?: () => void) {
+  try { await Library.setTags(id, tags); await loadTags(); reload?.(); } catch (e) { fail(e); }
+}
+
+/** Names a new tag and puts it on the recording. */
+function NewTag({ tags, close, done }: { tags: string[]; close: () => void; done: (tags: string[]) => void }) {
+  const [v, setV] = useState("");
+  const add = () => { const t = v.trim().replace(/^[#＃]/, ""); if (t) done(tags.includes(t) ? tags : [...tags, t]); close(); };
+  return html`<${Modal} title="新标签" onClose=${close}>
+    <input class="input" autofocus placeholder="项目、课程、客户…" aria-label="标签名" maxLength=${12} value=${v} onInput=${(e: Event) => setV(value(e))}
+      onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && !e.isComposing && add()} />
+    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!v.trim()} onClick=${add}>添加</button></div>
+  </${Modal}>`;
+}
+
+async function setKindOf(id: string, k: string, reload?: () => void) {
+  try {
+    await Library.setKind(id, k);
+    toast(`改成了「${kindName(k)}」`, { action: { label: "重写纪要", fn: async () => { try { await Library.reprocess(id, "notes"); reload?.(); } catch (e) { fail(e); } } } });
+    reload?.();
+  } catch (e) { fail(e); }
+}
+
+function LibraryPage({ route }: { route: Route }) {
+  const status = statusStore.use();
+  const [recs, setRecs] = useState<Brief[] | null>(null);
+  const [kinds, setKinds] = useState<KindInfo[]>([]);
+  const [renaming, setRenaming] = useState<Brief | null>(null);
+  const [kindFor, setKindFor] = useState<string | null>(null);
+  const [tagFor, setTagFor] = useState<Brief | null>(null);
+  const [tagMenu, setTagMenu] = useState<HTMLElement | null>(null);
+  const tags = useTags();
+  const kind = route.params.kind || "";
+  const person = route.params.person || "";
+  const tag = route.params.tag || "";
+  const load = useCallback(() => {
+    Library.recordings(kind, person, tag).then(setRecs).catch(fail);
+    Library.kinds().then(setKinds).catch(() => {});
+  }, [kind, person, tag]);
+  useEffect(() => { load(); }, [load, status?.kind_list?.length]);
+  useEffect(() => {
+    const later = debounce(load, 400);
+    return events.recordingChanged.on((c) => {
+      setRecs((rs) => rs && rs.map((r) => (r.id === c.id && !c.deleted ? { ...r, status: c.status, stage: c.stage, stage_label: c.stage_label, progress: c.progress, title: c.title || r.title } : r)));
+      later();
+    });
+  }, [load]);
+  const importFiles = async () => {
+    try { afterImport(await Library.chooseAndImport(), false); } catch (e) { fail(e); }
+  };
+  const setFilter = (k: string, v: string) => {
+    const p = new URLSearchParams(route.params);
+    if (v) p.set(k, v); else p.delete(k);
+    p.delete("focus");
+    nav("#/?" + p.toString(), { replace: true });
+  };
+  const groups = useMemo(() => {
+    const g: { label: string; items: Brief[] }[] = [];
+    for (const r of recs || []) {
+      const d = parseDate(r.recorded_at);
+      const label = d ? `${d.getFullYear()}年${d.getMonth() + 1}月` : "日期不详";
+      const last = g[g.length - 1];
+      if (!last || last.label !== label) g.push({ label, items: [r] });
+      else last.items.push(r);
+    }
+    return g;
+  }, [recs]);
+  const filtered = !!(kind || person || tag);
+  // Only kinds some recording has, and the one picked.
+  const chips = kinds.filter((k) => k.count > 0 || k.id === kind);
+  const menu = (r: Brief) => recordingItems(r, {
+    open: () => nav("#/r/" + r.id), rename: () => setRenaming(r), setKind: (k) => setKindOf(r.id, k, load), newKind: () => setKindFor(r.id),
+    newTag: () => setTagFor(r), reload: load,
+  });
+  // An empty library has nothing to search or filter: it says how to bring recordings in.
+  const first = recs !== null && !recs.length && !filtered;
+  return html`<div class="page">
+    <header class="head"><h1>录音</h1><div class="row">
+      <button class="btn" onClick=${importFiles}><${Icon} of=${I.add} />导入</button><${RecordButton} /></div></header>
+    <${LiveCard} />
+    ${!first && html`<${SearchBox} />`}
+    ${!first && html`<div class="filters">
+      <button class=${"chip" + (!kind ? " on" : "")} onClick=${() => setFilter("kind", "")}>全部</button>
+      ${chips.map((k) => html`<button class=${"chip kind-chip" + (kind === k.id ? " on" : "")} style=${`--k-fg:${kindInk(k.color)}`} onClick=${() => setFilter("kind", kind === k.id ? "" : k.id)}>
+        <${Icon} of=${kindIconOf(k.icon || "folder")} />${k.name}</button>`)}
+      ${(person || tag || tags.length > 0) && html`<span class="filters-gap"></span>`}
+      ${tag ? html`<button class="chip on" aria-label=${`不再只看 ${tag}`} onClick=${() => setFilter("tag", "")}><${Icon} of=${I.tag} />${tag}<${Icon} of=${I.close} /></button>`
+        : tags.length > 0 && html`<button class="chip" aria-haspopup="menu" aria-expanded=${tagMenu ? "true" : "false"} onClick=${(e: MouseEvent) => setTagMenu(tagMenu ? null : (e.currentTarget as HTMLElement))}>
+          <${Icon} of=${I.tag} />标签<${Icon} of=${I.down} /></button>`}
+      ${tagMenu && html`<${Menu} anchor=${tagMenu} align="start" onClose=${() => setTagMenu(null)} items=${tags.map((t) => ({ label: t.name, note: String(t.count), icon: I.tag, run: () => setFilter("tag", t.name) }))} />`}
+      ${person && html`<button class="chip on" aria-label=${`不再只看 ${person}`} onClick=${() => setFilter("person", "")}>
+        <${Avatar} name=${person} size=${20} />${person}<${Icon} of=${I.close} /></button>`}
+    </div>`}
+    ${recs === null ? html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`
+      : !recs.length ? html`<div class="empty">${filtered ? html`<span>没有符合的录音</span>`
+          : html`<b class="empty-h">还没有录音</b><span>点「录音」，或把文件拖进窗口</span>`}</div>`
+      : groups.map((g) => html`<section class="group"><h2 class="month">${g.label}</h2>${g.items.map((r) => html`<${RecItem} r=${r} key=${r.id} menu=${menu} />`)}</section>`)}
+    ${renaming && html`<${RenameRec} title=${renaming.title || renaming.source_name} close=${() => setRenaming(null)}
+      apply=${async (t: string) => { try { await Library.rename(renaming.id, t); toast("名字改好了"); setRenaming(null); load(); } catch (e) { fail(e); } }} />`}
+    ${kindFor && html`<${NewKindModal} close=${() => setKindFor(null)} done=${(k: string) => setKindOf(kindFor, k, load)} />`}
+    ${tagFor && html`<${NewTag} tags=${tagFor.tags} close=${() => setTagFor(null)} done=${(t: string[]) => setTagsOf(tagFor.id, t, load)} />`}
+  </div>`;
+}
+
+function RenameRec({ title, close, apply }: { title: string; close: () => void; apply: (t: string) => void }) {
+  const [v, setV] = useState(title);
+  return html`<${Modal} title="改名" onClose=${close}>
+    <input class="input" autofocus value=${v} aria-label="录音名" onInput=${(e: Event) => setV(value(e))} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && v.trim() && apply(v.trim())} />
+    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!v.trim() || v.trim() === title} onClick=${() => apply(v.trim())}>改名</button></div>
+  </${Modal}>`;
+}
+
+function RecItem({ r, menu }: { r: Brief; menu: (r: Brief) => MenuItem[] }) {
+  const d = parseDate(r.recorded_at);
+  const busy = r.status === "queued" || r.status === "processing";
+  const open = () => nav("#/r/" + r.id);
+  return html`<div class="item" role="link" tabIndex=${0} onClick=${open} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && open()}
+      onContextMenu=${(e: MouseEvent) => openContext(e, menu(r))}>
+    <div class="day">${d ? html`<b>${d.getDate()}</b><span>周${WD[d.getDay()]}</span>` : html`<b>—</b>`}</div>
+    <div>
+      <div class="item-title">${r.title || r.source_name}</div>
+      <div class="item-meta"><${KindBadge} id=${r.kind} />${r.tags.map((t) => html`<${Tag} name=${t} key=${t} />`)}<span>${minutes(r.duration)}</span>
+        ${r.people.length > 0 && html`<span class="people-line"><${Faces} names=${r.people} max=${4} named /><span class="names">${r.people.join("、")}</span></span>`}</div>
+      ${r.summary && html`<div class="item-sum">${r.summary}</div>`}
+    </div>
+    <div class="item-side">
+      ${busy && html`<span class="state live" title=${r.error || ""}>${r.status === "processing" && html`<${Icon} of=${I.loader} spin />`}
+        ${r.status === "queued" ? (r.error ? "等转写" : "排队") : `${r.stage_label || "处理中"} ${pct(overall(r.stage, r.progress))}%`}</span>`}
+      ${r.status === "failed" && html`<span class="state"><${Icon} of=${I.alert} />失败</span>`}
+      ${!busy && r.status !== "failed" && r.notes_status === "failed" && html`<span class="state"><${Icon} of=${I.alert} />纪要没写成</span>`}
+      ${r.todos_open > 0 && html`<span class="state" title="未完成的待办"><${Icon} of=${I.todos} />${r.todos_open}</span>`}
+    </div>
+  </div>`;
+}
+
+// MARK: - Recording
+
+type Handle = { tick?: (t: number) => void; reveal?: (t: number) => void };
+
+function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: string }) {
+  const status = statusStore.use();
+  const [rec, setRec] = useState<Detail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [left, setLeft] = useState("notes");
+  const [busyInsight, setBusyInsight] = useState("");
+  const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
+  const [newKind, setNewKind] = useState(false);
+  const [newTag, setNewTag] = useState(false);
+  const [kindAt, setKindAt] = useState<HTMLElement | null>(null);
+  const [tagAt, setTagAt] = useState<HTMLElement | null>(null);
+  const allTagsNow = useTags();
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const handle = useRef<Handle>({});
+  const owner = status?.owner || "我";
+
+  const load = useCallback(() => Library.recording(id).then((d) => { setRec(d); setErr(null); }).catch((e) => setErr(errText(e))), [id]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => events.recordingChanged.on((c) => {
+    if (c.id !== id) return;
+    if (c.deleted) { back(); return; }
+    setRec((r) => {
+      if (!r) return r;
+      if (r.status !== c.status || r.stage !== c.stage || r.notes_status !== c.notes_status || r.title !== c.title) { load(); return r; }
+      return { ...r, progress: c.progress, error: c.error };
+    });
+  }), [id, load]);
+  useEffect(() => events.peopleChanged.on(debounce(load, 300)), [load]);
+
+  // until stops playing there (hearing one line of a speaker).
+  const stopAt = useRef<(() => void) | null>(null);
+  const seek = useCallback((time: number, play = true, until?: number) => {
+    const a = audioRef.current;
+    if (a && rec?.has_audio) {
+      stopAt.current?.();
+      a.currentTime = time;
+      if (play) a.play().catch(() => {});
+      if (until != null) {
+        // A jump elsewhere (the seek bar, another line) lets it play on.
+        const tick = () => { const t = a.currentTime; if (t < time - 1 || t > until + 1) off(); else if (t >= until) { a.pause(); off(); } };
+        const off = () => { a.removeEventListener("timeupdate", tick); a.removeEventListener("pause", off); stopAt.current = null; };
+        a.addEventListener("timeupdate", tick);
+        a.addEventListener("pause", off);
+        stopAt.current = off;
+      }
+    }
+    handle.current.reveal?.(time);
+  }, [rec?.has_audio]);
+  useEffect(() => { if (t != null && rec) setTimeout(() => seek(t), 60); }, [raw, rec?.id]);
+
+  // A citation of this recording plays it here instead of opening it again.
+  const onClickCapture = (e: MouseEvent) => {
+    const el = (e.target as HTMLElement).closest?.<HTMLElement>("[data-go]");
+    const m = el?.dataset.go?.match(/^#\/r\/([^@]+)@(\d+)/);
+    if (m && m[1] === id) { e.preventDefault(); e.stopPropagation(); seek(+m[2]!); }
+  };
+  const makeInsight = async (kind: string) => {
+    setLeft("insights");
+    setBusyInsight(kind);
+    try { await Library.makeInsight(id, kind); await load(); } catch (e) { fail(e); }
+    setBusyInsight("");
+  };
+  const undoFixes = async () => {
+    if (!rec) return;
+    try { const n = await Library.undoCorrections(rec.auto_fixes); toast(`撤销了 ${n} 处`); load(); } catch (e) { fail(e); }
+  };
+
+  if (err) return html`<div class="page"><button class="back" onClick=${back}><${Icon} of=${I.back} />${backLabel()}</button><div class="empty">${err}</div></div>`;
+  if (!rec) return html`<div class="page"><div class="empty"><${Icon} of=${I.loader} spin /></div></div>`;
+  const busy = rec.status === "queued" || rec.status === "processing";
+  const imported = rec.stages?.transcribe === "imported";
+  const topics = rec.notes?.topics || [];
+  const menu = recordingItems({ id, kind: rec.kind, status: rec.status, imported, tags: rec.tags }, {
+    rename: () => { titleRef.current?.focus(); titleRef.current?.select(); }, setKind: (k) => setKindOf(id, k, load), newKind: () => setNewKind(true),
+    newTag: () => setNewTag(true), reload: load,
+  });
+  const meta = [longDate(rec.recorded_at), minutes(rec.duration), rec.has_audio ? "" : "无音频"].filter(Boolean).join(" · ");
+  const kindItems: MenuItem[] = [
+    ...kindList().map((k) => ({ label: k.name, icon: kindIconOf(k.icon || "folder"), checked: rec.kind === k.id, run: () => { if (rec.kind !== k.id) setKindOf(id, k.id, load); } })),
+    { label: "新类型…", icon: I.add, gap: true, run: () => setNewKind(true) },
+  ];
+  const otherTags = allTagsNow.filter((t) => !rec.tags.includes(t.name));
+  const addTag = (e: MouseEvent) => { if (otherTags.length) setTagAt(tagAt ? null : (e.currentTarget as HTMLElement)); else setNewTag(true); };
+  // Clicking a button here must not keep focus on it, so Space stays play/pause.
+  const keepFocus = (e: MouseEvent) => {
+    const el = e.target as Element;
+    if (el.closest("button") && !el.closest(".modal, .pop, .menu")) e.preventDefault();
+  };
+  return html`<div class="page" onClickCapture=${onClickCapture} onMouseDownCapture=${keepFocus}>
+    <header class="rec-head intent">
+      <button class="back" onClick=${back}><${Icon} of=${I.back} />${backLabel()}</button>
+      <div class="title-row">
+        <input class="title-edit" ref=${titleRef} value=${rec.title} aria-label="录音名" onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          onBlur=${async (e: Event) => { const v = value(e).trim(); if (v && v !== rec.title) { try { await Library.rename(id, v); toast("名字改好了"); load(); } catch (x) { fail(x); } } }} />
+        <button class=${"ibtn reveal" + (menuAt ? " keep" : "")} aria-label="更多" aria-haspopup="menu" aria-expanded=${menuAt ? "true" : "false"}
+          onClick=${(e: MouseEvent) => setMenuAt(menuAt ? null : (e.currentTarget as HTMLElement))}><${Icon} of=${I.more} /></button>
+        ${menuAt && html`<${Menu} anchor=${menuAt} items=${menu} onClose=${() => setMenuAt(null)} />`}
+      </div>
+      <div class="meta">${meta}</div>
+      <div class="facets">
+        ${kindOf(rec.kind) ? html`<${KindBadge} id=${rec.kind} title="换类型" onClick=${(e: MouseEvent) => setKindAt(kindAt ? null : (e.currentTarget as HTMLElement))} />`
+          : html`<button class="badge add" onClick=${(e: MouseEvent) => setKindAt(kindAt ? null : (e.currentTarget as HTMLElement))}><${Icon} of=${I.add} />类型</button>`}
+        ${rec.tags.map((t) => html`<${Tag} name=${t} key=${t} remove=${() => setTagsOf(id, rec.tags.filter((x) => x !== t), load)} />`)}
+        <button class="badge add" aria-haspopup="menu" onClick=${addTag}><${Icon} of=${I.add} />标签</button>
+        ${rec.people.length > 0 && html`<span class="facets-gap"></span>${rec.people.map((n) => html`<button class="who-chip" key=${n} title=${`${n} 的声纹页`} onClick=${() => nav(personHash(n))}>
+          <${Avatar} name=${n} size=${20} talk />${n}</button>`)}`}
+        ${kindAt && html`<${Menu} anchor=${kindAt} align="start" items=${kindItems} onClose=${() => setKindAt(null)} />`}
+        ${tagAt && html`<${Menu} anchor=${tagAt} align="start" onClose=${() => setTagAt(null)} items=${[
+          ...otherTags.map((t) => ({ label: t.name, icon: I.tag, note: String(t.count), run: () => setTagsOf(id, [...rec.tags, t.name], load) })),
+          { label: "新标签…", icon: I.add, gap: true, run: () => setNewTag(true) },
+        ]} />`}
+      </div>
+      ${rec.auto_fixed > 0 && html`<div class="fixed intent"><span>按词表改了 ${rec.auto_fixed} 处</span>
+        <button class="btn sm quiet reveal" onClick=${undoFixes}><${Icon} of=${I.undo} />撤销</button></div>`}
+      ${busy && html`<div class="status"><${Icon} of=${I.loader} spin />
+        <span>${rec.status === "queued" ? (rec.error || "排队") : rec.stage_label || "处理中"}</span>${rec.status === "processing" && html`<b>${pct(overall(rec.stage, rec.progress))}%</b>`}</div>`}
+      ${rec.status === "failed" && html`<div class="status bad"><${Icon} of=${I.alert} /><span class="grow">${rec.error}</span><button class="btn sm" onClick=${async () => { try { await Library.reprocess(id, rec.stage || "prepare"); load(); } catch (e) { fail(e); } }}>重试</button></div>`}
+      ${!busy && rec.status !== "failed" && rec.notes_status === "failed" && html`<div class="status bad"><${Icon} of=${I.alert} /><span class="grow">${rec.error || "纪要没写成"}</span><button class="btn sm" onClick=${async () => { try { await Library.reprocess(id, "notes"); load(); } catch (e) { fail(e); } }}>重试</button></div>`}
+    </header>
+    <div class="cols">
+      <section>
+        <div class="tabs" role="tablist">
+          <button class=${"chip" + (left === "notes" ? " on" : "")} role="tab" aria-selected=${left === "notes"} onClick=${() => setLeft("notes")}>纪要</button>
+          <button class=${"chip" + (left === "insights" ? " on" : "")} role="tab" aria-selected=${left === "insights"} onClick=${() => setLeft("insights")}>洞察${rec.insights.length ? html`<span class="count">${rec.insights.length}</span>` : ""}</button>
+          <button class=${"chip" + (left === "ask" ? " on" : "")} role="tab" aria-selected=${left === "ask"} onClick=${() => setLeft("ask")}>问问</button>
+        </div>
+        ${left === "notes" && html`<${NotesView} rec=${rec} seek=${seek} reload=${load} owner=${owner} />`}
+        ${left === "insights" && html`<${Insights} rec=${rec} busy=${busyInsight} make=${makeInsight} reload=${load} />`}
+        ${left === "ask" && html`<${AskOne} rec=${rec} />`}
+      </section>
+      <${Transcript} rec=${rec} seek=${seek} reload=${load} handle=${handle} owner=${owner} />
+    </div>
+    ${rec.has_audio && html`<${Player} src=${rec.audio_url} duration=${rec.duration} topics=${topics} audioRef=${audioRef} onTick=${(x: number) => handle.current.tick?.(x)}
+      recId=${id} lines=${rec.speakers.length ? rec.lines : []} />`}
+    ${newKind && html`<${NewKindModal} close=${() => setNewKind(false)} done=${(k: string) => setKindOf(id, k, load)} />`}
+    ${newTag && html`<${NewTag} tags=${rec.tags} close=${() => setNewTag(false)} done=${(t: string[]) => setTagsOf(id, t, load)} />`}
+  </div>`;
+}
+
+function T({ t, seek, ghost, play }: { t?: number | null; seek: (t: number) => void; ghost?: boolean; play?: boolean }) {
+  if (t == null) return null;
+  return html`<button type="button" class=${"t" + (ghost ? " ghost" : "") + (play ? " listen" : "")} title=${play ? "听当时怎么说的" : undefined}
+    onClick=${(e: MouseEvent) => { e.stopPropagation(); seek(t); }}>${play && html`<${Icon} of=${I.play} />`}${clock(t)}</button>`;
+}
+
+/** Takes a to-do that wasn't one off the lists; the toast can put it back. */
+async function dismissTodo(td: TodoRow, reload: () => void) {
+  try {
+    await Library.setTodo(td.id, "dismissed");
+    reload();
+    toast("不算待办了", { action: { label: "撤销", fn: async () => { try { await Library.setTodo(td.id, td.status); reload(); } catch (e) { fail(e); } } } });
+  } catch (e) { fail(e); }
+}
+
+function TodoLine({ td, owner, toggle, dismiss, time, open }: { td: TodoRow; owner: string; toggle: (t: TodoRow) => void; dismiss: (t: TodoRow) => void; time?: unknown; open?: () => void }) {
+  const done = td.status === "done";
+  const due = dueLabel(td.due);
+  const items: MenuItem[] = [
+    { label: done ? "标成没做完" : "标成做完了", icon: done ? I.open : I.done, run: () => toggle(td) },
+    ...(open ? [{ label: "听当时怎么说的", icon: I.play, run: open }] : []),
+    { label: "复制", icon: I.copy, run: () => copyText(td.text) },
+    { label: "不是待办", icon: I.no, gap: true, run: () => dismiss(td) },
+  ];
+  return html`<div class=${"todo" + (done ? " done" : "")} onContextMenu=${(e: MouseEvent) => openContext(e, items)}>
+    <button type="button" class=${"check" + (done ? " on" : "")} role="checkbox" aria-checked=${done ? "true" : "false"} aria-label=${td.text} onClick=${() => toggle(td)}>
+      <${Icon} of=${done ? I.done : I.open} filled=${done} /></button>
+    <div class="todo-main"><span class="txt selectable">${td.text.replace(/[。.]$/, "")}</span><span class="todo-meta">
+      ${td.owner && html`<span class=${"owner" + (td.owner === owner ? " me" : "")}><${Faces} names=${td.owner.split(/[、,，/]/).map((x) => x.trim()).filter((x) => x && x !== "未指定")} max=${3} />${td.owner}</span>`}${due.text && html`<span class="due" title=${due.said ? `会上说「${due.said}」` : ""}>${due.text}</span>`}${time}</span></div>
+  </div>`;
+}
+
+function NotesView({ rec, seek, reload, owner }: { rec: Detail; seek: (t: number) => void; reload: () => void; owner: string }) {
+  const n: Notes | null = rec.notes;
+  const [fixing, setFixing] = useState("");
+  if (!n) {
+    if (rec.status === "queued" || rec.status === "processing") return html`<div class="empty sm"><${Icon} of=${I.loader} spin /></div>`;
+    if (rec.notes_status === "failed") return html`<div class="empty sm">纪要没写成</div>`;
+    return html`<div class="empty sm"><span>还没有纪要</span>
+      ${rec.status === "ready" && html`<button class="btn" onClick=${async () => { try { await Library.reprocess(rec.id, "notes"); reload(); } catch (e) { fail(e); } }}>写纪要</button>`}</div>`;
+  }
+  const kind = baseKind(rec.kind) || n.kind || "meeting";
+  const toggle = async (todo: TodoRow) => {
+    try { await Library.setTodo(todo.id, todo.status === "done" ? "open" : "done"); reload(); } catch (e) { fail(e); }
+  };
+  const fixTerm = async (term: { name: string; heard: string[] }) => {
+    setFixing(term.name);
+    let total = 0;
+    try {
+      for (const h of term.heard) total += (await Library.correct(rec.id, h, term.name, true)).lines;
+      toast(`改了 ${total} 处，已记进词表`);
+      reload();
+    } catch (e) { fail(e); }
+    setFixing("");
+  };
+  return html`<div class="selectable">
+    ${n.summary && html`<section class="sec"><p class="summary">${n.summary}</p></section>`}
+    ${n.polished && html`<section class="sec"><h2 class="sec-h">整理稿</h2><div class="md" dangerouslySetInnerHTML=${{ __html: md(n.polished) }}></div></section>`}
+    ${n.topics?.length > 0 && html`<section class="sec"><h2 class="sec-h">议题</h2>
+      ${n.topics.map((tp: Topic) => html`<div class="topic">
+        <div class="topic-h"><${T} t=${tp.start} seek=${seek} /><span>${tp.title}</span></div>
+        ${tp.summary && html`<p class="topic-s">${tp.summary}</p>`}
+        ${tp.points?.length > 0 && html`<ul class="points">${tp.points.map((p) => html`<li>${p.text}<${T} t=${p.t} seek=${seek} ghost /></li>`)}</ul>`}
+        ${tp.fishbone && html`<div class="fish"><p class="fish-q"><span class="fish-tag">拆解</span>${tp.fishbone.question}</p>
+          <ul class="points">${tp.fishbone.branches.map((b) => html`<li><b>${b.label}</b>　${b.detail}<${T} t=${b.t} seek=${seek} ghost /></li>`)}</ul></div>`}
+      </div>`)}</section>`}
+    ${n.conclusions?.length > 0 && html`<section class="sec"><h2 class="sec-h">${CONCL[kind] || "结论"}</h2>
+      <ol class="points">${n.conclusions.map((c) => html`<li>${c.text}<${T} t=${c.t} seek=${seek} ghost /></li>`)}</ol></section>`}
+    ${rec.todos.length > 0 && html`<section class="sec"><h2 class="sec-h">待办</h2>
+      ${rec.todos.map((td) => html`<${TodoLine} td=${td} owner=${owner} toggle=${toggle} dismiss=${(t: TodoRow) => dismissTodo(t, reload)} time=${html`<${T} t=${td.t} seek=${seek} ghost play />`}
+        open=${td.t != null ? () => seek(td.t!) : undefined} />`)}</section>`}
+    ${n.questions?.length > 0 && html`<section class="sec"><h2 class="sec-h">${QUEST[kind] || "待定问题"}</h2>
+      <ul class="points">${n.questions.map((c) => html`<li>${c.text}<${T} t=${c.t} seek=${seek} ghost /></li>`)}</ul></section>`}
+    ${n.terms?.length > 0 && html`<section class="sec"><h2 class="sec-h">术语和人名</h2><div class="terms">
+      ${n.terms.map((tm) => html`<div class="term intent">
+        <b>${tm.name}</b>${tm.heard.length > 0 && html`<span class="term-heard">听成 ${tm.heard.join("、")}</span>`}${tm.note && html`<span class="dim">${tm.note}</span>`}
+        ${tm.heard.length > 0 && html`<button class=${"btn sm quiet reveal" + (fixing === tm.name ? " keep" : "")} disabled=${!!fixing} onClick=${() => fixTerm(tm)}>
+          ${fixing === tm.name && html`<${Icon} of=${I.loader} spin />`}改正原文</button>`}</div>`)}
+    </div></section>`}
+  </div>`;
+}
+
+function Insights({ rec, busy, make, reload }: { rec: Detail; busy: string; make: (k: string) => void; reload: () => void }) {
+  const del = async (i: Insight) => {
+    if (!(await confirmBox(`删掉这条「${INSIGHT[i.kind] || i.kind}」？`, "删除", "", true))) return;
+    try { await Library.deleteInsight(i.id); reload(); } catch (e) { fail(e); }
+  };
+  const copy = (i: Insight) => copyText(i.content.replace(/\[\[cite:[^\]]+\]\]/g, ""));
+  // One of a kind is enough unless asked twice: a second click shows the one there is.
+  const again = async (k: string, v: string) => {
+    const had = rec.insights.find((i) => i.kind === k);
+    if (had && !(await confirmBox(`再写一份「${v}」？`, "再写", "已经有一份了"))) {
+      document.getElementById("insight-" + had.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    make(k);
+  };
+  return html`<div>
+    <div class="make">${Object.entries(INSIGHT).map(([k, v]) => html`<button class="btn sm" disabled=${!!busy || !rec.lines.length} title=${INSIGHT_HINT[k]} onClick=${() => again(k, v)}>
+      <${Icon} of=${busy === k ? I.loader : INSIGHT_ICON[k]!} spin=${busy === k} />${v}</button>`)}</div>
+    ${rec.insights.map((i) => html`<article class="insight intent" id=${"insight-" + i.id} onContextMenu=${(e: MouseEvent) => {
+        const sel = getSelection()?.toString().trim();
+        openContext(e, sel ? selectionItems(sel) : [{ label: "复制全文", icon: I.copy, run: () => copy(i) }, { label: "删除…", icon: I.trash, gap: true, run: () => del(i) }]);
+      }}>
+      <div class="insight-h"><h2>${INSIGHT[i.kind] || i.kind}</h2><span class="dim">${shortDate(i.created_at)} ${(i.created_at || "").slice(11, 16)}</span><span class="grow"></span>
+        <button class="ibtn reveal" aria-label="复制" title="复制" onClick=${() => copy(i)}><${Icon} of=${I.copy} /></button>
+        <button class="ibtn reveal" aria-label="删除" title="删除" onClick=${() => del(i)}><${Icon} of=${I.trash} /></button></div>
+      <div class="md selectable" dangerouslySetInnerHTML=${{ __html: md(i.content, i.refs, rec.id) }}></div>
+    </article>`)}
+  </div>`;
+}
+
+type Msg = { role: "user" | "ai"; text: string; refs?: Record<string, Ref>; recs?: { id: string; title: string; recorded_at: string; why: string }[] };
+
+function Composer({ value: v, set, busy, send, placeholder }: { value: string; set: (s: string) => void; busy: boolean; send: () => void; placeholder: string }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(160, Math.max(32, el.scrollHeight))}px`;
+  }, [v]);
+  return html`<form class="composer" onSubmit=${(e: Event) => { e.preventDefault(); send(); }}>
+    <textarea ref=${box} rows="1" placeholder=${placeholder} value=${v} onInput=${(e: Event) => set((e.target as HTMLTextAreaElement).value)}
+      onKeyDown=${(e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }}></textarea>
+    <button class="send" aria-label="发送" disabled=${busy || !v.trim()}><${Icon} of=${I.send} /></button>
+  </form>`;
+}
+
+// Conversations stay while the window is open: going to a cited recording
+// and back keeps them.
+const askOne = new Map<string, Msg[]>();
+
+function AskOne({ rec }: { rec: Detail }) {
+  const [msgs, setMsgsState] = useState<Msg[]>(askOne.get(rec.id) || []);
+  const setMsgs = (f: (m: Msg[]) => Msg[]) => setMsgsState((m) => { const n = f(m); askOne.set(rec.id, n); return n; });
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ask = async (question?: string) => {
+    const text = (question || q).trim();
+    if (!text || busy) return;
+    const history: Turn[] = msgs.map((m) => ({ role: m.role, text: m.text }));
+    setMsgs((m) => [...m, { role: "user", text }]);
+    setQ("");
+    setBusy(true);
+    try {
+      const r = await Library.askRecording(rec.id, text, history);
+      setMsgs((m) => [...m, { role: "ai", text: r.answer, refs: r.refs }]);
+    } catch (e) { fail(e); }
+    setBusy(false);
+  };
+  const base = baseKind(rec.kind);
+  const sugg = base === "lecture" ? ["这节课最重要的三个概念是什么？", "老师布置了什么作业？", "哪些地方可能会考？"]
+    : base === "memo" ? ["我当时想做什么？", "帮我列出里面提到的点子"] : ["我答应了谁做什么？", "有哪些分歧没有结论？", "谁提出了最关键的意见？"];
+  return html`<div class="chat">
+    ${!msgs.length && html`<div class="suggest">${sugg.map((s) => html`<button class="btn sm" onClick=${() => ask(s)}>${s}</button>`)}</div>`}
+    ${msgs.map((m) => m.role === "user" ? html`<div class="msg-u selectable">${m.text}</div>`
+      : html`<div class="msg-a"><div class="md selectable" dangerouslySetInnerHTML=${{ __html: md(m.text, m.refs, rec.id) }}></div></div>`)}
+    ${busy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在读录音</div>`}
+    <${Composer} value=${q} set=${setQ} busy=${busy} send=${() => ask()} placeholder="问这条录音" />
+  </div>`;
+}
+
+type Block = { speaker: number; who: string; start: number; lines: DetailLine[] };
+function blocksOf(lines: DetailLine[]) {
+  const voices = lines.some((l) => l.speaker >= 0);
+  const out: Block[] = [];
+  for (const l of lines) {
+    const last = out[out.length - 1];
+    const prev = last && last.lines[last.lines.length - 1];
+    const brk = !last || !prev || (voices ? l.speaker !== last.speaker : last.lines.length >= 6 || l.start - prev.end > 4);
+    if (brk) out.push({ speaker: l.speaker, who: l.who, start: l.start, lines: [l] });
+    else last!.lines.push(l);
+  }
+  return { blocks: out, voices };
+}
+
+// Space kept clear under the transcript: the player (64) and its 24 margins.
+const UNDER_TRANSCRIPT = 112;
+
+function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (t: number, play?: boolean, until?: number) => void; reload: () => void; handle: { current: Handle }; owner: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const els = useRef<Record<number, HTMLElement>>({});
+  const cur = useRef(-1);
+  const userScroll = useRef(0);
+  const [find, setFind] = useState("");
+  const [hits, setHits] = useState<HitLine[] | null>(null);
+  const [hitAt, setHitAt] = useState(0);
+  const [near, setNear] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const findInput = useRef<HTMLInputElement>(null);
+  const [who, setWho] = useState<{ s: SpeakerInfo; x: number; y: number } | null>(null);
+  const [sel, setSel] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [fix, setFix] = useState<string | null>(null);
+  const [remember, setRemember] = useState<SpeakerInfo | null>(null);
+  const { blocks, voices } = useMemo(() => blocksOf(rec.lines), [rec.lines]);
+  const starts = useMemo(() => rec.lines.map((l) => l.start), [rec.lines]);
+  const hitMap = useMemo(() => Object.fromEntries((hits || []).map((h) => [h.idx, h])) as Record<number, HitLine>, [hits]);
+  const head = useRef<HTMLDivElement>(null);
+
+  // The transcript scrolls on its own and always ends above the player.
+  useEffect(() => {
+    const b = box.current;
+    if (!b) return;
+    const narrow = matchMedia("(max-width: 1020px)");
+    const fit = () => {
+      if (narrow.matches) { b.style.maxHeight = ""; return; }
+      const room = innerHeight - b.getBoundingClientRect().top - (rec.has_audio ? UNDER_TRANSCRIPT : 48);
+      b.style.maxHeight = `${Math.max(240, Math.floor(room / 4) * 4)}px`;
+    };
+    fit();
+    const main = b.closest(".main");
+    main?.addEventListener("scroll", fit, { passive: true });
+    addEventListener("resize", fit);
+    return () => { main?.removeEventListener("scroll", fit); removeEventListener("resize", fit); };
+  }, [rec.has_audio]);
+
+  const idxAt = (t: number) => {
+    let lo = 0, hi = starts.length - 1, ans = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (starts[mid]! <= t + 0.05) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+    return ans;
+  };
+  const scrollTo = (el?: HTMLElement) => {
+    const b = box.current;
+    if (!b || !el) return;
+    const r = el.getBoundingClientRect(), br = b.getBoundingClientRect();
+    if (b.scrollHeight > b.clientHeight + 4) {
+      if (r.top < br.top + 40 || r.bottom > br.bottom - 40) b.scrollTo({ top: b.scrollTop + r.top - br.top - b.clientHeight / 3, behavior: "smooth" });
+    } else {
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  };
+  useEffect(() => {
+    handle.current.tick = (t) => {
+      const i = idxAt(t);
+      if (i === cur.current) return;
+      els.current[cur.current]?.classList.remove("cur");
+      cur.current = i;
+      const el = els.current[i];
+      if (el) {
+        el.classList.add("cur");
+        if (Date.now() - userScroll.current > 4000) scrollTo(el);
+      }
+    };
+    handle.current.reveal = (t) => {
+      const el = els.current[idxAt(t)];
+      if (!el) return;
+      scrollTo(el);
+      el.classList.remove("flash");
+      void el.offsetWidth;
+      el.classList.add("flash");
+    };
+  }, [starts]);
+  useEffect(() => {
+    if (!find.trim()) { setHits(null); return; }
+    const timer = setTimeout(() => Library.findIn(rec.id, find.trim()).then((lines) => {
+      setHits(lines);
+      setHitAt(0);
+      if (lines[0]) setTimeout(() => scrollTo(els.current[lines[0]!.idx]), 30);
+    }).catch(fail), 250);
+    return () => clearTimeout(timer);
+  }, [find, rec.lines]);
+  // Scrolling the transcript counts as intent: the find box shows for a while.
+  const nearTimer = useRef<ReturnType<typeof setTimeout>>();
+  const onWheel = () => {
+    userScroll.current = Date.now();
+    setNear(true);
+    clearTimeout(nearTimer.current);
+    nearTimer.current = setTimeout(() => setNear(false), 2400);
+  };
+  useEffect(() => () => clearTimeout(nearTimer.current), []);
+  // ⌘F opens the find box.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); findInput.current?.focus(); findInput.current?.select(); }
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
+  const step = (d: number) => {
+    if (!hits?.length) return;
+    const k = (hitAt + d + hits.length) % hits.length;
+    setHitAt(k);
+    scrollTo(els.current[hits[k]!.idx]);
+  };
+  const selected = () => {
+    const s = getSelection();
+    const text = s?.toString().trim();
+    if (!s || !text || !box.current || !s.rangeCount || !box.current.contains(s.getRangeAt(0).commonAncestorContainer)) return "";
+    return text;
+  };
+  const onMouseUp = () => {
+    const text = selected();
+    if (!text || text.length > 24 || text.includes("\n") || !box.current) { setSel(null); return; }
+    const r = getSelection()!.getRangeAt(0).getBoundingClientRect();
+    const br = box.current.getBoundingClientRect();
+    setSel({ text, x: r.left - br.left + box.current.scrollLeft, y: r.bottom - br.top + box.current.scrollTop + 8 });
+  };
+  const doFix = async (word: string, learn: boolean) => {
+    if (!fix) return;
+    try {
+      const r = await Library.correct(rec.id, fix, word, learn);
+      setFix(null);
+      setSel(null);
+      toast(`改了 ${r.lines} 处${learn ? "，记进了词表" : ""}`, { action: { label: "撤销", fn: async () => { await Library.undo(rec.id, r.id); reload(); } } });
+      reload();
+    } catch (e) { fail(e); }
+  };
+  const addWord = async (text: string) => {
+    try { await Library.addVocab(text); toast(`「${trunc(text, 10)}」记进了词表`, { action: { label: "去词表", fn: () => nav("#/settings?tab=words") } }); } catch (e) { fail(e); }
+  };
+  // Voices that don't fit the row wait behind a "+N" chip: the row stays one
+  // line, level with the tabs across from it.
+  const whos = useRef<HTMLDivElement>(null);
+  const [hiddenWho, setHiddenWho] = useState(0);
+  const [moreWho, setMoreWho] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const row = whos.current, box = head.current;
+    if (!row || !box) return;
+    const count = () => {
+      row.style.maxWidth = "";
+      const chips = [...row.children] as HTMLElement[];
+      const top = chips[0]?.offsetTop ?? 0;
+      const shown = chips.filter((c) => c.offsetTop === top);
+      const last = shown[shown.length - 1];
+      // The row ends at its last chip, so "+N" comes right after it.
+      if (last && shown.length < chips.length) {
+        row.style.maxWidth = `${Math.ceil(last.getBoundingClientRect().right - row.getBoundingClientRect().left) + 1}px`;
+      }
+      setHiddenWho(chips.length - shown.length);
+    };
+    count();
+    const watch = new ResizeObserver(count);
+    watch.observe(box);
+    watch.observe(row);
+    return () => watch.disconnect();
+  }, [rec.speakers]);
+  const openWho = (s: SpeakerInfo, el: HTMLElement) => {
+    const h = head.current!.getBoundingClientRect(), r = el.getBoundingClientRect();
+    // Under the chip, but never past the row's right edge (the popover is 320 wide).
+    setWho({ s, x: Math.max(0, Math.min(r.left - h.left, h.width - 320)), y: r.bottom - h.top + 8 });
+  };
+  const speakerItems = (s: SpeakerInfo, el: HTMLElement): MenuItem[] => {
+    const v = s.voice;
+    const others = rec.speakers.filter((o) => o.speaker !== s.speaker);
+    const items: MenuItem[] = [{ label: "改名…", icon: I.rename, run: () => openWho(s, el) }];
+    if (s.name !== owner) items.push({ label: "是我", icon: I.person, run: () => renameSpeaker(rec, s, owner, reload) });
+    if (v && !v.accepted && v.best && v.best !== v.rejected && v.best !== s.name) items.push({ label: `是 ${v.best}`, icon: I.yes, run: () => confirmVoice(rec, s, v.best, reload) });
+    if (v?.accepted) items.push({ label: `不是 ${s.name}`, icon: I.no, run: () => rejectVoice(rec, s, reload) });
+    if (s.named && !nobody(s.name)) {
+      items.push({ label: s.has_voiceprint ? "加到 TA 的声纹" : "记住声音", icon: I.newVoice, run: () => rememberVoice(rec, s, s.name, reload) });
+    } else items.push({ label: "记住声音…", icon: I.newVoice, run: () => setRemember(s) });
+    if (others.length) items.push({ label: "合并到", icon: I.merge, items: others.map((o) => ({ label: o.name, run: () => renameSpeaker(rec, s, o.name, reload) })) });
+    if (s.named && !nobody(s.name)) items.push({ label: `${s.name} 的声纹页`, icon: I.voices, gap: true, run: () => nav(personHash(s.name)) });
+    return items;
+  };
+  const onContext = (e: MouseEvent) => {
+    const text = selected();
+    if (text) {
+      const extra: MenuItem[] = [];
+      if (text.length <= 24 && !text.includes("\n")) extra.push({ label: "改错字…", icon: I.rename, run: () => setFix(text) });
+      if (text.length <= 40 && !text.includes("\n")) extra.push({ label: "加进词表", icon: I.words, run: () => addWord(text) });
+      openContext(e, selectionItems(text, extra));
+      return;
+    }
+    const ln = (e.target as HTMLElement).closest<HTMLElement>(".ln");
+    const blk = (e.target as HTMLElement).closest<HTMLElement>(".blk");
+    const line = ln ? rec.lines.find((l) => l.idx === +ln.dataset.idx!) : undefined;
+    const block = blk ? blocks[+blk.dataset.b!] : undefined;
+    const items: MenuItem[] = [];
+    if (line) items.push({ label: "从这里播放", icon: I.play, run: () => seek(line.start) }, { label: "复制这句", icon: I.copy, run: () => copyText(line.text) });
+    if (block) items.push({ label: "复制这段", icon: I.copy, run: () => copyText(block.lines.map((l) => l.text).join("")) });
+    openContext(e, items);
+  };
+  return html`<section class="tr-col intent">
+    <div class="tr-head" ref=${head}>
+      ${voices && html`<div class="whos" ref=${whos}>${rec.speakers.map((s) => html`<button class=${"chip who" + (who?.s.speaker === s.speaker ? " on" : "")} aria-haspopup="dialog"
+          onClick=${(e: MouseEvent) => openWho(s, e.currentTarget as HTMLElement)}
+          onContextMenu=${(e: MouseEvent) => openContext(e, speakerItems(s, e.currentTarget as HTMLElement))}
+          title=${`说了 ${minutes(s.seconds)}` + (s.voice?.accepted ? " · 按声纹认出" : "")}>
+          <${Avatar} name=${s.name} size=${20} talk />${s.name}</button>`)}</div>
+        ${hiddenWho > 0 && html`<button class=${"chip" + (moreWho ? " on" : "")} aria-haspopup="menu" aria-expanded=${moreWho ? "true" : "false"}
+          title="其他说话人" onClick=${(e: MouseEvent) => setMoreWho(moreWho ? null : e.currentTarget as HTMLElement)}>+${hiddenWho}</button>`}
+        ${moreWho && html`<${Menu} anchor=${moreWho} align="start" onClose=${() => setMoreWho(null)}
+          items=${rec.speakers.slice(-hiddenWho).map((s): MenuItem => ({ label: s.name, note: minutes(s.seconds), run: () => openWho(s, moreWho) }))} />`}`}
+      <div class=${"find reveal" + (find || near || finding ? " keep" : "") + (find || finding ? " open" : "")}>
+        <label class="find-box" title="在原文里找（⌘F）"><${Icon} of=${I.search} />
+          <input class="input" ref=${findInput} placeholder="在原文里找" aria-label="在原文里找" value=${find} onInput=${(e: Event) => setFind(value(e))}
+            onFocus=${() => setFinding(true)} onBlur=${() => setFinding(false)}
+            onKeyDown=${(e: KeyboardEvent) => { if (e.key === "Enter") step(e.shiftKey ? -1 : 1); if (e.key === "Escape") { setFind(""); (e.target as HTMLInputElement).blur(); } }} /></label>
+        ${hits && html`<span class="count">${hits.length ? `${hitAt + 1}/${hits.length}` : "0"}</span>
+          <button class="ibtn" aria-label="上一处" onClick=${() => step(-1)}><${Icon} of=${I.up} /></button>
+          <button class="ibtn" aria-label="下一处" onClick=${() => step(1)}><${Icon} of=${I.down} /></button>`}
+        ${find && html`<button class="ibtn" aria-label="不找了" title="不找了（esc）" onClick=${() => { setFind(""); setFinding(false); }}><${Icon} of=${I.close} /></button>`}
+      </div>
+      ${who && html`<${SpeakerPop} rec=${rec} who=${who} owner=${owner} close=${() => setWho(null)} reload=${reload} remember=${() => { setRemember(who.s); setWho(null); }} seek=${seek} />`}
+    </div>
+    <div class="tr selectable" ref=${box} onMouseUp=${onMouseUp} onWheel=${onWheel} onContextMenu=${onContext}>
+      ${!rec.lines.length && html`<div class="empty sm">${rec.status === "ready" ? "没有原文" : html`<${Icon} of=${I.loader} spin />`}</div>`}
+      ${blocks.map((b, bi) => html`<div class="blk" data-b=${bi}>
+        <div class="blk-h">${voices && b.speaker >= 0 && html`<${Avatar} name=${b.who} size=${24} />`}${voices && html`<span class="blk-who">${b.who || "未识别"}</span>`}<span class="tt">${clock(b.start)}</span></div>
+        <p class="blk-p">${b.lines.map((l) => {
+          const h = hitMap[l.idx];
+          const isCur = hits && hits[hitAt] && hits[hitAt]!.idx === l.idx;
+          return html`<span class="ln" data-idx=${l.idx} ref=${(el: HTMLElement | null) => { if (el) els.current[l.idx] = el; }} title=${clock(l.start)}
+            onClick=${() => { if (!getSelection()?.toString()) seek(l.start); }}>${h ? marked(l.text, h.spans, soundClass(h.match) + (isCur ? " cur" : "")) : l.text}</span>`;
+        })}</p>
+      </div>`)}
+      ${sel && html`<div class="selfix" style=${`left:${Math.max(0, sel.x)}px;top:${sel.y}px`}>
+        <button class="btn sm" onMouseDown=${(e: MouseEvent) => e.preventDefault()} onClick=${() => setFix(sel.text)}>改错字</button></div>`}
+    </div>
+    ${fix && html`<${FixModal} heard=${fix} close=${() => { setFix(null); setSel(null); }} apply=${doFix} />`}
+    ${remember && html`<${NameVoice} s=${remember} close=${() => setRemember(null)} apply=${(name: string) => { setRemember(null); rememberVoice(rec, remember, name, reload); }} />`}
+  </section>`;
+}
+
+function FixModal({ heard, close, apply }: { heard: string; close: () => void; apply: (w: string, learn: boolean) => void }) {
+  const [word, setWord] = useState("");
+  const [learn, setLearn] = useState(true);
+  return html`<${Modal} title=${`把「${trunc(heard, 12)}」改成`} onClose=${close}>
+    <input class="input" autofocus value=${word} aria-label="正确写法" onInput=${(e: Event) => setWord(value(e))} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && word.trim() && apply(word.trim(), learn)} />
+    <label class="toggle-row" title="以后自动改"><input type="checkbox" class="toggle" checked=${learn} onChange=${(e: Event) => setLearn((e.target as HTMLInputElement).checked)} />记进词表</label>
+    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!word.trim()} onClick=${() => apply(word.trim(), learn)}>全部改正</button></div>
+  </${Modal}>`;
+}
+
+/** Asks who an unnamed voice is before remembering it. */
+function NameVoice({ s, close, apply }: { s: SpeakerInfo; close: () => void; apply: (name: string) => void }) {
+  const all = usePeople();
+  const [name, setName] = useState("");
+  return html`<${Modal} title=${`${s.name} 是谁`} onClose=${close}>
+    <input class="input" autofocus placeholder="名字" aria-label="名字" list="voice-names" value=${name} onInput=${(e: Event) => setName(value(e))}
+      onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && !e.isComposing && name.trim() && apply(name.trim())} />
+    <datalist id="voice-names">${[...all.keys()].map((n) => html`<option value=${n} />`)}</datalist>
+    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!name.trim()} onClick=${() => apply(name.trim())}>记住声音</button></div>
+  </${Modal}>`;
+}
+
+async function renameSpeaker(rec: Detail, s: SpeakerInfo, name: string, reload: () => void) {
+  try {
+    const r = await Library.renameSpeaker(rec.id, s.speaker, name);
+    toast(!r.merged ? `改成了「${name}」` : nobody(name) && !nobody(s.name) ? `「${name}」并进了「${s.name}」` : `已合并到「${name}」`);
+    reload();
+    loadPeople();
+  } catch (e) { fail(e); }
+}
+async function confirmVoice(rec: Detail, s: SpeakerInfo, name: string, reload: () => void) {
+  try {
+    const r = await Library.confirmVoice(rec.id, s.speaker, name);
+    toast(r.voice ? `改成了「${name}」，声纹也加上了` : `改成了「${name}」`);
+    reload();
+  } catch (e) { fail(e); }
+}
+async function rejectVoice(rec: Detail, s: SpeakerInfo, reload: () => void) {
+  try { await Library.rejectVoice(rec.id, s.speaker); toast(`这段不再算作「${s.name}」`); reload(); } catch (e) { fail(e); }
+}
+async function rememberVoice(rec: Detail, s: SpeakerInfo, name: string, reload: () => void) {
+  try {
+    const r = await Library.rememberVoice(rec.id, s.speaker, name);
+    if (r.voice) { toast(r.created ? `记住了「${name}」的声音` : `给「${name}」加了 ${seconds(r.seconds)}声音`); reload(); }
+  } catch (e) { fail(e); }
+}
+
+function SpeakerPop({ rec, who, owner, close, reload, remember, seek }: {
+  rec: Detail; who: { s: SpeakerInfo; x: number; y: number }; owner: string; close: () => void; reload: () => void; remember: () => void;
+  seek: (t: number, play?: boolean, until?: number) => void;
+}) {
+  const s = who.s, v = s.voice;
+  const [name, setName] = useState(s.named ? s.name : "");
+  const [people, setPeople] = useState<string[]>([]);
+  const [busy, setBusy] = useState("");
+  const [mergeAt, setMergeAt] = useState<HTMLElement | null>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  useDismiss(pop, close);
+  useEffect(() => { Library.people().then((ps) => setPeople(ps.map((p) => p.name))).catch(() => {}); }, []);
+  const others = rec.speakers.filter((o) => o.speaker !== s.speaker);
+  const suggest = v && !v.accepted && v.best && v.best !== v.rejected && v.best !== s.name && v.score >= 0.4 ? v : null;
+  const run = async (what: string, fn: () => Promise<void>) => { setBusy(what); await fn(); setBusy(""); close(); };
+  const named = s.named && !nobody(s.name);
+  // To tell who it is, hear the longest thing they say (up to 12 seconds).
+  const sample = useMemo(() => rec.lines.filter((l) => l.speaker === s.speaker).sort((a, b) => (b.end - b.start) - (a.end - a.start))[0], [rec.lines, s.speaker]);
+  const merge = (o: SpeakerInfo) => run("merge", () => renameSpeaker(rec, s, o.name, reload));
+  return html`<div class="pop" ref=${pop} role="dialog" aria-label=${s.name} style=${`left:${who.x}px;top:${who.y}px`}>
+    <div class="pop-h"><${Avatar} name=${s.name} size=${40} talk /><span class="grow"><b>${s.name}</b><span class="dim">说了 ${minutes(s.seconds)}</span></span>
+      ${sample && rec.has_audio && html`<button class="ibtn" aria-label="听一听" title="听一听" onClick=${() => seek(sample.start, true, Math.min(sample.end, sample.start + 12))}><${Icon} of=${I.play} /></button>`}
+      <button class="ibtn" aria-label="关闭" onClick=${close}><${Icon} of=${I.close} /></button></div>
+    ${v?.accepted && html`<div class="pop-row"><span class="grow dim" title=${`相似度 ${score(v.score)}`}>按声纹认出</span>
+      <button class="btn sm quiet" disabled=${!!busy} onClick=${() => run("no", () => rejectVoice(rec, s, reload))}><${Icon} of=${I.no} />不是 TA</button></div>`}
+    ${suggest && html`<div class="pop-row"><${Avatar} name=${suggest.best} size=${24} /><span class="grow" title=${`相似度 ${score(suggest.score)}`}>可能是 <b>${suggest.best}</b></span>
+      <button class="btn sm" disabled=${!!busy} onClick=${() => run("yes", () => confirmVoice(rec, s, suggest.best, reload))}>
+        ${busy === "yes" ? html`<${Icon} of=${I.loader} spin />` : html`<${Icon} of=${I.yes} />`}是 TA</button></div>`}
+    <input class="input" list="ppl" placeholder="名字" aria-label="名字" value=${name} onInput=${(e: Event) => setName(value(e))}
+      onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && name.trim() && run("rename", () => renameSpeaker(rec, s, name.trim(), reload))} />
+    <datalist id="ppl">${[...new Set([owner, ...people])].map((p) => html`<option value=${p} />`)}</datalist>
+    <div class="row wrap">
+      <button class="btn sm primary" disabled=${!!busy || !name.trim() || name.trim() === s.name} onClick=${() => run("rename", () => renameSpeaker(rec, s, name.trim(), reload))}>${named ? "改名" : "起名"}</button>
+      ${s.name !== owner && html`<button class="btn sm" disabled=${!!busy} onClick=${() => run("me", () => renameSpeaker(rec, s, owner, reload))}>是我</button>`}
+      ${named && html`<button class="btn sm" disabled=${!!busy} title=${s.has_voiceprint ? "以后认得更准" : "以后能认出 TA"}
+        onClick=${() => run("voice", () => rememberVoice(rec, s, s.name, reload))}>
+        ${busy === "voice" ? html`<${Icon} of=${I.loader} spin />` : html`<${Icon} of=${I.newVoice} />`}${s.has_voiceprint ? "再加一段声音" : "记住声音"}</button>`}
+      ${!named && html`<button class="btn sm" disabled=${!!busy} onClick=${remember}><${Icon} of=${I.newVoice} />记住声音…</button>`}
+    </div>
+    ${others.length === 1 && html`<div class="row wrap"><button class="btn sm quiet" disabled=${!!busy} onClick=${() => merge(others[0]!)}>和 ${others[0]!.name} 是同一个人</button></div>`}
+    ${others.length > 1 && html`<div class="row wrap"><button class="btn sm quiet" disabled=${!!busy} aria-haspopup="menu" aria-expanded=${mergeAt ? "true" : "false"}
+      onClick=${(e: MouseEvent) => setMergeAt(mergeAt ? null : e.currentTarget as HTMLElement)}>和谁是同一个人<${Icon} of=${I.down} /></button></div>
+      ${mergeAt && html`<${Menu} anchor=${mergeAt} align="start" onClose=${() => setMergeAt(null)} items=${others.map((o): MenuItem => ({ label: o.name, note: minutes(o.seconds), run: () => merge(o) }))} />`}`}
+    ${named && html`<button class="pop-link" onClick=${() => { close(); nav(personHash(s.name)); }}>${s.name} 的声纹页<${Icon} of=${I.sub} /></button>`}
+  </div>`;
+}
+
+function Player({ src, duration, topics, audioRef, onTick, recId, lines }: {
+  src: string; duration: number; topics: Topic[]; audioRef: { current: HTMLAudioElement | null }; onTick: (t: number) => void; recId: string; lines: DetailLine[];
+}) {
+  const [time, setTime] = useState(0);
+  const [dur, setDur] = useState(duration || 0);
+  const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState(1);
+  const bar = useRef<HTMLDivElement>(null);
+  const rates = [1, 1.25, 1.5, 2];
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest("input, textarea, select, button")) return;
+      const a = audioRef.current;
+      if (!a) return;
+      if (e.code === "Space") { e.preventDefault(); if (a.paused) a.play(); else a.pause(); }
+      if (e.code === "ArrowLeft" && e.altKey) a.currentTime = Math.max(0, a.currentTime - 15);
+      if (e.code === "ArrowRight" && e.altKey) a.currentTime = a.currentTime + 15;
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
+  // Whoever speaks moves their mouth with the sound (src/talk.ts); the
+  // loudness is asked for the first time the recording plays.
+  const whoAt = useMemo(() => speakerAt(lines), [lines]);
+  const loud = useRef<Uint8Array | null>(null);
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    let asked = false;
+    const ask = () => { if (!asked) { asked = true; loudness("rec", recId).then((l) => { loud.current = l; }); } };
+    el.addEventListener("play", ask);
+    const stop = talkWith(el, () => loud.current, whoAt);
+    return () => { el.removeEventListener("play", ask); stop(); };
+  }, [recId, whoAt]);
+  // Who speaks at the playhead, once it has played; between lines, the one before, quiet.
+  const lastWho = useRef<string | null>(null);
+  const whoNow = whoAt(time);
+  if (whoNow) lastWho.current = whoNow;
+  const [started, setStarted] = useState(false);
+  const shown = whoNow || lastWho.current || "";
+  const jump = (e: MouseEvent) => {
+    const r = bar.current!.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    audioRef.current!.currentTime = f * dur;
+  };
+  const at = dur ? (time / dur) * 100 : 0;
+  const a = () => audioRef.current!;
+  return html`<div class="dock"><div class="player">
+    <audio ref=${audioRef} src=${src} preload="metadata"
+      onTimeUpdate=${(e: Event) => { const el = e.target as HTMLAudioElement; setTime(el.currentTime); onTick(el.currentTime); }}
+      onLoadedMetadata=${(e: Event) => { const el = e.target as HTMLAudioElement; if (isFinite(el.duration)) setDur(el.duration); el.playbackRate = rate; }}
+      onPlay=${() => { setPlaying(true); setStarted(true); }} onPause=${() => setPlaying(false)} />
+    <button class="ibtn skip" aria-label="后退 15 秒" title="后退 15 秒（⌥←）" onClick=${() => { a().currentTime -= 15; }}><${Icon} of=${I.back15} /></button>
+    <button class="play" aria-label=${playing ? "暂停" : "播放"} onClick=${() => (a().paused ? a().play() : a().pause())}><${Icon} of=${playing ? I.pause : I.play} filled /></button>
+    <button class="ibtn skip" aria-label="前进 15 秒" title="前进 15 秒（⌥→）" onClick=${() => { a().currentTime += 15; }}><${Icon} of=${I.ahead15} /></button>
+    ${lines.length > 0 && started && html`<span class=${"now-who" + (whoNow ? "" : " quiet")} title=${shown}>${shown
+      ? html`<${Avatar} name=${shown} size=${40} talk key=${shown} /><span class="now-name">${shown}</span>`
+      : html`<span class="avatar ghost" style="--s:40px" aria-hidden="true"></span>`}</span>`}
+    <span class="clock">${clock(time)}<span class="clock-all"> / ${clock(dur)}</span></span>
+    <div class="seek" ref=${bar} onClick=${jump} role="slider" aria-label="进度" aria-valuemin="0" aria-valuemax=${Math.round(dur)} aria-valuenow=${Math.round(time)}>
+      <div class="seek-track"></div><div class="seek-fill" style=${`width:${at}%`}></div>
+      ${(topics || []).map((tp) => html`<div class="seek-mark" title=${`${clock(tp.start)} ${tp.title}`} style=${`left:${dur ? (tp.start / dur) * 100 : 0}%`}></div>`)}
+      <div class="seek-knob" style=${`left:${at}%`}></div>
+    </div>
+    <button class="btn sm quiet rate" title="播放速度" onClick=${() => { const r = rates[(rates.indexOf(rate) + 1) % rates.length]!; setRate(r); a().playbackRate = r; }}>${rate}×</button>
+  </div></div>`;
+}
+
+// MARK: - Search
+
+const looksLikeDescription = (q: string) => q.length >= 9 || /什么|哪|谁|那次|那个|时候|吗|怎么|为什么|有没有|关于/.test(q);
+// The last search's results, for coming back to it.
+const lastSearch: { q: string; res: SearchResult | null; ai: FindResult | null } = { q: "", res: null, ai: null };
+
+function HitRow({ to, lead, who, text }: { to: string; lead: unknown; who?: string; text: unknown }) {
+  return html`<div class="hit" role="link" tabIndex=${0} onClick=${() => nav(to)} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && nav(to)}
+      onContextMenu=${(e: MouseEvent) => openContext(e, [{ label: "打开", icon: I.note, run: () => nav(to) }])}>
+    <span>${lead}</span><span class="hit-txt">${who && html`<span class="w"><${Avatar} name=${who} size=${20} />${who}</span>`}${text}</span></div>`;
+}
+
+function SearchPage({ q }: { q: string }) {
+  const cached = lastSearch.q === q;
+  const [res, setRes] = useState<SearchResult | null>(cached ? lastSearch.res : null);
+  const [aiRes, setAi] = useState<FindResult | null>(cached ? lastSearch.ai : null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const runAI = async () => {
+    setAiBusy(true);
+    try { const r = await Library.find(q); setAi(r); if (lastSearch.q === q) lastSearch.ai = r; } catch (e) { fail(e); }
+    setAiBusy(false);
+  };
+  useEffect(() => {
+    if (lastSearch.q === q && lastSearch.res) return;
+    setRes(null);
+    setAi(null);
+    if (!q) return;
+    lastSearch.q = q; lastSearch.res = null; lastSearch.ai = null;
+    Library.search(q).then((r) => {
+      setRes(r);
+      lastSearch.res = r;
+      if (looksLikeDescription(q) || r.recordings.length === 0) runAI();
+    }).catch(fail);
+  }, [q]);
+  const line = (id: string, l: { start: number; who?: string; text: string; spans?: number[][]; match?: string }) =>
+    html`<${HitRow} to=${`#/r/${id}@${Math.floor(l.start)}`} lead=${html`<span class="t">${clock(l.start)}</span>`} who=${l.who} text=${marked(l.text, l.spans, soundClass(l.match))} />`;
+  const title = (id: string, t: string) => html`<button class="hit-title" onClick=${() => nav("#/r/" + id)}>${t}</button>`;
+  // Nothing found either way is one line; an empty half isn't shown.
+  const found = res ? res.recordings.length : 0, aiFound = aiRes ? aiRes.recordings.length : 0;
+  const nothing = res !== null && !found && !aiBusy && !aiFound;
+  return html`<div class="page narrow">
+    <button class="back" onClick=${back}><${Icon} of=${I.back} />${backLabel("录音")}</button>
+    <${SearchBox} initial=${q} />
+    ${nothing && html`<div class="empty">没找到「${trunc(q, 20)}」</div>`}
+    ${(aiBusy || (!!aiRes && (aiFound > 0 || found > 0))) && html`<section class="sec">
+      <h2 class="sec-h">AI 找到${aiRes && html`<span class="n">${aiFound}</span>`}</h2>
+      ${aiBusy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在找</div>`}
+      ${aiRes && !aiFound && html`<p class="dim">没有别的了</p>`}
+      ${aiRes?.recordings.map((r) => html`<div class="hit-rec">
+        <div class="hit-head">${title(r.id, r.title)}<span class="dim">${longDate(r.recorded_at)}</span></div>
+        ${r.why && html`<p class="hit-why">${r.why}</p>`}
+        ${(r.lines || []).slice(0, 3).map((l) => line(r.id, l))}
+      </div>`)}
+    </section>`}
+    ${res === null ? (q ? html`<div class="empty"><${Icon} of=${I.loader} spin /></div>` : "") : found > 0 && html`<section class="sec">
+      <div class="sec-row"><h2 class="sec-h">含「${trunc(q, 12)}」<span class="n">${found} 条录音</span></h2>
+        ${!aiRes && !aiBusy && html`<button class="btn sm" onClick=${runAI}><${Icon} of=${I.ai} />让 AI 找</button>`}</div>
+      ${res.recordings.map((r) => html`<div class="hit-rec">
+        <div class="hit-head">${title(r.id, r.title)}<span class="dim">${shortDate(r.recorded_at)} · ${r.total} 处</span></div>
+        ${r.notes.slice(0, 3).map((nh) => html`<${HitRow} to=${`#/r/${r.id}${nh.t != null ? "@" + Math.floor(nh.t) : ""}`} lead=${html`<${Icon} of=${I.note} label="纪要" />`} text=${marked(nh.text, nh.spans, soundClass(nh.match))} />`)}
+        ${r.lines.slice(0, 6).map((l) => line(r.id, l))}
+        ${r.total > 6 && html`<button class="more-hits" onClick=${() => nav("#/r/" + r.id)}>还有 ${r.total - 6} 处</button>`}
+      </div>`)}
+    </section>`}
+  </div>`;
+}
+
+// MARK: - Ask the library
+
+function Sources({ recs }: { recs: NonNullable<Msg["recs"]> }) {
+  const [open, setOpen] = useState(false);
+  return html`<div class="sources">
+    <button class="btn sm quiet" aria-expanded=${open ? "true" : "false"} onClick=${() => setOpen(!open)}>${recs.length} 条录音<${Icon} of=${open ? I.up : I.down} /></button>
+    ${open && html`<ul class="src-list">${recs.map((r) => html`<li><button class="link" onClick=${() => nav("#/r/" + r.id)}>${shortDate(r.recorded_at)} ${r.title}</button><span class="dim">${r.why}</span></li>`)}</ul>`}
+  </div>`;
+}
+
+let askLibrary: Msg[] = [];
+
+/** Questions to start with, from the library itself: its latest recording, who comes up most. */
+function askIdeas(recs: Brief[], owner: string): string[] {
+  const ready = recs.filter((r) => r.status === "ready").sort((a, b) => (b.recorded_at || "").localeCompare(a.recorded_at || ""));
+  if (!ready.length) return [];
+  const out = ["最近一周我答应了别人什么？"];
+  if (ready[0]!.title) out.push(`「${trunc(ready[0]!.title, 14)}」定了什么？`);
+  const seen = new Map<string, number>();
+  for (const r of ready) for (const p of r.people) if (p !== owner) seen.set(p, (seen.get(p) || 0) + 1);
+  const top = [...seen].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (top) out.push(`${top}${/[A-Za-z0-9]$/.test(top) ? " " : ""}最近在忙什么？`);
+  if (ready.length >= 3) out.push("哪些问题讨论了好几次还没解决？");
+  return out;
+}
+
+function AskPage() {
+  const [msgs, setMsgsState] = useState<Msg[]>(askLibrary);
+  const setMsgs = (f: (m: Msg[]) => Msg[]) => setMsgsState((m) => (askLibrary = f(m)));
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ask = async (question?: string) => {
+    const text = (question || q).trim();
+    if (!text || busy) return;
+    const history: Turn[] = msgs.map((m) => ({ role: m.role, text: m.text }));
+    setMsgs((m) => [...m, { role: "user", text }]);
+    setQ("");
+    setBusy(true);
+    try {
+      const r = await Library.askLibrary(text, history);
+      setMsgs((m) => [...m, { role: "ai", text: r.answer, refs: r.refs, recs: r.recordings }]);
+    } catch (e) { fail(e); }
+    setBusy(false);
+  };
+  const status = statusStore.use();
+  const [recs, setRecs] = useState<Brief[] | null>(null);
+  useEffect(() => { Library.recordings("", "", "").then(setRecs).catch(() => setRecs([])); }, []);
+  const sugg = useMemo(() => askIdeas(recs || [], status?.owner || ""), [recs, status?.owner]);
+  return html`<div class="page narrow">
+    <header class="head"><h1>问问</h1>${msgs.length > 0 && html`<button class="btn sm quiet" onClick=${() => setMsgs(() => [])}>新的对话</button>`}</header>
+    <div class="chat">
+      ${!msgs.length && recs !== null && (sugg.length ? html`<div class="suggest">${sugg.map((s) => html`<button class="btn sm" onClick=${() => ask(s)}>${s}</button>`)}</div>`
+        : html`<div class="empty"><b class="empty-h">还没有录音</b><span>导入以后就能问</span></div>`)}
+      ${msgs.map((m) => m.role === "user" ? html`<div class="msg-u selectable">${m.text}</div>` : html`<div class="msg-a">
+        <div class="md selectable" dangerouslySetInnerHTML=${{ __html: md(m.text, m.refs) }}></div>
+        ${(m.recs?.length || 0) > 0 && html`<${Sources} recs=${m.recs!} />`}
+      </div>`)}
+      ${busy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在找</div>`}
+    </div>
+    <div class="dock"><${Composer} value=${q} set=${setQ} busy=${busy} send=${() => ask()} placeholder="问整个录音库" /></div>
+  </div>`;
+}
+
+// MARK: - Todos
+
+/** The people a to-do is on: 「嘉慧、浩然」 is both; 「对方」 and the like are no one. */
+function ownersOf(o: string): string[] {
+  const names = (o || "").split(/[、,，/]/).map((x) => x.trim()).filter((x) => x && !/^(未指定|对方|待定|无|不详)$/.test(x));
+  return names.length ? names : ["未指定"];
+}
+
+function TodosPage() {
+  const status = statusStore.use();
+  const [tab, setTab] = useState("open");
+  const [rows, setRows] = useState<TodoRow[] | null>(null);
+  // Who to show: the owner's own at first, when there are any.
+  const [picked, setWho] = useState<string | null>(null);
+  const [ownerMenu, setOwnerMenu] = useState<HTMLElement | null>(null);
+  const owner = status?.owner || "我";
+  const who = picked ?? (status && status.todos_mine > 0 ? owner : "");
+  const load = useCallback(() => { Library.todos(tab).then(setRows).catch(fail); }, [tab]);
+  useEffect(() => { load(); }, [load]);
+  const toggle = async (t: TodoRow) => {
+    try { await Library.setTodo(t.id, t.status === "done" ? "open" : "done"); load(); } catch (e) { fail(e); }
+  };
+  // Owners by how many to-dos they hold, me first and 未指定 last.
+  const tally = new Map<string, number>();
+  for (const r of rows || []) for (const o of ownersOf(r.owner)) tally.set(o, (tally.get(o) || 0) + 1);
+  const rank = (o: string) => (o === owner ? -1 : o === "未指定" ? 1 : 0);
+  const owners = [...tally.keys()].sort((a, b) => rank(a) - rank(b) || tally.get(b)! - tally.get(a)!);
+  const ownerItems: MenuItem[] = [{ label: "所有人", checked: !who, note: String(rows?.length || 0), run: () => setWho("") },
+    ...owners.map((o, i) => ({ label: o, checked: who === o, gap: i === 0, note: String(tally.get(o)), run: () => setWho(o) }))];
+  const shown = (rows || []).filter((r) => !who || ownersOf(r.owner).includes(who));
+  const groups: { rec_id: string; title: string; recorded_at: string; items: TodoRow[] }[] = [];
+  for (const r of shown) {
+    const last = groups[groups.length - 1];
+    if (!last || last.rec_id !== r.rec_id) groups.push({ rec_id: r.rec_id, title: r.title || "", recorded_at: r.recorded_at || "", items: [r] });
+    else last.items.push(r);
+  }
+  return html`<div class="page narrow">
+    <header class="head"><h1>待办</h1></header>
+    <div class="filters todo-filters">
+      ${[["open", "未完成"], ["done", "已完成"], ["all", "全部"]].map(([k, v]) => html`<button class=${"chip" + (tab === k ? " on" : "")} onClick=${() => setTab(k!)}>${v}</button>`)}
+      ${(owners.length > 1 || who) && html`<span class="filters-gap"></span>
+        <button class=${"chip" + (who ? " on" : "")} aria-haspopup="menu" aria-expanded=${ownerMenu ? "true" : "false"}
+          onClick=${(e: MouseEvent) => setOwnerMenu(ownerMenu ? null : (e.currentTarget as HTMLElement))}>${who && who !== "未指定" && html`<${Avatar} name=${who} size=${20} />`}${who || "负责人"}<${Icon} of=${I.down} /></button>
+        ${ownerMenu && html`<${Menu} anchor=${ownerMenu} align="start" items=${ownerItems} onClose=${() => setOwnerMenu(null)} />`}`}
+    </div>
+    ${rows === null ? html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`
+      : !shown.length ? html`<div class="empty">${status && !status.todos_all ? "还没有待办" : tab === "open" ? "都做完了" : tab === "done" ? "还没有做完的" : "没有待办"}</div>`
+      : groups.map((g) => html`<section class="todo-group">
+        <div class="group-h"><button class="group-title" onClick=${() => nav("#/r/" + g.rec_id)}>${g.title}</button><span class="dim">${shortDate(g.recorded_at)}</span></div>
+        ${g.items.map((t) => html`<${TodoLine} td=${t} owner=${owner} toggle=${toggle} dismiss=${(x: TodoRow) => dismissTodo(x, load)}
+          open=${t.t != null ? () => nav(`#/r/${t.rec_id}@${Math.floor(t.t!)}`) : undefined}
+          time=${t.t != null && html`<span class="t ghost listen" role="link" tabIndex=${0} title="听当时怎么说的" data-go=${`#/r/${t.rec_id}@${Math.floor(t.t)}`}><${Icon} of=${I.play} />${clock(t.t)}</span>`} />`)}
+      </section>`)}
+  </div>`;
+}
+
+export function mount(el: HTMLElement) {
+  render(html`<${App} />`, el);
+}

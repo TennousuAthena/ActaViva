@@ -1,0 +1,755 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
+
+	"actaviva/internal/core"
+)
+
+// Library is what the page calls: the recordings, their notes, search, the AI
+// features and the settings.
+type Library struct{}
+
+// Brief is a recording in the list.
+type Brief struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Kind        string   `json:"kind"`
+	Status      string   `json:"status"`
+	Stage       string   `json:"stage"`
+	StageLabel  string   `json:"stage_label"`
+	Progress    float64  `json:"progress"`
+	Error       string   `json:"error"`
+	Duration    float64  `json:"duration"`
+	RecordedAt  string   `json:"recorded_at"`
+	CreatedAt   string   `json:"created_at"`
+	Summary     string   `json:"summary"`
+	People      []string `json:"people"`
+	NotesStatus string   `json:"notes_status"`
+	TodosOpen   int      `json:"todos_open"`
+	HasAudio    bool     `json:"has_audio"`
+	Tags        []string `json:"tags"`
+	SourceName  string   `json:"source_name"`
+}
+
+func stageLabel(rec *core.Recording) string {
+	st := rec.Stage
+	if st == "" {
+		st = core.NextStage(rec)
+	}
+	return core.StageLabel[st]
+}
+
+func brief(rec *core.Recording, todos map[string]int) Brief {
+	return Brief{ID: rec.ID, Title: rec.Title, Kind: rec.Kind, Status: rec.Status, Stage: rec.Stage, StageLabel: stageLabel(rec),
+		Progress: rec.Progress, Error: rec.Error, Duration: rec.Duration, RecordedAt: rec.RecordedAt, CreatedAt: rec.CreatedAt,
+		Summary: core.UnquoteMeIn(rec.Summary), People: core.Names(rec), NotesStatus: rec.NotesStatus, TodosOpen: todos[rec.ID],
+		HasAudio: rec.AudioFile != "" && fileExists(filepath.Join(core.RecDir(rec.ID), "audio.m4a")), Tags: rec.Tags,
+		SourceName: rec.SourceName}
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+func openTodoCounts() map[string]int {
+	rows, _ := core.DB.Q("SELECT rec_id, count(*) AS c FROM todos WHERE status='open' GROUP BY rec_id")
+	out := map[string]int{}
+	for _, r := range rows {
+		out[r.S("rec_id")] = int(r.I("c"))
+	}
+	return out
+}
+
+// Status is what the sidebar shows.
+type Status struct {
+	Queue       []Brief           `json:"queue"`
+	Total       int               `json:"total"`
+	Failed      int               `json:"failed"`
+	Seconds     float64           `json:"seconds"`
+	OMLX        bool              `json:"omlx"`
+	Speech      bool              `json:"speech"`
+	Voiceprints []string          `json:"voiceprints"`
+	LLM         LLMStatus         `json:"llm"`
+	ASR         ASRStatus         `json:"asr"`
+	Kinds       map[string]string `json:"kinds"`
+	KindList    []core.KindDef    `json:"kind_list"`
+	Stages      map[string]string `json:"stages"`
+	Owner       string            `json:"owner"`
+	TodosOpen   int               `json:"todos_open"`
+	TodosAll    int               `json:"todos_all"`
+	TodosMine   int               `json:"todos_mine"`
+	Home        string            `json:"home"`
+	Processing  bool              `json:"processing"`
+	// MediaBase is where the loopback server serves audio, clips and avatars.
+	MediaBase string `json:"media_base"`
+}
+
+// LLMStatus says which AI service is set up.
+type LLMStatus struct {
+	Configured bool   `json:"configured"`
+	Model      string `json:"model"`
+	Backend    string `json:"backend"`
+	Provider   string `json:"provider"`
+}
+
+// ASRStatus says which service transcribes. Up is checked for oMLX only;
+// another service is taken to be there until a recording says otherwise.
+type ASRStatus struct {
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	Local    bool   `json:"local"`
+	Up       bool   `json:"up"`
+}
+
+var omlxCache struct {
+	at time.Time
+	up bool
+}
+
+// Status reports the queue, the services and the library's size.
+func (Library) Status() Status {
+	s := core.LoadSettings()
+	queue := []Brief{}
+	for _, r := range core.AllRecs("WHERE status IN ('queued','processing') ORDER BY created_at") {
+		queue = append(queue, brief(r, nil))
+	}
+	if time.Since(omlxCache.at) > 10*time.Second {
+		omlxCache.up, omlxCache.at = core.OMLXUp(), time.Now()
+	}
+	row, _ := core.DB.Q1("SELECT count(*) AS total, sum(status='failed') AS failed, sum(duration) AS seconds FROM recordings")
+	// Mine: the owner's, alone or with others (「我、嘉慧」).
+	todos, _ := core.DB.Q1("SELECT sum(status='open') AS c, sum(status!='dismissed') AS n, "+
+		"sum(status='open' AND ('、'||replace(replace(replace(owner,'，','、'),',','、'),'/','、')||'、') LIKE '%、'||?||'、%') AS mine FROM todos", s.OwnerName)
+	names := core.VoiceIDs()
+	kinds := map[string]string{}
+	for _, k := range core.KindList() {
+		kinds[k.ID] = k.Name
+	}
+	st := Status{Queue: queue, OMLX: omlxCache.up, Speech: fileExists(core.SpeechBin), Voiceprints: names,
+		LLM: LLMStatus{Configured: core.LLMConfigured(s.LLM), Model: core.LLMLabel(s.LLM), Backend: s.LLM.Backend,
+			Provider: core.LLMProvider(s.LLM)},
+		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),
+			Up: s.ASR.Provider != "omlx" || omlxCache.up},
+		Kinds: kinds, KindList: core.KindList(), Stages: core.StageLabel, Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
+	if row != nil {
+		st.Total, st.Failed, st.Seconds = int(row.I("total")), int(row.I("failed")), row.F("seconds")
+	}
+	if todos != nil {
+		st.TodosOpen, st.TodosAll, st.TodosMine = int(todos.I("c")), int(todos.I("n")), int(todos.I("mine"))
+	}
+	return st
+}
+
+// Recordings lists the library, newest first, optionally of one kind, with
+// one person or with one tag.
+func (Library) Recordings(kind, person, tag string) []Brief {
+	todos := openTodoCounts()
+	out := []Brief{}
+	for _, r := range core.AllRecs("ORDER BY recorded_at DESC, created_at DESC") {
+		if kind != "" && r.Kind != kind {
+			continue
+		}
+		if person != "" && !containsStr(core.Names(r), person) {
+			continue
+		}
+		if tag != "" && !containsStr(r.Tags, tag) {
+			continue
+		}
+		out = append(out, brief(r, todos))
+	}
+	return out
+}
+
+func containsStr(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+// DetailLine is a transcript line with its speaker's name.
+type DetailLine struct {
+	Idx     int     `json:"idx"`
+	Start   float64 `json:"start"`
+	End     float64 `json:"end"`
+	Speaker int     `json:"speaker"`
+	Conf    float64 `json:"conf"`
+	Text    string  `json:"text"`
+	Who     string  `json:"who"`
+}
+
+// VoiceInfo is how sure the voiceprints were about a voice.
+type VoiceInfo struct {
+	// Best is the name of the closest voiceprint, Voice its id.
+	Best     string  `json:"best"`
+	Voice    string  `json:"voice"`
+	Score    float64 `json:"score"`
+	Margin   float64 `json:"margin"`
+	Accepted bool    `json:"accepted"`
+	// Rejected is the name the user said this voice is not.
+	Rejected string `json:"rejected"`
+}
+
+// SpeakerInfo is one voice of a recording.
+type SpeakerInfo struct {
+	Speaker int        `json:"speaker"`
+	Name    string     `json:"name"`
+	Seconds float64    `json:"seconds"`
+	Lines   int        `json:"lines"`
+	Named   bool       `json:"named"`
+	Voice   *VoiceInfo `json:"voice"`
+	// HasVoiceprint says the person named has a voiceprint.
+	HasVoiceprint bool `json:"has_voiceprint"`
+}
+
+// CorrectionInfo is a fix that can still be undone.
+type CorrectionInfo struct {
+	ID        int64  `json:"id"`
+	Heard     string `json:"heard"`
+	Word      string `json:"word"`
+	CreatedAt string `json:"created_at"`
+}
+
+// Detail is one recording with everything the page shows.
+type Detail struct {
+	ID          string            `json:"id"`
+	Title       string            `json:"title"`
+	TitleLocked bool              `json:"title_locked"`
+	Kind        string            `json:"kind"`
+	Status      string            `json:"status"`
+	Stage       string            `json:"stage"`
+	StageLabel  string            `json:"stage_label"`
+	Progress    float64           `json:"progress"`
+	Error       string            `json:"error"`
+	Duration    float64           `json:"duration"`
+	RecordedAt  string            `json:"recorded_at"`
+	CreatedAt   string            `json:"created_at"`
+	Language    string            `json:"language"`
+	Notes       *core.Notes       `json:"notes"`
+	NotesStatus string            `json:"notes_status"`
+	NotesModel  string            `json:"notes_model"`
+	NotesAt     string            `json:"notes_at"`
+	Tags        []string          `json:"tags"`
+	Summary     string            `json:"summary"`
+	SourceName  string            `json:"source_name"`
+	SourcePath  string            `json:"source_path"`
+	Stages      map[string]string `json:"stages"`
+	Lines       []DetailLine      `json:"lines"`
+	Speakers    []SpeakerInfo     `json:"speakers"`
+	Todos       []core.TodoRow    `json:"todos"`
+	Insights    []core.Insight    `json:"insights"`
+	Corrections []CorrectionInfo  `json:"corrections"`
+	HasAudio    bool              `json:"has_audio"`
+	AudioURL    string            `json:"audio_url"`
+	People      []string          `json:"people"`
+	// AutoFixed lines the word list fixed by itself, AutoFixes undoes them.
+	AutoFixed int     `json:"auto_fixed"`
+	AutoFixes []int64 `json:"auto_fixes"`
+}
+
+// Recording is one recording with its transcript, notes, to-dos and insights.
+func (Library) Recording(id string) (Detail, error) {
+	rec := core.GetRec(id)
+	if rec == nil {
+		return Detail{}, errors.New("没有这条录音")
+	}
+	owner := core.LoadSettings().OwnerName
+	lines := core.GetLines(id)
+	out := Detail{ID: rec.ID, Title: rec.Title, TitleLocked: rec.TitleLocked, Kind: rec.Kind, Status: rec.Status,
+		Stage: rec.Stage, StageLabel: stageLabel(rec), Progress: rec.Progress, Error: rec.Error, Duration: rec.Duration,
+		RecordedAt: rec.RecordedAt, CreatedAt: rec.CreatedAt, Language: rec.Language, Notes: core.UnquoteMe(rec.Notes),
+		NotesStatus: rec.NotesStatus, NotesModel: rec.NotesModel, NotesAt: rec.NotesAt, Tags: rec.Tags, Summary: core.UnquoteMeIn(rec.Summary),
+		SourceName: rec.SourceName, SourcePath: rec.SourcePath, Stages: rec.Stages, People: core.Names(rec),
+		Lines: make([]DetailLine, len(lines)), Speakers: []SpeakerInfo{}, Todos: core.TodosOf(id), Insights: core.InsightsOf(id),
+		Corrections: []CorrectionInfo{}}
+	by := map[int]*SpeakerInfo{}
+	order := []int{}
+	for i, l := range lines {
+		who := ""
+		if l.Speaker >= 0 {
+			who = core.SpeakerLabel(l.Speaker, rec.Speakers, owner)
+			s := by[l.Speaker]
+			if s == nil {
+				_, named := rec.Speakers[strconv.Itoa(l.Speaker)]
+				s = &SpeakerInfo{Speaker: l.Speaker, Name: who, Named: named}
+				by[l.Speaker] = s
+				order = append(order, l.Speaker)
+			}
+			s.Seconds += l.End - l.Start
+			s.Lines++
+		}
+		out.Lines[i] = DetailLine{Idx: l.Idx, Start: l.Start, End: l.End, Speaker: l.Speaker, Conf: l.Conf, Text: l.Text, Who: who}
+	}
+	for _, sp := range order {
+		s := by[sp]
+		if v, ok := rec.Voices[strconv.Itoa(sp)].(map[string]any); ok {
+			s.Voice = voiceInfo(v)
+		}
+		s.HasVoiceprint = s.Named && core.VoiceOf(s.Name) != ""
+		out.Speakers = append(out.Speakers, *s)
+	}
+	sort.SliceStable(out.Speakers, func(i, j int) bool { return out.Speakers[i].Seconds > out.Speakers[j].Seconds })
+	rows, _ := core.DB.Q("SELECT id, heard, word, created_at FROM corrections WHERE rec_id=? AND undone=0 ORDER BY id DESC LIMIT 5", id)
+	for _, r := range rows {
+		out.Corrections = append(out.Corrections, CorrectionInfo{ID: r.I("id"), Heard: r.S("heard"), Word: r.S("word"), CreatedAt: r.S("created_at")})
+	}
+	if fileExists(filepath.Join(core.RecDir(id), "audio.m4a")) {
+		out.HasAudio = true
+		out.AudioURL = mediaBase + id + "/audio.m4a"
+	}
+	out.AutoFixed, out.AutoFixes = core.AutoFixes(id)
+	return out, nil
+}
+
+// voiceInfo reads what identify_speakers.py said of a voice: the voiceprint
+// it matched, or else the closest one.
+func voiceInfo(v map[string]any) *VoiceInfo {
+	vi := &VoiceInfo{}
+	vid, _ := v["name"].(string)
+	vi.Score, _ = v["score"].(float64)
+	vi.Margin, _ = v["margin"].(float64)
+	vi.Accepted = vid != ""
+	if vid == "" {
+		best := -1.0
+		scores, _ := v["scores"].(map[string]any)
+		for k, x := range scores {
+			if f, _ := x.(float64); f > best {
+				vid, best = k, f
+			}
+		}
+	}
+	if vid != "" {
+		vi.Voice, vi.Best = vid, core.VoiceName(vid)
+	}
+	if r, _ := v["rejected"].(string); r != "" {
+		vi.Rejected = core.VoiceName(r)
+	}
+	return vi
+}
+
+// Rename gives a recording its own title, which later notes keep.
+func (Library) Rename(id, title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return errors.New("名字不能为空")
+	}
+	if err := core.UpdateRec(id, core.F{"title": title, "title_locked": 1}); err != nil {
+		return err
+	}
+	_, _ = core.WriteFolder(id)
+	return nil
+}
+
+// SetKind says what kind of recording this is.
+func (Library) SetKind(id, kind string) error {
+	if core.KindName(kind) == "" {
+		return errors.New("未知的场景")
+	}
+	return core.UpdateRec(id, core.F{"kind": kind})
+}
+
+// Delete asks, then removes a recording, its notes and its audio in the
+// library; the original file stays where it is.
+func (Library) Delete(ctx context.Context, id string) (bool, error) {
+	rec := core.GetRec(id)
+	if rec == nil {
+		return false, errors.New("没有这条录音")
+	}
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: mygo.CallerWindow(ctx), Type: mygo.MessageWarning,
+		Message: "删除「" + rec.Title + "」？", Detail: "原文件不动",
+		Buttons: []string{"取消", "删除"}, DestructiveButtons: []int{1}, CancelButton: 0})
+	if err != nil || res.Button != 1 {
+		return false, err
+	}
+	return true, core.DeleteRec(id)
+}
+
+// Reprocess runs a recording again from a stage ("notes" rewrites the notes).
+func (Library) Reprocess(id, from string) error {
+	if core.StageLabel[from] == "" {
+		return errors.New("未知的步骤")
+	}
+	return core.Requeue(id, from)
+}
+
+// Imported is what an import queued: its recordings, and how many of them are new
+// (the others were in the library already).
+type Imported struct {
+	IDs []string `json:"ids"`
+	New int      `json:"new"`
+}
+
+// Import queues audio and video files, and the media inside folders.
+func (Library) Import(paths []string) (Imported, error) {
+	return importPaths(paths)
+}
+
+func importPaths(paths []string) (Imported, error) {
+	ids := []string{}
+	added := 0
+	var firstErr error
+	for _, p := range paths {
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		files := []string{p}
+		if st.IsDir() {
+			files = nil
+			entries, _ := os.ReadDir(p)
+			for _, e := range entries {
+				if !e.IsDir() && core.MediaExts[strings.ToLower(filepath.Ext(e.Name()))] {
+					files = append(files, filepath.Join(p, e.Name()))
+				}
+			}
+		}
+		for _, f := range files {
+			if id := core.KnownMedia(f); id != "" {
+				ids = append(ids, id)
+				continue
+			}
+			id, err := core.AddMedia(f, "auto", "", false, 0)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			ids = append(ids, id)
+			added++
+		}
+	}
+	core.Queue.Kick()
+	if len(ids) == 0 && firstErr != nil {
+		return Imported{IDs: ids}, firstErr
+	}
+	return Imported{IDs: ids, New: added}, nil
+}
+
+// ChooseAndImport opens the system's file dialog and queues what was chosen.
+func (Library) ChooseAndImport(ctx context.Context) (Imported, error) {
+	paths, err := chooseMedia(mygo.CallerWindow(ctx))
+	if err != nil || len(paths) == 0 {
+		return Imported{IDs: []string{}}, err
+	}
+	return importPaths(paths)
+}
+
+func chooseMedia(parent *mygo.Window) ([]string, error) {
+	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: "导入录音", ButtonLabel: "导入",
+		Message: "选录音或视频", Multiple: true,
+		Filters: []mygo.FileFilter{{Name: "录音和视频", MIMETypes: []string{"audio/*", "video/*"}}}})
+}
+
+// RenameSpeaker names a voice; the name of another voice merges the two.
+func (Library) RenameSpeaker(id string, speaker int, name string) (core.RenameResult, error) {
+	return core.RenameSpeaker(id, speaker, name)
+}
+
+// Correct fixes a misheard word across a recording (and learns it when asked).
+func (Library) Correct(id, heard, word string, learn bool) (core.CorrectResult, error) {
+	return core.Correct(id, heard, word, learn)
+}
+
+// Undo reverts a correction.
+func (Library) Undo(id string, correction int64) (int, error) {
+	return core.Undo(id, correction)
+}
+
+// EditLine changes the text of one line.
+func (Library) EditLine(id string, idx int, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("内容不能为空")
+	}
+	return core.SetLineText(id, idx, text)
+}
+
+// FindIn is every line of a recording that matches a query.
+func (Library) FindIn(id, query string) []core.HitLine { return core.FindIn(id, query) }
+
+// Search looks through every transcript and set of notes.
+func (Library) Search(query string) core.SearchResult { return core.Search(query, nil, 0) }
+
+// Find is 一句话找回来: recordings from a vague description.
+func (Library) Find(ctx context.Context, query string) (core.FindResult, error) {
+	return core.Find(ctx, query)
+}
+
+// AskRecording answers a question from one recording.
+func (Library) AskRecording(ctx context.Context, id, question string, history []core.Turn) (core.Answer, error) {
+	return core.AskRecording(ctx, id, question, history)
+}
+
+// AskLibrary answers a question from the whole library.
+func (Library) AskLibrary(ctx context.Context, question string, history []core.Turn) (core.Answer, error) {
+	return core.AskLibrary(ctx, question, history)
+}
+
+// MakeInsight runs 发芽, 点评, 拷问 or 润色 on a recording.
+func (Library) MakeInsight(ctx context.Context, id, kind string) (core.Insight, error) {
+	return core.MakeInsight(ctx, id, kind)
+}
+
+// DeleteInsight removes a saved insight.
+func (Library) DeleteInsight(id int64) error {
+	row, _ := core.DB.Q1("SELECT rec_id FROM insights WHERE id=?", id)
+	_, err := core.DB.X("DELETE FROM insights WHERE id=?", id)
+	if row != nil {
+		recordingChanged(row.S("rec_id"))
+	}
+	return err
+}
+
+// Todos lists to-dos: "open", "done" or "all".
+func (Library) Todos(status string) []core.TodoRow { return core.AllTodos(status) }
+
+// SetTodo ticks a to-do off ("done") or opens it again ("open").
+func (Library) SetTodo(id int64, status string) error {
+	if status != "open" && status != "done" && status != "dismissed" {
+		return errors.New("未知的状态")
+	}
+	done := ""
+	if status != "open" {
+		done = core.NowISO()
+	}
+	if _, err := core.DB.X("UPDATE todos SET status=?, done_at=? WHERE id=?", status, done, id); err != nil {
+		return err
+	}
+	if row, _ := core.DB.Q1("SELECT rec_id FROM todos WHERE id=?", id); row != nil {
+		_, _ = core.WriteFolder(row.S("rec_id"))
+		recordingChanged(row.S("rec_id"))
+	}
+	return nil
+}
+
+// PublicLLM are the AI settings without the key.
+type PublicLLM struct {
+	Provider        string `json:"provider"`
+	Backend         string `json:"backend"`
+	BaseURL         string `json:"base_url"`
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	HasKey          bool   `json:"has_key"`
+	KeyHint         string `json:"key_hint"`
+}
+
+// PublicASR are the transcription settings without the key.
+type PublicASR struct {
+	Provider string `json:"provider"`
+	BaseURL  string `json:"base_url"`
+	Model    string `json:"model"`
+	HasKey   bool   `json:"has_key"`
+	KeyHint  string `json:"key_hint"`
+	// Local tells whether the audio stays on this Mac.
+	Local bool `json:"local"`
+}
+
+// PublicSettings are the settings the page edits.
+type PublicSettings struct {
+	OwnerName    string    `json:"owner_name"`
+	OwnerAliases []string  `json:"owner_aliases"`
+	Language     string    `json:"language"`
+	LLM          PublicLLM `json:"llm"`
+	ASR          PublicASR `json:"asr"`
+	// Keys are the saved keys by service, masked.
+	Keys         map[string]string `json:"keys"`
+	ExportFolder string            `json:"export_folder"`
+	WatchFolders []string          `json:"watch_folders"`
+	Home         string            `json:"home"`
+	Inbox        string            `json:"inbox"`
+	OpenAtLogin  bool              `json:"open_at_login"`
+	VocabAutofix bool              `json:"vocab_autofix"`
+}
+
+// SettingsInput is the general settings form.
+type SettingsInput struct {
+	OwnerName    string   `json:"owner_name"`
+	OwnerAliases []string `json:"owner_aliases"`
+	Language     string   `json:"language"`
+	ExportFolder string   `json:"export_folder"`
+	WatchFolders []string `json:"watch_folders"`
+}
+
+func publicSettings() PublicSettings {
+	s := core.LoadSettings()
+	keys := map[string]string{}
+	for id, k := range s.Keys {
+		if k != "" {
+			keys[id] = core.MaskKey(k)
+		}
+	}
+	model := s.LLM.Model
+	if s.LLM.Backend == "claude-cli" {
+		model = s.LLM.ClaudeModel
+	}
+	return PublicSettings{OwnerName: s.OwnerName, OwnerAliases: s.OwnerAliases, Language: s.Language,
+		LLM: PublicLLM{Provider: core.LLMProvider(s.LLM), Backend: s.LLM.Backend, BaseURL: s.LLM.BaseURL, Model: model,
+			ReasoningEffort: s.LLM.ReasoningEffort, HasKey: s.LLM.APIKey != "", KeyHint: core.MaskKey(s.LLM.APIKey)},
+		ASR: PublicASR{Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
+			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR)},
+		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),
+		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix()}
+}
+
+// Settings are the current settings.
+func (Library) Settings() PublicSettings { return publicSettings() }
+
+// SaveSettings saves the general settings form. A new name for the user renames them everywhere.
+func (Library) SaveSettings(in SettingsInput) (PublicSettings, error) {
+	old := core.LoadSettings().OwnerName
+	s, err := core.UpdateSettings(func(s *core.Settings) {
+		if n := strings.TrimSpace(in.OwnerName); n != "" {
+			s.OwnerName = n
+		}
+		s.OwnerAliases = trimmed(in.OwnerAliases)
+		if in.Language != "" {
+			s.Language = in.Language
+		}
+		s.Export.Folder = strings.TrimSpace(in.ExportFolder)
+		s.Watch.Folders = trimmed(in.WatchFolders)
+	})
+	if err != nil {
+		return PublicSettings{}, err
+	}
+	if s.OwnerName != old {
+		_, _ = core.UpdateSettings(func(x *core.Settings) { x.OwnerName = old })
+		if _, err := core.RenamePerson(old, s.OwnerName); err != nil {
+			return PublicSettings{}, err
+		}
+	}
+	return publicSettings(), nil
+}
+
+func trimmed(xs []string) []string {
+	out := []string{}
+	for _, x := range xs {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// ChooseFolder opens the system's folder dialog; "" when canceled.
+func (Library) ChooseFolder(ctx context.Context, title string) (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: title, Directory: true,
+		CreateDirectories: true, ButtonLabel: "选择"})
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
+}
+
+// ExportAll writes every finished recording into the export folder.
+func (Library) ExportAll(folder string) (int, error) {
+	folder = strings.TrimSpace(folder)
+	if folder == "" {
+		return 0, errors.New("先选一个导出文件夹")
+	}
+	if _, err := core.UpdateSettings(func(s *core.Settings) { s.Export.Folder = folder }); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range core.AllRecs("WHERE status='ready'") {
+		if p, err := core.WriteFolder(r.ID); err == nil && p != "" {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// SaveMarkdown asks where to save a recording as Markdown; "" when canceled.
+func (Library) SaveMarkdown(ctx context.Context, id string) (string, error) {
+	rec := core.GetRec(id)
+	if rec == nil {
+		return "", errors.New("没有这条录音")
+	}
+	date := ""
+	if len(rec.RecordedAt) >= 10 {
+		date = rec.RecordedAt[:10] + " "
+	}
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "导出 Markdown",
+		DefaultPath: date + core.SafeFilename(rec.Title) + ".md"})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return path, os.WriteFile(path, []byte(core.Markdown(id, true)), 0o644)
+}
+
+// CopyNotes puts a recording's notes on the clipboard as Markdown, without the
+// frontmatter a file keeps, ready to paste into a chat or a document.
+func (Library) CopyNotes(id string) error {
+	md := core.Markdown(id, false)
+	if md == "" {
+		return errors.New("没有这条录音")
+	}
+	if strings.HasPrefix(md, "---\n") {
+		if i := strings.Index(md[4:], "\n---\n"); i >= 0 {
+			md = strings.TrimLeft(md[4+i+5:], "\n")
+		}
+	}
+	return mygo.Clipboard.Write(transfer.TextData(md))
+}
+
+// Reveal shows a recording's original file in Finder.
+func (Library) Reveal(id string) error {
+	rec := core.GetRec(id)
+	if rec == nil {
+		return errors.New("没有这条录音")
+	}
+	if fileExists(rec.SourcePath) {
+		return mygo.Shell.RevealItem(rec.SourcePath)
+	}
+	if p := filepath.Join(core.RecDir(id), "audio.m4a"); fileExists(p) {
+		return mygo.Shell.RevealItem(p)
+	}
+	return errors.New("原文件找不到了")
+}
+
+// OpenLibraryFolder shows the library in Finder.
+func (Library) OpenLibraryFolder() error { return mygo.Shell.OpenPath(core.Home) }
+
+// OpenFolder shows one of the folders the settings name (the inbox, a folder
+// imported from, the Markdown folder) in Finder.
+func (Library) OpenFolder(path string) error {
+	s := core.LoadSettings()
+	known := append([]string{core.InboxDir(), s.Export.Folder}, s.Watch.Folders...)
+	for _, k := range known {
+		if k != "" && k == path {
+			home, _ := os.UserHomeDir()
+			if strings.HasPrefix(path, "~/") {
+				path = filepath.Join(home, path[2:])
+			}
+			return mygo.Shell.OpenPath(path)
+		}
+	}
+	return errors.New("不是设置里的文件夹")
+}
+
+// OpenInbox shows the folder whose new recordings are imported by themselves.
+func (Library) OpenInbox() error { return mygo.Shell.OpenPath(core.InboxDir()) }
+
+// SetOpenAtLogin starts the app when the user logs in, so the queue keeps running.
+func (Library) SetOpenAtLogin(on bool) error {
+	if err := mygo.App.SetOpenAtLogin(on); err != nil {
+		log.Printf("open at login: %v", err)
+		return errors.New("没设成：要从「应用程序」里打开「记得」")
+	}
+	return nil
+}

@@ -1,0 +1,43 @@
+import { execSync } from "node:child_process";
+import { defineConfig } from "mygo-cli";
+
+// Signed with this Mac's Apple Development identity when it has one:
+// macOS keeps the microphone and system-audio permissions by the signature,
+// and an ad hoc one changes with every build. MACOS_SIGNING_IDENTITY picks
+// another; without either it's ad hoc.
+function signingIdentity(): string | undefined {
+  if (process.env.MACOS_SIGNING_IDENTITY) return process.env.MACOS_SIGNING_IDENTITY;
+  try {
+    const ids = execSync("security find-identity -v -p codesigning", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return /"Apple Development: /.test(ids) ? "Apple Development" : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export default defineConfig({
+  name: "记得",
+  slug: "actaviva",
+  identifier: "dev.actaviva.app",
+  version: "0.2.0",
+  copyright: "© 2026",
+  // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
+  // buildCommand and embeds frontendDist into the app.
+  devUrl: "http://localhost:5173",
+  devCommand: "bun run dev:web",
+  buildCommand: "bun run build:web",
+  frontendDist: "dist",
+  bindings: "src/mygo.ts",
+  out: "build",
+  resourcesExclude: ["icon.svg"],
+  // actaviva://r/<id>?t=<seconds> opens a recording at a second: exported
+  // Markdown links there. jide:// is the same, for Markdown exported while
+  // the English name was Jide.
+  urlSchemes: ["actaviva", "jide"],
+  // "Open With" and the Dock icon take recordings and videos to import.
+  macos: { signingIdentity: signingIdentity() },
+  fileAssociations: [
+    { ext: ["m4a", "mp3", "wav", "aac", "flac", "ogg", "opus", "amr", "caf", "aiff"], name: "录音", role: "Viewer", platforms: ["darwin"] },
+    { ext: ["mp4", "mov", "m4v", "mkv", "webm"], name: "视频", role: "Viewer", platforms: ["darwin"] },
+  ],
+});

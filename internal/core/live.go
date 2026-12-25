@@ -1,0 +1,181 @@
+package core
+
+// Recording from this Mac. While it records, a recording lives in a folder
+// of its own (live/<when it started>/): the microphone's track, mic.aac, and
+// the system's, system.aac, each written as the sound comes so a crash
+// keeps them. Once it stops, the two become one file of the library, which
+// the queue transcribes as any other.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// LiveMeta is what a live folder says about its recording.
+type LiveMeta struct {
+	Started    string `json:"started"`
+	Microphone bool   `json:"microphone"`
+	System     bool   `json:"system"`
+	// Recording is the recording of the library made from the folder: once
+	// set, the folder is only left to remove.
+	Recording string `json:"recording,omitempty"`
+}
+
+// ErrSilent is a recording with no sound in it.
+var ErrSilent = errors.New("没录到声音")
+
+// LiveRoot is the folder of recordings being made.
+func LiveRoot() string { return filepath.Join(Home, "live") }
+
+// NewLive makes the folder of a recording that starts now.
+func NewLive(meta LiveMeta) (string, error) {
+	now := time.Now()
+	if meta.Started == "" {
+		meta.Started = localISO(now)
+	}
+	dir := filepath.Join(LiveRoot(), now.Format("20060102-150405"))
+	for i := 2; isDir(dir); i++ {
+		dir = filepath.Join(LiveRoot(), fmt.Sprintf("%s-%d", now.Format("20060102-150405"), i))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	raw, _ := json.MarshalIndent(meta, "", "  ")
+	return dir, os.WriteFile(filepath.Join(dir, "live.json"), raw, 0o644)
+}
+
+// PendingLive lists the folders of recordings left unfinished, as when the
+// app quit or crashed while it recorded, oldest first; except is the one
+// recording now.
+func PendingLive(except string) []string {
+	entries, _ := os.ReadDir(LiveRoot())
+	out := []string{}
+	for _, e := range entries {
+		dir := filepath.Join(LiveRoot(), e.Name())
+		if e.IsDir() && dir != except {
+			out = append(out, dir)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// LiveTitle is a recording's name until its notes give it one:
+// 录音 12月25日 14:05.
+func LiveTitle(started time.Time) string {
+	return fmt.Sprintf("录音 %d月%d日 %02d:%02d", started.Month(), started.Day(), started.Hour(), started.Minute())
+}
+
+// FinishLive makes a recording of the library from a live folder: its
+// tracks mixed into one file, which the queue then transcribes. heard says
+// which tracks have more than silence, when the recorder knows ("mic",
+// "system"); nil measures them. It returns the new recording's ID and
+// removes the folder; a folder with no sound is removed with ErrSilent.
+func FinishLive(ctx context.Context, dir string, heard map[string]bool) (string, error) {
+	var meta LiveMeta
+	metaPath := filepath.Join(dir, "live.json")
+	if raw, err := os.ReadFile(metaPath); err == nil {
+		_ = json.Unmarshal(raw, &meta)
+	}
+	if meta.Recording != "" && GetRec(meta.Recording) != nil {
+		_ = os.RemoveAll(dir)
+		return meta.Recording, nil
+	}
+	started, ok := ParseTime(meta.Started)
+	if !ok {
+		started = time.Now()
+		if st, err := os.Stat(dir); err == nil {
+			started = st.ModTime()
+		}
+	}
+	tracks := []string{}
+	for _, name := range []string{"system", "mic"} {
+		p := filepath.Join(dir, name+".aac")
+		if st, err := os.Stat(p); err != nil || st.Size() < 1024 || ProbeDuration(p) < 0.5 {
+			continue
+		}
+		sound, known := heard[name]
+		if !known {
+			sound = hasSound(ctx, p)
+		}
+		if sound {
+			tracks = append(tracks, p)
+		}
+	}
+	if len(tracks) == 0 {
+		logf("live %s: no sound, removed", filepath.Base(dir))
+		_ = os.RemoveAll(dir)
+		return "", ErrSilent
+	}
+	out := filepath.Join(dir, LiveTitle(started)+".m4a")
+	if err := mixTracks(ctx, tracks, out); err != nil {
+		return "", err
+	}
+	id, err := AddMedia(out, "auto", "", true, 0)
+	if err != nil {
+		return "", err
+	}
+	meta.Recording = id
+	if raw, err := json.MarshalIndent(meta, "", "  "); err == nil {
+		_ = os.WriteFile(metaPath, raw, 0o644)
+	}
+	if err := UpdateRec(id, F{"recorded_at": localISO(started)}); err != nil {
+		return id, err
+	}
+	logf("live %s: recording %s from %d track(s), %.0f s", filepath.Base(dir), id, len(tracks), ProbeDuration(filepath.Join(RecDir(id), "source.m4a")))
+	_ = os.RemoveAll(dir)
+	Queue.Kick()
+	changed(id)
+	return id, nil
+}
+
+// mixTracks puts the tracks into one mono file: a track alone is only
+// rewrapped; two are added, the microphone and the Mac's sound being
+// different voices, and kept from clipping.
+func mixTracks(ctx context.Context, tracks []string, out string) error {
+	args := []string{"-y", "-v", "error"}
+	for _, t := range tracks {
+		args = append(args, "-i", t)
+	}
+	if len(tracks) == 1 {
+		args = append(args, "-vn", "-c:a", "copy")
+	} else {
+		args = append(args, "-filter_complex",
+			"amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.97:level=false",
+			"-ac", "1", "-ar", "48000", "-c:a", "aac", "-b:a", "96k")
+	}
+	args = append(args, "-movflags", "+faststart", out)
+	if _, err := run(ctx, "ffmpeg", args, nil, ""); err != nil {
+		_ = os.Remove(out)
+		return fmt.Errorf("录音没合成：%w", err)
+	}
+	return nil
+}
+
+var maxVolumeRe = regexp.MustCompile(`max_volume:\s*(-?[\d.]+|-inf) dB`)
+
+// hasSound says whether a file has more than silence: its loudest sample
+// above -60 dB.
+func hasSound(ctx context.Context, path string) bool {
+	var m []string
+	_, err := run(ctx, "ffmpeg", []string{"-hide_banner", "-nostats", "-i", path, "-af", "volumedetect", "-f", "null", "-"},
+		func(line string) {
+			if found := maxVolumeRe.FindStringSubmatch(line); found != nil {
+				m = found
+			}
+		}, "")
+	if err != nil || m == nil {
+		return true
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(m[1]), 64)
+	return err == nil && v > -60
+}

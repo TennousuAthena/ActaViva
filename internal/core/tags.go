@@ -1,0 +1,155 @@
+package core
+
+// Tags are the user's own labels on recordings, beside their kind: a
+// project, a course, a client. Each has one of the soft colors.
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+// TagInfo is a tag, its color and how many recordings have it.
+type TagInfo struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
+	Count int    `json:"count"`
+}
+
+// MaxTags is how many tags one recording takes.
+const MaxTags = 8
+
+// cleanTag trims a tag and drops a leading #; "" when nothing is left.
+func cleanTag(t string) string {
+	t = strings.Join(strings.Fields(strings.TrimLeft(strings.TrimSpace(t), "#＃")), " ")
+	if utf8.RuneCountInString(t) > 12 {
+		t = string([]rune(t)[:12])
+	}
+	return t
+}
+
+func cleanTags(tags []string) []string {
+	out := []string{}
+	for _, t := range tags {
+		if t = cleanTag(t); t != "" && !slices.Contains(out, t) && len(out) < MaxTags {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// TagColor is a tag's color: the user's, or one picked by its name.
+func TagColor(s Settings, name string) string {
+	if c := s.TagColors[name]; c != "" {
+		return c
+	}
+	return colorByName(name)
+}
+
+func saveTags(rec *Recording, tags []string) error {
+	if err := UpdateRec(rec.ID, F{"tags": tags}); err != nil {
+		return err
+	}
+	_, _ = WriteFolder(rec.ID)
+	changed(rec.ID)
+	return nil
+}
+
+// SetTags gives a recording its tags.
+func SetTags(id string, tags []string) ([]string, error) {
+	rec := GetRec(id)
+	if rec == nil {
+		return nil, fmt.Errorf("没有这条录音")
+	}
+	tags = cleanTags(tags)
+	return tags, saveTags(rec, tags)
+}
+
+// TagInfos are the tags in use, the most used first.
+func TagInfos() []TagInfo {
+	s := LoadSettings()
+	count := map[string]int{}
+	for _, r := range AllRecs("") {
+		for _, t := range r.Tags {
+			count[t]++
+		}
+	}
+	out := []TagInfo{}
+	for t, n := range count {
+		out = append(out, TagInfo{Name: t, Color: TagColor(s, t), Count: n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// RenameTag renames a tag everywhere; a name in use merges the two.
+func RenameTag(old, name string) (int, error) {
+	name = cleanTag(name)
+	if name == "" {
+		return 0, fmt.Errorf("标签要有个名字")
+	}
+	n := 0
+	for _, r := range AllRecs("") {
+		if !slices.Contains(r.Tags, old) {
+			continue
+		}
+		tags := []string{}
+		for _, t := range r.Tags {
+			if t == old {
+				t = name
+			}
+			tags = append(tags, t)
+		}
+		if err := saveTags(r, cleanTags(tags)); err != nil {
+			return n, err
+		}
+		n++
+	}
+	_, err := UpdateSettings(func(s *Settings) {
+		if c, ok := s.TagColors[old]; ok {
+			if s.TagColors[name] == "" {
+				s.TagColors[name] = c
+			}
+			delete(s.TagColors, old)
+		}
+	})
+	return n, err
+}
+
+// DeleteTag takes a tag off every recording.
+func DeleteTag(name string) (int, error) {
+	n := 0
+	for _, r := range AllRecs("") {
+		if !slices.Contains(r.Tags, name) {
+			continue
+		}
+		tags := slices.DeleteFunc(slices.Clone(r.Tags), func(t string) bool { return t == name })
+		if err := saveTags(r, tags); err != nil {
+			return n, err
+		}
+		n++
+	}
+	_, err := UpdateSettings(func(s *Settings) { delete(s.TagColors, name) })
+	return n, err
+}
+
+// SetTagColor gives a tag another color.
+func SetTagColor(name, color string) error {
+	if !slices.Contains(Colors, color) {
+		return fmt.Errorf("没有这个颜色")
+	}
+	_, err := UpdateSettings(func(s *Settings) {
+		if s.TagColors == nil {
+			s.TagColors = map[string]string{}
+		}
+		s.TagColors[name] = color
+	})
+	return err
+}

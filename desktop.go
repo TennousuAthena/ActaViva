@@ -1,0 +1,326 @@
+package main
+
+import (
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"actaviva/internal/core"
+)
+
+// Change tells the page that a recording changed: its new state, or that it is gone.
+type Change struct {
+	ID          string  `json:"id"`
+	Status      string  `json:"status"`
+	Stage       string  `json:"stage"`
+	StageLabel  string  `json:"stage_label"`
+	Progress    float64 `json:"progress"`
+	Error       string  `json:"error"`
+	NotesStatus string  `json:"notes_status"`
+	Title       string  `json:"title"`
+	Deleted     bool    `json:"deleted"`
+}
+
+// RecordingChanged is sent whenever a recording changes, as the queue works on it.
+var RecordingChanged = mygo.NewEvent[Change]("recording:changed")
+
+// Navigate asks the page to show a route, such as "#/r/<id>@90".
+var Navigate = mygo.NewEvent[string]("navigate")
+
+var (
+	appMenu    *mygo.Menu
+	mainWindow *mygo.Window
+	windowMu   sync.Mutex
+	mediaBase  string
+	processing bool
+)
+
+// MARK: - Changes, coalesced
+
+var pending = struct {
+	sync.Mutex
+	ids map[string]bool
+}{ids: map[string]bool{}}
+
+func recordingChanged(id string) {
+	pending.Lock()
+	pending.ids[id] = true
+	pending.Unlock()
+}
+
+func flushChanges() {
+	for range time.Tick(200 * time.Millisecond) {
+		pending.Lock()
+		ids := pending.ids
+		pending.ids = map[string]bool{}
+		pending.Unlock()
+		if len(ids) == 0 {
+			continue
+		}
+		for id := range ids {
+			rec := core.GetRec(id)
+			if rec == nil {
+				_ = RecordingChanged.Broadcast(Change{ID: id, Deleted: true})
+				continue
+			}
+			_ = RecordingChanged.Broadcast(Change{ID: id, Status: rec.Status, Stage: rec.Stage, StageLabel: stageLabel(rec),
+				Progress: rec.Progress, Error: rec.Error, NotesStatus: rec.NotesStatus, Title: rec.Title})
+		}
+		updateBadge()
+	}
+}
+
+func updateBadge() {
+	row, _ := core.DB.Q1("SELECT count(*) AS c FROM recordings WHERE status IN ('queued','processing')")
+	n := 0
+	if row != nil {
+		n = int(row.I("c"))
+	}
+	mygo.App.SetBadgeCount(n)
+}
+
+// MARK: - Audio
+
+// serveMedia plays the library's audio to the page from a loopback server:
+// the media player of some webviews can't play a custom protocol, and the
+// secret in the path keeps other programs on the Mac out.
+func serveMedia() {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Printf("media server: %v", err)
+		return
+	}
+	token := core.MediaToken()
+	mediaBase = "http://" + ln.Addr().String() + "/" + token + "/"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/"+token+"/", func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"+token+"/"), "/")
+		if len(parts) != 2 || parts[0] == "" || strings.ContainsAny(parts[0], `./\`) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		switch {
+		case parts[0] == "avatars":
+			// An avatar photo: /avatars/<file>.jpg
+			if p := core.AvatarPath(parts[1]); p != "" {
+				w.Header().Set("Content-Type", "image/jpeg")
+				http.ServeFile(w, r, p)
+				return
+			}
+		case parts[0] == "samples" && strings.HasSuffix(parts[1], ".wav"):
+			// A clip of a voiceprint: /samples/<clip id>.wav
+			if p := core.SamplePath(strings.TrimSuffix(parts[1], ".wav")); p != "" {
+				w.Header().Set("Content-Type", "audio/wav")
+				http.ServeFile(w, r, p)
+				return
+			}
+		case parts[0] == "voices" && strings.HasSuffix(parts[1], ".wav"):
+			// A voiceprint's reference audio: /voices/<voice id>.wav
+			if vid := strings.TrimSuffix(parts[1], ".wav"); !strings.ContainsAny(vid, `./\`) {
+				w.Header().Set("Content-Type", "audio/wav")
+				http.ServeFile(w, r, filepath.Join(core.VoiceprintDir, vid+".wav"))
+				return
+			}
+		case parts[1] == "audio.m4a":
+			w.Header().Set("Content-Type", "audio/mp4")
+			http.ServeFile(w, r, filepath.Join(core.RecDir(parts[0]), "audio.m4a"))
+			return
+		}
+		http.NotFound(w, r)
+	})
+	go func() { _ = http.Serve(ln, mux) }()
+}
+
+// MARK: - Window
+
+func openMainWindow() *mygo.Window {
+	windowMu.Lock()
+	defer windowMu.Unlock()
+	if mainWindow != nil {
+		mainWindow.Show()
+		mainWindow.Restore()
+		mainWindow.Focus()
+		return mainWindow
+	}
+	mainWindow = mygo.NewWindow(mygo.WindowOptions{
+		Title:         "记得",
+		Width:         1280,
+		Height:        860,
+		MinWidth:      760,
+		MinHeight:     520,
+		StateKey:      "main",
+		URL:           "/",
+		TitleBarStyle: mygo.TitleBarHiddenInset,
+		// Solid neutrals only (DESIGN.md): the page paints the sidebar itself.
+		BackgroundColor: "#FFFFFF",
+	})
+	mainWindow.OnClosed(func() {
+		windowMu.Lock()
+		mainWindow = nil
+		windowMu.Unlock()
+	})
+	mainWindow.Page().OnContextMenu(nativeMenu)
+	return mainWindow
+}
+
+// webItems are the web view's own context menu items that belong to a
+// browser, not to an app: going back and forward, links, images, media.
+var webItems = []string{mygo.ContextMenuBack, mygo.ContextMenuForward, mygo.ContextMenuReload, mygo.ContextMenuStop,
+	mygo.ContextMenuInspect, mygo.ContextMenuOpenLink, mygo.ContextMenuOpenLinkInNewWindow, mygo.ContextMenuDownloadLink,
+	mygo.ContextMenuCopyLink, mygo.ContextMenuOpenImageInNewWindow, mygo.ContextMenuDownloadImage, mygo.ContextMenuCopyImage,
+	mygo.ContextMenuCopyImageURL, mygo.ContextMenuOpenFrameInNewWindow, mygo.ContextMenuOpenMediaInNewWindow,
+	mygo.ContextMenuDownloadMedia, mygo.ContextMenuCopyMediaURL, mygo.ContextMenuMediaControls, mygo.ContextMenuMediaLoop,
+	mygo.ContextMenuMediaFullScreen, mygo.ContextMenuPictureInPicture, mygo.ContextMenuPrint, mygo.ContextMenuSearchWeb,
+	mygo.ContextMenuShare}
+
+// nativeMenu keeps the web view's context menu to text fields, where it has
+// what a Mac text field has (cut, copy, paste, spelling). Everywhere else
+// the page shows its own menus, or none.
+func nativeMenu(e *mygo.ContextMenuEvent) {
+	if !e.Editable {
+		e.PreventDefault()
+		return
+	}
+	e.Menu.Remove(webItems...)
+}
+
+func navigate(route string) {
+	win := openMainWindow()
+	_ = Navigate.Emit(win, route)
+}
+
+// openDeepLink opens actaviva://r/<id>?t=<seconds>, and jide:// the same:
+// Markdown exported before the English name changed links there.
+func openDeepLink(raw string) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "actaviva" && u.Scheme != "jide") {
+		return
+	}
+	path := strings.Trim(u.Host+u.Path, "/")
+	switch {
+	case strings.HasPrefix(path, "r/"):
+		route := "#/r/" + strings.TrimPrefix(path, "r/")
+		if t := u.Query().Get("t"); t != "" {
+			route += "@" + t
+		}
+		navigate(route)
+	case path == "people" || path == "voices":
+		navigate("#/voices")
+	case strings.HasPrefix(path, "voices/"):
+		navigate("#/" + path)
+	case path == "todos" || path == "ask" || path == "settings":
+		navigate("#/" + path)
+	default:
+		navigate("#/")
+	}
+}
+
+func notifyReady(rec *core.Recording) {
+	if rec == nil || !mygo.NotificationsSupported() {
+		return
+	}
+	title, body := "纪要写好了", rec.Title
+	switch rec.NotesStatus {
+	case "failed":
+		title, body = "纪要没写成", rec.Title+"："+rec.Error
+	case "none":
+		title = "转写好了"
+	}
+	if rec.Status == "failed" {
+		title, body = "处理失败", rec.Title+"："+rec.Error
+	}
+	n := mygo.NewNotification(mygo.NotificationOptions{ID: "rec/" + rec.ID, Title: title, Body: body})
+	id := rec.ID
+	n.OnClick(func() {
+		navigate("#/r/" + id)
+		n.Close()
+	})
+	go func() {
+		if err := n.Show(); err != nil {
+			log.Printf("notification: %v", err)
+		}
+	}()
+}
+
+// MARK: - Menus
+
+func buildMenu() *mygo.Menu {
+	go_ := func(route string) func(*mygo.MenuItem, *mygo.Window) {
+		return func(*mygo.MenuItem, *mygo.Window) { navigate(route) }
+	}
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "记得", Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout, Label: "关于记得"},
+			mygo.Separator(),
+			{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: go_("#/settings")},
+			mygo.Separator(),
+			{Role: mygo.RoleHide, Label: "隐藏记得"},
+			{Role: mygo.RoleHideOthers, Label: "隐藏其他"},
+			{Role: mygo.RoleUnhide, Label: "全部显示"},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit, Label: "退出记得"},
+		}},
+		{Label: "文件", Submenu: []*mygo.MenuItem{
+			{ID: "record", Label: "开始录音", Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) { toggleRecording() }},
+			{Label: "导入录音…", Accelerator: "CmdOrCtrl+O", Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+				go func() {
+					paths, err := chooseMedia(w)
+					if err != nil || len(paths) == 0 {
+						return
+					}
+					if _, err := importPaths(paths); err != nil {
+						mygo.Dialog.Error("导入失败", err.Error())
+						return
+					}
+					navigate("#/")
+				}()
+			}},
+			{Label: "在访达中显示收件箱", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.InboxDir()) }},
+			{Label: "在访达中显示录音库", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.Home) }},
+			mygo.Separator(),
+			{Role: mygo.RoleClose, Label: "关闭窗口"},
+		}},
+		{Role: mygo.RoleEditMenu},
+		{Label: "前往", Submenu: []*mygo.MenuItem{
+			{Label: "录音", Accelerator: "CmdOrCtrl+1", Click: go_("#/")},
+			{Label: "问问", Accelerator: "CmdOrCtrl+2", Click: go_("#/ask")},
+			{Label: "待办", Accelerator: "CmdOrCtrl+3", Click: go_("#/todos")},
+			{Label: "声纹", Accelerator: "CmdOrCtrl+4", Click: go_("#/voices")},
+			mygo.Separator(),
+			{Label: "搜索…", Accelerator: "CmdOrCtrl+K", Click: go_("#/?focus=search")},
+		}},
+		// An app's View menu, not a browser's: no reloading or zooming the page.
+		{Label: "显示", Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
+		{Role: mygo.RoleWindowMenu},
+	})
+}
+
+// extendPath lets an app opened from Finder find ffmpeg, uv and the rest,
+// which live outside the short PATH macOS gives it.
+func extendPath() {
+	home, _ := os.UserHomeDir()
+	dirs := []string{filepath.Join(home, ".local/bin"), "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"}
+	have := map[string]bool{}
+	parts := strings.Split(os.Getenv("PATH"), ":")
+	for _, p := range parts {
+		have[p] = true
+	}
+	add := []string{}
+	for _, d := range dirs {
+		if !have[d] {
+			add = append(add, d)
+		}
+	}
+	if len(add) > 0 {
+		_ = os.Setenv("PATH", strings.Join(append(add, parts...), ":"))
+	}
+}

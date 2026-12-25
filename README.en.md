@@ -1,0 +1,136 @@
+<p align="center"><img src="resources/icon.png" width="96" alt=""></p>
+
+<h1 align="center">ActaViva · 记得</h1>
+
+<p align="center">Record, transcribe and recognize speakers on your own Mac, and get minutes where every line cites its source.</p>
+
+<p align="center">
+  <a href="https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml"><img src="https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml/badge.svg" alt="Build"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111" alt="macOS · Apple Silicon">
+  <!-- LICENSE BADGE -->
+</p>
+
+<p align="center"><a href="README.md">简体中文</a> · English</p>
+
+![A recording: minutes on the left, the transcript by speaker on the right](docs/images/recording.png)
+
+**ActaViva** (Chinese name 记得, "remember") is a local-first AI library for recordings. Record a meeting (the microphone and the sound of other apps together), or drop in recordings of meetings, classes, interviews and calls: it transcribes them on your Mac, tells the speakers apart, recognizes them by voiceprint, and writes minutes in which every point cites the lines it came from. Find a recording again by its exact words, by words that sound alike, or by a vague description; ask questions across your recordings; and see the promises made in meetings as to-dos.
+
+The interface is in Chinese, and the transcription models work best for Mandarin.
+
+## Features
+
+- **Recording**: the microphone and the system sound (the other side of a call) at once, with echo cancellation, so speakers can play out loud. Written as it records, so a crash or power loss keeps it; it stops by itself when the meeting app hangs up.
+- **Transcription and speakers**: Qwen3-ASR on your Mac, Core ML diarization, voiceprints; renaming or merging a person changes the whole library.
+- **Minutes with sources**: summary, topics, decisions, to-dos and open questions, each pointing at the transcript; click one to play from that line.
+- **Search**: exact words, same-sounding Chinese, or "the meeting last month about the server".
+- **Ask**: about one recording or the whole library, with citations.
+- **To-dos**: owners and due dates from every meeting, yours first.
+- **For agents**: a command line and an MCP server, so Claude Code and other agents can search your recordings.
+- **Privacy**: audio stays on your Mac by default; only text goes to the AI service you choose.
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/recording-live.png" alt="Recording: both levels, pause and stop"></td>
+    <td width="33%"><img src="docs/images/ask.png" alt="Ask: answers with citations"></td>
+    <td width="33%"><img src="docs/images/todos.png" alt="To-dos with owners, due dates and where they were said"></td>
+  </tr>
+  <tr>
+    <td align="center">Recording</td>
+    <td align="center">Ask</td>
+    <td align="center">To-dos</td>
+  </tr>
+</table>
+
+The recordings, people and conversations in the screenshots were made up for them.
+
+## Platforms
+
+| | macOS (Apple Silicon) | Windows, Linux |
+|---|:---:|:---:|
+| Library, minutes, search, ask, to-dos | ✓ | experimental |
+| Recording (microphone + system sound) | ✓ | — |
+| Local transcription and speakers | ✓ | — |
+
+CI builds the installers of all three on every commit. The Windows and Linux apps install and open; recording and local transcription need an Apple Silicon Mac (macOS 14.2 or later).
+
+## Install
+
+### Download
+
+Open [the latest successful build in Actions](https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml) and download from Artifacts at the bottom of the page (signed in to GitHub):
+
+| Artifact | Contents |
+|---|---|
+| `ActaViva-macOS` | `.dmg` (Apple Silicon) |
+| `ActaViva-Windows` | installers (x64, ARM64) |
+| `ActaViva-Linux` | `.deb`, `.rpm`, `.tar.gz` (x64, ARM64) |
+
+They are not signed. On macOS, the first time, right-click the app in Finder and choose Open, or click Open Anyway in System Settings › Privacy & Security; on Windows, choose Run anyway when SmartScreen asks.
+
+### What local transcription needs
+
+ActaViva carries no speech models; it hands transcription and speakers to these, on your Mac:
+
+1. [oMLX](https://github.com/jundot/omlx), the Apple Silicon inference server, with a Qwen3-ASR model.
+2. The mlx-audio-transcription skill in `~/.agents/skills/mlx-audio-transcription`: the scripts that transcribe, split and identify, and the voiceprints.<!-- SKILL -->
+3. [speech-swift](https://github.com/soniqo/speech-swift) for Core ML diarization, built in `~/.agents/tools/speech-swift`.
+4. ffmpeg: `brew install ffmpeg`.
+5. A model service for the minutes: a local one (oMLX, Ollama, llama.cpp, LM Studio) or a cloud one (OpenAI, Claude, DeepSeek…), chosen in Settings › Models.
+
+Transcription can use a cloud service instead (OpenAI, Groq, SiliconFlow, Mistral); the settings then say that audio is uploaded.
+
+## Command line and MCP
+
+The app's program is also its command line. On macOS, put it on the PATH:
+
+```bash
+printf '#!/bin/sh\nexec "/Applications/记得.app/Contents/MacOS/记得" "$@"\n' > ~/.local/bin/actaviva
+chmod +x ~/.local/bin/actaviva
+```
+
+```bash
+actaviva list | search <words> | find "<a vague description>"
+actaviva show <id> [--transcript]
+actaviva ask "<a question>" [--rec <id>]
+actaviva todos [--all]
+actaviva import recording.m4a [--kind meeting] [--speakers 3]
+actaviva mcp                               # stdio MCP server
+claude mcp add actaviva -- actaviva mcp    # add it to Claude Code
+```
+
+MCP tools: `actaviva_search`, `actaviva_find`, `actaviva_list`, `actaviva_get`, `actaviva_ask`, `actaviva_todos`, `actaviva_import`. Agents without MCP can read [`skills/actaviva/SKILL.md`](skills/actaviva/SKILL.md).
+
+## Data and privacy
+
+The library is in `~/Library/Application Support/ActaViva` (`ACTAVIVA_HOME` moves it): a SQLite database, `settings.json` (readable only by you), the recordings and the voiceprints' clips.
+
+- Transcription uses oMLX on your Mac by default: the audio stays there.
+- Minutes and answers send only the transcript's text, to the one service you picked.
+- Each service's key is kept only in `settings.json` and sent only to that service; the interface only ever shows it masked.
+- Before remembering a new person's voice, the app asks you to confirm that they agreed.
+
+## Build from source
+
+Go 1.27+ and Bun 1.3+; on macOS, Xcode for the Swift recorder.
+
+```bash
+git clone https://github.com/TennousuAthena/ActaViva.git
+cd ActaViva
+bun install
+bun run dev                                  # development, with live reload
+bun run build                                # this platform: build/darwin-arm64/记得.app and .dmg on macOS
+bun run build -- -platform windows/amd64     # Windows and Linux build on any machine
+CGO_ENABLED=0 go test ./... && bun run typecheck
+```
+
+Written with [MyGo](https://mygo.run): Go owns the library, the processing queue and the AI; the interface is a web page (Preact + htm, built with Vite) in the system's web view, calling Go through MyGo's generated, typed client. See [`AGENTS.md`](AGENTS.md) for the layout and rules, and [`DESIGN.md`](DESIGN.md) for the interface (in Chinese).
+
+## Acknowledgements
+
+- [Cicada](https://github.com/wquguru/cicada) (Apache-2.0): how it records (the process tap, the echo-cancelled microphone, writing as it records and keeping the tracks aligned, noticing meeting apps), and the ideas of its minutes engine and word list, rewritten here.
+- The product ideas of Get笔记 (now 得到大脑).
+- [MyGo](https://mygo.run), [oMLX](https://github.com/jundot/omlx), Qwen3-ASR, [speech-swift](https://github.com/soniqo/speech-swift).
+- The Geist font (OFL-1.1), Reicon icons (MIT), LobeHub's `@lobehub/icons-static-svg` (MIT; each mark belongs to its company), DiceBear (MIT) with Zoish's Notionists (CC0 1.0), all bundled in the app.
+
+<!-- LICENSE SECTION -->

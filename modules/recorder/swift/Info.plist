@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>录下你在会上说的话。</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>录下会议软件等其他 App 放出的声音。</string>
+</dict>
+</plist>

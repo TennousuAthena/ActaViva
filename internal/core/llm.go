@@ -1,0 +1,420 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// LLMError is a failure of the AI service, worded for the user.
+type LLMError struct{ Msg string }
+
+func (e *LLMError) Error() string { return e.Msg }
+
+// refused says in a few words why the AI service turned a request down; what it
+// said goes to the log.
+func refused(status int, body []byte) *LLMError {
+	logf("llm: %d %s", status, truncate(string(body), 400))
+	low := strings.ToLower(string(body))
+	switch {
+	case status == 401 || status == 403:
+		return &LLMError{"大模型的 API Key 不对"}
+	case status == 402 || strings.Contains(low, "quota") || strings.Contains(low, "balance") || strings.Contains(low, "余额"):
+		return &LLMError{"大模型的额度用完了"}
+	case status == 404:
+		return &LLMError{"大模型那边没有这个模型"}
+	case status == 413 || strings.Contains(low, "context") && (strings.Contains(low, "length") || strings.Contains(low, "too long") || strings.Contains(low, "maximum")):
+		return &LLMError{"内容太长，大模型收不下"}
+	case status == 429:
+		return &LLMError{"大模型太忙，稍后再试"}
+	case status >= 500:
+		return &LLMError{"大模型暂时不可用"}
+	}
+	return &LLMError{fmt.Sprintf("大模型拒绝了（%d）", status)}
+}
+
+// unreachable says the AI service can't be reached; a service on this Mac is
+// probably not running.
+func unreachable(url string, err error) *LLMError {
+	logf("llm: %s: %v", url, err)
+	if IsLocalURL(url) {
+		return &LLMError{"连不上本机的大模型，它开着吗"}
+	}
+	return &LLMError{"连不上大模型，看看网络"}
+}
+
+// ErrNoLLM means no AI service is set up.
+var ErrNoLLM = &LLMError{"还没设大模型"}
+
+var llmGate = make(chan struct{}, 4)
+var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
+
+// LLMConfigured tells whether notes and answers can be written.
+func LLMConfigured(s LLMSettings) bool {
+	if s.Backend == "claude-cli" {
+		_, err := exec.LookPath("claude")
+		return err == nil
+	}
+	if s.Backend == "anthropic" && s.APIKey == "" {
+		return false
+	}
+	return s.BaseURL != "" && s.Model != ""
+}
+
+// LLMProvider is the service the AI settings use, told from the address for
+// settings saved before services had ids.
+func LLMProvider(s LLMSettings) string {
+	if s.Provider != "" {
+		return s.Provider
+	}
+	if s.Backend == "claude-cli" {
+		return "claude-cli"
+	}
+	if id := GuessURL(s.BaseURL); id != "" {
+		return id
+	}
+	return "custom"
+}
+
+// llmKey is the key the AI service takes; oMLX's comes from its own settings.
+func llmKey(s LLMSettings) string {
+	if s.APIKey == "" && (s.UseOMLXKey || LLMProvider(s) == "omlx") {
+		return OMLXKey()
+	}
+	return s.APIKey
+}
+
+// LLMLabel names the model in notes and answers.
+func LLMLabel(s LLMSettings) string {
+	if s.Backend == "claude-cli" {
+		m := s.ClaudeModel
+		if m == "" {
+			m = "default"
+		}
+		return "claude-cli/" + m
+	}
+	return s.Model
+}
+
+// ChatOptions tune one call.
+type ChatOptions struct {
+	JSON      bool
+	MaxTokens int
+	Effort    string
+	Timeout   time.Duration
+}
+
+// Chat asks the configured AI service; system carries the material, user the instruction.
+func Chat(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (string, error) {
+	if !LLMConfigured(s) {
+		return "", ErrNoLLM
+	}
+	select {
+	case llmGate <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-llmGate }()
+	if o.MaxTokens == 0 {
+		o.MaxTokens = 8000
+	}
+	if o.Timeout == 0 {
+		o.Timeout = time.Duration(s.Timeout) * time.Second
+		if o.Timeout <= 0 {
+			o.Timeout = 300 * time.Second
+		}
+	}
+	switch s.Backend {
+	case "claude-cli":
+		return chatClaude(ctx, s, system, user, o)
+	case "anthropic":
+		return chatAnthropic(ctx, s, system, user, o)
+	}
+	return chatOpenAI(ctx, s, system, user, o)
+}
+
+// optional are request fields some services refuse; a 400 drops them.
+var optional = []string{"response_format", "reasoning_effort", "chat_template_kwargs"}
+
+// dropRefused removes the optional field a 400 names, or all of them when it
+// names none. It tells whether anything is left to try.
+func dropRefused(body map[string]any, reply string) bool {
+	for _, k := range optional {
+		if _, ok := body[k]; ok && strings.Contains(reply, k) {
+			delete(body, k)
+			return true
+		}
+	}
+	dropped := false
+	for _, k := range optional {
+		if _, ok := body[k]; ok {
+			delete(body, k)
+			dropped = true
+		}
+	}
+	return dropped
+}
+
+func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (string, error) {
+	body := map[string]any{
+		"model":      s.Model,
+		"messages":   []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
+		"max_tokens": o.MaxTokens,
+	}
+	if o.JSON && s.JSONMode {
+		body["response_format"] = map[string]string{"type": "json_object"}
+	}
+	effort := o.Effort
+	if effort == "" {
+		effort = s.ReasoningEffort
+	}
+	if effort != "" {
+		body["reasoning_effort"] = effort
+	}
+	if s.DisableThinking {
+		body["chat_template_kwargs"] = map[string]bool{"enable_thinking": false}
+	}
+	key := llmKey(s)
+	url := strings.TrimRight(s.BaseURL, "/") + "/chat/completions"
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		raw, _ := json.Marshal(body)
+		cctx, cancel := context.WithTimeout(ctx, o.Timeout)
+		req, _ := http.NewRequestWithContext(cctx, http.MethodPost, url, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			last = unreachable(url, err)
+			sleepCtx(ctx, time.Duration(2*(attempt+1))*time.Second)
+			continue
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		cancel()
+		switch {
+		case resp.StatusCode == 429 || resp.StatusCode >= 500:
+			last = refused(resp.StatusCode, data)
+			sleepCtx(ctx, time.Duration(3*(attempt+1))*time.Second)
+			continue
+		case resp.StatusCode == 400 && dropRefused(body, string(data)):
+			attempt-- // a refused field isn't a failed try; each one goes once
+			continue
+		case resp.StatusCode >= 400:
+			return "", refused(resp.StatusCode, data)
+		}
+		var out struct {
+			Choices []struct {
+				Message struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal(data, &out) != nil || len(out.Choices) == 0 {
+			logf("llm: unreadable reply: %s", truncate(string(data), 300))
+			return "", &LLMError{"大模型回的内容读不懂"}
+		}
+		content := textOf(out.Choices[0].Message.Content)
+		content = strings.TrimSpace(thinkRe.ReplaceAllString(content, ""))
+		if content == "" {
+			last = &LLMError{"大模型什么也没回"}
+			continue
+		}
+		return content, nil
+	}
+	if last == nil {
+		last = &LLMError{"大模型没回成"}
+	}
+	return "", last
+}
+
+func textOf(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) == nil {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Text)
+		}
+		return b.String()
+	}
+	return ""
+}
+
+// chatAnthropic asks Claude through Anthropic's Messages API.
+func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (string, error) {
+	body := map[string]any{
+		"model": s.Model, "max_tokens": o.MaxTokens, "system": system,
+		"messages": []map[string]string{{"role": "user", "content": user}},
+	}
+	raw, _ := json.Marshal(body)
+	url := strings.TrimRight(s.BaseURL, "/") + "/messages"
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		cctx, cancel := context.WithTimeout(ctx, o.Timeout)
+		req, _ := http.NewRequestWithContext(cctx, http.MethodPost, url, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-api-key", s.APIKey)
+		req.Header.Set("anthropic-version", "2023-06-01")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			last = unreachable(url, err)
+			sleepCtx(ctx, time.Duration(2*(attempt+1))*time.Second)
+			continue
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		cancel()
+		switch {
+		case resp.StatusCode == 429 || resp.StatusCode >= 500:
+			last = refused(resp.StatusCode, data)
+			sleepCtx(ctx, time.Duration(3*(attempt+1))*time.Second)
+			continue
+		case resp.StatusCode >= 400:
+			return "", refused(resp.StatusCode, data)
+		}
+		var out struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if json.Unmarshal(data, &out) != nil {
+			logf("llm: unreadable reply: %s", truncate(string(data), 300))
+			return "", &LLMError{"大模型回的内容读不懂"}
+		}
+		var b strings.Builder
+		for _, c := range out.Content {
+			if c.Type == "text" {
+				b.WriteString(c.Text)
+			}
+		}
+		if text := strings.TrimSpace(b.String()); text != "" {
+			return text, nil
+		}
+		last = &LLMError{"大模型什么也没回"}
+	}
+	if last == nil {
+		last = &LLMError{"大模型没回成"}
+	}
+	return "", last
+}
+
+func chatClaude(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	argv := []string{"-p", "--output-format", "json", "--system-prompt", system, "--tools", ""}
+	if s.ClaudeModel != "" {
+		argv = append(argv, "--model", s.ClaudeModel)
+	}
+	cmd := exec.CommandContext(cctx, "claude", argv...)
+	cmd.Stdin = strings.NewReader(user)
+	env := []string{}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "CLAUDE_CODE_") && !strings.HasPrefix(kv, "CLAUDECODE=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if cctx.Err() != nil {
+			return "", &LLMError{"Claude Code 超时"}
+		}
+		msg := stderr.String()
+		if msg == "" {
+			msg = stdout.String()
+		}
+		return "", &LLMError{"Claude Code 出错：" + truncate(msg, 300)}
+	}
+	var out struct {
+		Result string `json:"result"`
+	}
+	if json.Unmarshal(stdout.Bytes(), &out) == nil {
+		return strings.TrimSpace(out.Result), nil
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) {
+	select {
+	case <-time.After(d):
+	case <-ctx.Done():
+	}
+}
+
+var fenceStart = regexp.MustCompile("^```[a-zA-Z]*\n?")
+var fenceEnd = regexp.MustCompile("\n?```$")
+
+// ParseJSONObject finds the JSON object in a reply.
+func ParseJSONObject(raw string) map[string]any {
+	text := strings.TrimSpace(raw)
+	if strings.HasPrefix(text, "```") {
+		text = fenceEnd.ReplaceAllString(fenceStart.ReplaceAllString(text, ""), "")
+	}
+	a, b := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	if a < 0 || b <= a {
+		return nil
+	}
+	var v map[string]any
+	if json.Unmarshal([]byte(text[a:b+1]), &v) != nil {
+		return nil
+	}
+	return v
+}
+
+// ChatJSON asks for a JSON object and retries when the reply isn't one.
+func ChatJSON(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (map[string]any, error) {
+	o.JSON = true
+	for i := 0; i < 2; i++ {
+		raw, err := Chat(ctx, s, system, user, o)
+		if err != nil {
+			return nil, err
+		}
+		if v := ParseJSONObject(raw); v != nil {
+			return v, nil
+		}
+	}
+	return nil, &LLMError{"大模型回的内容读不懂"}
+}
+
+// TestLLM checks that the service answers.
+func TestLLM(ctx context.Context, s LLMSettings) (float64, string, error) {
+	start := time.Now()
+	out, err := Chat(ctx, s, "Reply with exactly: OK", "ping", ChatOptions{MaxTokens: 50, Effort: "low", Timeout: 60 * time.Second})
+	if err != nil {
+		return 0, "", err
+	}
+	return time.Since(start).Seconds(), truncate(out, 50), nil
+}
+
+// IsLLMError tells a failure of the AI service apart from others.
+func IsLLMError(err error) bool {
+	var e *LLMError
+	return errors.As(err, &e)
+}

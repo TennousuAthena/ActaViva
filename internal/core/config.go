@@ -1,0 +1,353 @@
+// Package core is 记得's library: storage, the processing queue, the notes
+// engine, search and the AI features. It knows nothing about windows; the
+// app in package main binds it to the page and the desktop.
+package core
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Paths of the library and of the machine-wide transcription skill it uses.
+var (
+	Home          string
+	SkillDir      string
+	SpeechBin     string
+	VoiceprintDir string
+	OMLXSettings  string
+)
+
+// MediaExts are the files the library takes in.
+var MediaExts = map[string]bool{
+	".m4a": true, ".mp3": true, ".wav": true, ".aac": true, ".flac": true, ".ogg": true, ".opus": true,
+	".wma": true, ".amr": true, ".caf": true, ".aiff": true, ".aif": true,
+	".mp4": true, ".mov": true, ".mkv": true, ".webm": true, ".avi": true, ".m4v": true, ".flv": true, ".ts": true,
+}
+
+func init() {
+	home, _ := os.UserHomeDir()
+	SkillDir = filepath.Join(home, ".agents/skills/mlx-audio-transcription")
+	SpeechBin = filepath.Join(home, ".agents/tools/speech-swift/.build/release/speech")
+	VoiceprintDir = filepath.Join(SkillDir, "voiceprints")
+	// Tests point this at a copy: the shared library is also the meeting
+	// minutes pipeline's.
+	if dir := os.Getenv("ACTAVIVA_VOICEPRINTS"); dir != "" {
+		VoiceprintDir = dir
+	}
+	OMLXSettings = filepath.Join(home, ".omlx/settings.json")
+	Home = os.Getenv("ACTAVIVA_HOME")
+	if Home == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			dir = filepath.Join(home, "Library/Application Support")
+		}
+		Home = filepath.Join(dir, "ActaViva")
+		defaultHome, oldHome = Home, filepath.Join(dir, "Jide")
+	}
+}
+
+func DBPath() string        { return filepath.Join(Home, "actaviva.db") }
+func SettingsPath() string  { return filepath.Join(Home, "settings.json") }
+func RecordingsDir() string { return filepath.Join(Home, "recordings") }
+func InboxDir() string      { return filepath.Join(Home, "inbox") }
+
+// VoicesDir keeps each voiceprint's clips, the voiceprint being their sum.
+func VoicesDir() string  { return filepath.Join(Home, "voices") }
+func AvatarsDir() string { return filepath.Join(Home, "avatars") }
+
+// TrashDir keeps what was deleted, so it can be put back.
+func TrashDir() string { return filepath.Join(Home, "trash") }
+func RecDir(id string) string {
+	return filepath.Join(RecordingsDir(), id)
+}
+
+// EnsureDirs creates the library's folders.
+func EnsureDirs() error {
+	moveOldLibrary()
+	for _, d := range []string{Home, RecordingsDir(), InboxDir()} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// oldHome is where the library was kept while the English name was Jide,
+// defaultHome where it is kept now; both "" when ACTAVIVA_HOME says where
+// the library is.
+var (
+	oldHome, defaultHome string
+	moveOnce             sync.Once
+)
+
+// moveOldLibrary moves a library kept under the old name, once, before
+// anything reads its settings or makes its folders. Only the library in its
+// default place moves: never while tests run or point Home elsewhere, nor
+// while `mygo generate` runs main for a build.
+func moveOldLibrary() {
+	if oldHome == "" || Home != defaultHome || testing.Testing() || os.Getenv("MYGO_GENERATE") != "" {
+		return
+	}
+	moveOnce.Do(func() {
+		if err := MoveLibrary(oldHome, Home); err != nil {
+			log.Printf("library: moving %s to %s: %v", oldHome, Home, err)
+		}
+	})
+}
+
+// MoveLibrary moves the library folder from to to, unless to is already
+// there, then renames its jide.db to actaviva.db: the -wal and -shm files
+// first and the database last, so a move that stopped halfway is finished
+// the next time.
+func MoveLibrary(from, to string) error {
+	if from != "" && isDir(from) {
+		if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
+			if err := os.Rename(from, to); err != nil {
+				return err
+			}
+			log.Printf("library: moved %s to %s", from, to)
+		} else {
+			log.Printf("library: both %s and %s are there; using %s", from, to, to)
+		}
+	}
+	oldDB, newDB := filepath.Join(to, "jide.db"), filepath.Join(to, "actaviva.db")
+	if _, err := os.Stat(oldDB); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(newDB); err == nil {
+		return nil
+	}
+	for _, suffix := range []string{"-wal", "-shm", ""} {
+		if err := os.Rename(oldDB+suffix, newDB+suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// LLMSettings say which AI service writes notes and answers.
+type LLMSettings struct {
+	// Provider is one of Providers(); "" for settings saved before there were any.
+	Provider        string  `json:"provider,omitempty"`
+	Backend         string  `json:"backend"`
+	BaseURL         string  `json:"base_url"`
+	APIKey          string  `json:"api_key"`
+	UseOMLXKey      bool    `json:"use_omlx_key"`
+	Model           string  `json:"model"`
+	ReasoningEffort string  `json:"reasoning_effort"`
+	NotesEffort     string  `json:"notes_effort,omitempty"`
+	JSONMode        bool    `json:"json_mode"`
+	DisableThinking bool    `json:"disable_thinking"`
+	SplitMinutes    float64 `json:"split_minutes"`
+	PartMinutes     float64 `json:"part_minutes"`
+	ParallelParts   int     `json:"parallel_parts"`
+	Timeout         float64 `json:"timeout"`
+	ClaudeModel     string  `json:"claude_model"`
+}
+
+// ASRSettings say which service transcribes. oMLX on this Mac is the
+// default; any other goes through the skill's OpenAI-compatible backend, and a
+// cloud one uploads the audio.
+type ASRSettings struct {
+	Provider string `json:"provider"`
+	BaseURL  string `json:"base_url"`
+	APIKey   string `json:"api_key,omitempty"`
+	Model    string `json:"model,omitempty"`
+}
+
+// Settings are kept, with any key, in one 0600 JSON file of the library.
+type Settings struct {
+	OwnerName    string      `json:"owner_name"`
+	OwnerAliases []string    `json:"owner_aliases"`
+	Language     string      `json:"language"`
+	LLM          LLMSettings `json:"llm"`
+	ASR          ASRSettings `json:"asr"`
+	// Keys are the API keys the user gave, by service, so switching back
+	// and forth doesn't ask for them again.
+	Keys       map[string]string `json:"keys,omitempty"`
+	Export     ExportSettings    `json:"export"`
+	Watch      WatchSettings     `json:"watch"`
+	VoiceNames map[string]string `json:"voice_names"`
+	Server     map[string]any    `json:"server,omitempty"`
+	MediaToken string            `json:"media_token,omitempty"`
+	// Kinds are the user's kinds of recording; nil means the built-in ones.
+	Kinds []KindDef `json:"kinds,omitempty"`
+	// DismissedMerges are suggested merges the user said no to ("a|b").
+	DismissedMerges []string `json:"dismissed_merges,omitempty"`
+	// VocabAutofix fixes the word list's misheard forms in new
+	// transcripts; nil means on.
+	VocabAutofix *bool `json:"vocab_autofix,omitempty"`
+	// TagColors are the colors the user gave tags; the rest get one by name.
+	TagColors map[string]string `json:"tag_colors,omitempty"`
+	// Record is what recording from this Mac records, as last chosen.
+	Record RecordSettings `json:"record"`
+}
+
+// RecordSettings say what a recording from this Mac records.
+type RecordSettings struct {
+	// Sources is "both" (the default), "mic" or "system".
+	Sources string `json:"sources,omitempty"`
+	// Microphone is the UID of the microphone; "" follows the system's.
+	Microphone string `json:"microphone,omitempty"`
+}
+
+// Wants says which sources the settings record.
+func (r RecordSettings) Wants() (mic, system bool) {
+	switch r.Sources {
+	case "mic":
+		return true, false
+	case "system":
+		return false, true
+	}
+	return true, true
+}
+
+// Autofix says whether new transcripts get the word list's fixes.
+func (s Settings) Autofix() bool { return s.VocabAutofix == nil || *s.VocabAutofix }
+
+type ExportSettings struct {
+	Folder string `json:"folder"`
+}
+
+type WatchSettings struct {
+	Folders  []string `json:"folders"`
+	Interval int      `json:"interval"`
+}
+
+func defaults() Settings {
+	return Settings{
+		OwnerName:    "我",
+		OwnerAliases: []string{},
+		Language:     "Chinese",
+		LLM: LLMSettings{
+			Backend: "openai", BaseURL: "http://127.0.0.1:3425/v1", Model: "auto/deepseek-v4.1-flash",
+			ReasoningEffort: "low", JSONMode: true, SplitMinutes: 100, PartMinutes: 60, ParallelParts: 3,
+			Timeout: 300, ClaudeModel: "sonnet",
+		},
+		ASR:        ASRSettings{Provider: "omlx", BaseURL: defaultASRBase},
+		Watch:      WatchSettings{Folders: []string{}, Interval: 30},
+		VoiceNames: map[string]string{"user": "我"},
+	}
+}
+
+var settingsMu sync.Mutex
+
+// LoadSettings reads the settings over the defaults.
+func LoadSettings() Settings {
+	moveOldLibrary()
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	s := defaults()
+	if raw, err := os.ReadFile(SettingsPath()); err == nil {
+		_ = json.Unmarshal(raw, &s)
+	}
+	if s.VoiceNames == nil {
+		s.VoiceNames = map[string]string{}
+	}
+	if s.OwnerAliases == nil {
+		s.OwnerAliases = []string{}
+	}
+	if s.Watch.Folders == nil {
+		s.Watch.Folders = []string{}
+	}
+	if s.Keys == nil {
+		s.Keys = map[string]string{}
+	}
+	if s.ASR.Provider == "" {
+		s.ASR = ASRSettings{Provider: "omlx", BaseURL: defaultASRBase}
+	}
+	if s.LLM.Provider == "" {
+		s.LLM.Provider = LLMProvider(s.LLM)
+	}
+	return s
+}
+
+// SaveSettings writes the settings atomically, readable only by this user.
+func SaveSettings(s Settings) error {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	if err := EnsureDirs(); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := SettingsPath() + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, SettingsPath()); err != nil {
+		return err
+	}
+	return os.Chmod(SettingsPath(), 0o600)
+}
+
+// UpdateSettings applies fn to the settings and saves them.
+func UpdateSettings(fn func(*Settings)) (Settings, error) {
+	s := LoadSettings()
+	fn(&s)
+	return s, SaveSettings(s)
+}
+
+// MediaToken is the secret in the address of the loopback server that plays
+// audio, so other programs on the Mac can't list or fetch recordings.
+func MediaToken() string {
+	s := LoadSettings()
+	if s.MediaToken != "" {
+		return s.MediaToken
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	tok := hex.EncodeToString(b)
+	_, _ = UpdateSettings(func(s *Settings) { s.MediaToken = tok })
+	return tok
+}
+
+// OMLXKey is the key of the shared oMLX service.
+func OMLXKey() string {
+	if k := os.Getenv("OMLX_API_KEY"); k != "" {
+		return k
+	}
+	raw, err := os.ReadFile(OMLXSettings)
+	if err != nil {
+		return ""
+	}
+	var v struct {
+		Auth struct {
+			APIKey string `json:"api_key"`
+		} `json:"auth"`
+	}
+	_ = json.Unmarshal(raw, &v)
+	return v.Auth.APIKey
+}
+
+// MaskKey shows only the end of a key.
+func MaskKey(k string) string {
+	if k == "" {
+		return ""
+	}
+	if len(k) <= 4 {
+		return "••••••"
+	}
+	return "••••••" + k[len(k)-4:]
+}
+
+func trimAll(xs []string) []string {
+	out := []string{}
+	for _, x := range xs {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}

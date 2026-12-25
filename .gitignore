@@ -1,0 +1,37 @@
+# Dependencies and build output
+node_modules/
+/dist/
+/build/
+/.mygo/
+mygo_windows_*.syso
+.build/
+.swiftpm/
+
+# Kept on the machine that made them: the earlier Python version and its
+# data, screenshots of a real library, and reviews that quote one
+/library/
+/python/
+/screenshots/
+/docs/走查-*.md
+
+# Python leftovers
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets and machine settings
+.env
+.env.*
+*.p12
+*.pfx
+*.pem
+*.key
+.claude/settings.local.json
+
+# Libraries and their copies
+*.db
+*.db-wal
+*.db-shm
+
+.DS_Store

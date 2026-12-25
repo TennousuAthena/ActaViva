@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Flat, per DESIGN.md: neutral tile, neutral mark, one accent dot, no gradients or shadows. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#181818"/>
+  <path d="M332 584 A180 180 0 0 1 692 584" stroke="#FFFFFF" stroke-width="64" fill="none" stroke-linecap="round"/>
+  <circle cx="512" cy="584" r="68" fill="#0071E3"/>
+</svg>

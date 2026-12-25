@@ -1,0 +1,146 @@
+// Recording from this Mac (DESIGN.md › 录音): the button that starts it,
+// the card that shows it going, and its line in the sidebar. The state comes
+// from Go ten times a second (events.liveChanged); Go also asks for the
+// microphone, keeps the menu bar item and notices a meeting's end.
+import { html } from "htm/preact";
+import { useEffect, useState } from "preact/hooks";
+import { Library, events, type LiveSource, type LiveState, type MicInfo, type RecordOptions } from "./mygo";
+import { I, Icon, type IconType } from "./icons";
+import { Menu, type MenuItem } from "./menu";
+import { clock, errText, fail, nav, store, toast } from "./ui";
+
+const idle: LiveState = {
+  recording: false, paused: false, saving: false, seconds: 0, ending: null,
+  microphone: { on: false, running: false, level: 0, heard: false, device: "", echo_cancel: false, problem: "" },
+  system: { on: false, running: false, level: 0, heard: false, device: "", echo_cancel: false, problem: "" },
+};
+
+export const live = store<LiveState>(idle);
+
+/** Follows recording for the whole window; says when one is saved. */
+export function watchLive() {
+  Library.liveState().then((s) => live.set(s)).catch(() => {});
+  return events.liveChanged.on((s) => {
+    const was = live.get();
+    live.set(s);
+    if (was.saving && !s.saving) {
+      if (s.saved) toast("录好了 · 正在转写", { action: { label: "打开", fn: () => nav("#/r/" + s.saved) } });
+      else if (s.error) toast(s.error, { bad: true });
+    }
+  });
+}
+
+const SOURCES: [string, string][] = [["both", "麦克风和电脑声音"], ["mic", "只录麦克风"], ["system", "只录电脑声音"]];
+
+/** Starts recording with a choice; the system asks for the microphone the first time. */
+async function start(opts: RecordOptions) {
+  try {
+    live.set(await Library.startRecording(opts));
+  } catch (e) {
+    const msg = errText(e);
+    if (msg.includes("麦克风没开权限")) {
+      toast(msg, { bad: true, action: { label: "去设置", fn: () => { Library.openPrivacy("microphone").catch(fail); } } });
+    } else fail(e);
+  }
+}
+
+/** The library's 录音 button: a click records what was chosen last, the arrow chooses. */
+export function RecordButton() {
+  const s = live.use();
+  const [choice, setChoice] = useState<RecordOptions>({ sources: "both", microphone: "" });
+  const [mics, setMics] = useState<MicInfo[]>([]);
+  const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { Library.recordChoice().then(setChoice).catch(() => {}); }, []);
+  if (s.recording || s.saving) return null;
+  const go = async (opts = choice) => {
+    setBusy(true);
+    setChoice(opts);
+    await start(opts);
+    setBusy(false);
+  };
+  const openMenu = async (el: HTMLElement) => {
+    if (menuAt) { setMenuAt(null); return; }
+    setMics(await Library.microphones().catch(() => []));
+    setMenuAt(el);
+  };
+  const def = mics.find((m) => m.default);
+  // The arrow chooses, the button records: a choice is kept for next time.
+  const pick = (o: RecordOptions) => { setChoice(o); Library.saveRecordChoice(o).catch(() => {}); };
+  const items: MenuItem[] = [
+    ...SOURCES.map(([k, label]) => ({ label, checked: choice.sources === k, run: () => pick({ ...choice, sources: k }) })),
+    ...(choice.sources !== "system" && mics.length > 0 ? [{ label: "麦克风", icon: I.library, gap: true, items: [
+      { label: "跟随系统", note: def?.name, checked: !choice.microphone, run: () => pick({ ...choice, microphone: "" }) },
+      ...mics.map((m, i) => ({ label: m.name, checked: choice.microphone === m.uid, gap: i === 0,
+        run: () => pick({ ...choice, microphone: m.uid }) })),
+    ] }] : []),
+  ];
+  return html`<div class="rec-btn">
+    <button class="btn primary rec-go" disabled=${busy} title=${SOURCES.find(([k]) => k === choice.sources)?.[1]} onClick=${() => go()}>
+      <${Icon} of=${busy ? I.loader : I.record} spin=${busy} filled=${!busy} />录音</button>
+    <button class="btn primary rec-more" aria-label="录哪些" aria-haspopup="menu" aria-expanded=${menuAt ? "true" : "false"}
+      onClick=${(e: MouseEvent) => openMenu(e.currentTarget as HTMLElement)}><${Icon} of=${I.down} /></button>
+    ${menuAt && html`<${Menu} anchor=${menuAt} items=${items} onClose=${() => setMenuAt(null)} />`}
+  </div>`;
+}
+
+/** How full a level meter is: RMS from -55 dB (empty) to -10 dB (full). */
+const fill = (level: number) => Math.max(0, Math.min(1, (20 * Math.log10(Math.max(level, 1e-6)) + 55) / 45));
+
+function Meter({ src, icon, name, what }: { src: LiveSource; icon: IconType; name: string; what: "microphone" | "system" }) {
+  if (!src.on) return null;
+  const problem = src.problem === "denied" ? "没开权限" : src.problem === "silent" ? "没声音" : src.problem === "failed" ? "没录上" : "";
+  const tip = what === "microphone" && src.on && !src.echo_cancel && !problem ? `${name} · 没开回声消除` : name;
+  return html`<div class=${"meter" + (problem ? " bad" : "")} title=${tip}>
+    <${Icon} of=${problem ? I.alert : icon} />
+    <span class="meter-name">${name}</span>
+    ${problem ? html`<span class="meter-note">${problem}</span>${src.problem === "denied" && html`<button class="btn sm quiet"
+        onClick=${() => Library.openPrivacy(what).catch(fail)}>去设置</button>`}`
+      : html`<span class="meter-bar"><i style=${`width:${Math.round(fill(src.level) * 100)}%`}></i></span>`}
+  </div>`;
+}
+
+/** The card at the top of the library while recording, and while it's saved. */
+export function LiveCard() {
+  const s = live.use();
+  const [stopping, setStopping] = useState(false);
+  if (!s.recording && !s.saving) return null;
+  if (s.saving) {
+    return html`<section class="live-card saving"><${Icon} of=${I.loader} spin /><span class="live-title">保存录音</span></section>`;
+  }
+  const stop = async () => {
+    setStopping(true);
+    try { live.set(await Library.stopRecording()); } catch (e) { fail(e); }
+    setStopping(false);
+  };
+  const pause = async () => { try { live.set(await Library.pauseRecording(!s.paused)); } catch (e) { fail(e); } };
+  const e = s.ending;
+  return html`<section class=${"live-card" + (s.paused ? " paused" : "")} aria-label="录音">
+    <div class="live-top">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span class="live-title">${s.paused ? "已暂停" : "录音中"}</span>
+      <span class="live-clock">${clock(s.seconds)}</span>
+      <span class="grow"></span>
+      <button class="btn" onClick=${pause}><${Icon} of=${s.paused ? I.play : I.pause} filled />${s.paused ? "继续" : "暂停"}</button>
+      <button class="btn primary" disabled=${stopping} onClick=${stop}><${Icon} of=${stopping ? I.loader : I.stop} spin=${stopping} filled=${!stopping} />停止</button>
+    </div>
+    <div class="live-meters">
+      <${Meter} src=${s.microphone} icon=${I.library} name=${s.microphone.device || "麦克风"} what="microphone" />
+      <${Meter} src=${s.system} icon=${I.speaker} name="电脑声音" what="system" />
+    </div>
+    ${e && html`<div class="live-end">
+      <span class="grow">${e.reason === "app" ? `${e.app || "会议"}结束了` : "10 分钟没人说话"} · ${e.seconds} 秒后停止</span>
+      <button class="btn sm" onClick=${async () => { try { live.set(await Library.keepRecording()); } catch (x) { fail(x); } }}>继续录</button>
+    </div>`}
+  </section>`;
+}
+
+/** The sidebar's line while recording: wherever the window is, it says so. */
+export function SideLive({ onLibrary }: { onLibrary: boolean }) {
+  const s = live.use();
+  if (s.saving) return html`<div class="side-note"><${Icon} of=${I.loader} spin />保存录音</div>`;
+  if (!s.recording) return null;
+  return html`<button class=${"side-live" + (s.paused ? " paused" : "")} title=${onLibrary ? "" : "回到录音"} onClick=${() => nav("#/", { root: true })}>
+    <span class="live-dot" aria-hidden="true"></span><span class="grow">${s.paused ? "已暂停" : "录音中"}</span><b>${clock(s.seconds)}</b>
+  </button>`;
+}
