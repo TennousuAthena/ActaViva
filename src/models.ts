@@ -56,8 +56,10 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
   const cur = what === "asr" ? s.asr : s.llm;
   const list = providers.filter((p) => (what === "asr" ? p.asr : p.chat));
   const [pid, setPid] = useState(cur.provider);
+  // A new library has no AI service until one is picked: only the services show.
+  const none = !list.some((x) => x.id === pid);
   const p = list.find((x) => x.id === pid) || list[0]!;
-  const builtin = p.where === "builtin";
+  const builtin = !none && p.where === "builtin";
   const [base, setBase] = useState(cur.base_url);
   const [model, setModel] = useState(cur.model);
   const [key, setKey] = useState("");
@@ -81,7 +83,7 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
   const fits = known && (guess.ids.length === 0 || guess.ids.includes(pid));
   useEffect(() => {
     // 内置 is no service to ask: its models are the engine's.
-    if (builtin) { setModels({ list: [], error: "" }); return; }
+    if (builtin || none) { setModels({ list: [], error: "" }); return; }
     if (typed && !known) return;
     setModels(null);
     fetchModels(pid, base, fits ? typed : "");
@@ -140,7 +142,7 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
     const on = isModel(m, model || engine.default);
     const d = m.download;
     return html`<div class=${"bmodel intent" + (on ? " on" : "")} key=${m.id}>
-      <button class="bmodel-pick" aria-pressed=${on} onClick=${() => setModel(m.name)}><b>${m.name}</b><span class="dim">${size(m.size)}</span></button>
+      <button class="bmodel-pick" aria-pressed=${on} onClick=${() => setModel(m.name)}><b>${m.label || m.name}</b><span class="dim">${m.label ? m.name + " · " : ""}${size(m.size)}</span></button>
       ${m.present ? html`<span class="bmodel-state"><span class="dim">已下载</span></span>`
         : d.state === "downloading" ? html`<span class="bmodel-state">
             <span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span>
@@ -157,7 +159,7 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
         <${Icon} of=${local ? I.local : I.cloud} />${local ? "音频不上传" : "会上传音频"}</span>`}</h2>
     <div class="provs"><span class="provs-where" title="本机"><${Icon} of=${I.local} /></span><div class="provs-list">${near.map(tile)}</div></div>
     <div class="provs"><span class="provs-where" title="云端"><${Icon} of=${I.cloud} /></span><div class="provs-list">${far.map(tile)}</div></div>
-    <div class="form">
+    ${!none && html`<div class="form">
       ${builtin ? (engine.available
         ? html`<span class="lbl lbl-top" id="asr-model">模型</span>
           <div class="bmodels" role="group" aria-labelledby="asr-model">${engine.models.map(builtinModel)}</div>`
@@ -169,6 +171,10 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
           <datalist id=${what + "-models"}>${(models?.list || []).map((m) => html`<option value=${m.id}>${m.label || ""}</option>`)}</datalist>
           ${models === null && html`<${Icon} of=${I.loader} spin />`}
         </div>`}
+      ${builtin && engine.available && engine.models.some((m) => !m.present) && html`
+        <label class="lbl" for="asr-hub">下载源</label>
+        <select id="asr-hub" class="input" value=${s.model_hub} onChange=${async (e: Event) => { try { saved(await Library.saveModelHub(value(e))); } catch (x) { fail(x); } }}>
+          <option value="">自动</option><option value="huggingface">Hugging Face</option><option value="mirror">国内镜像</option></select>`}
       ${what === "asr" && html`
         <label class="lbl" for="asr-lang">录音语言</label>
         <select id="asr-lang" class="input" value=${lang} onChange=${(e: Event) => setLang(value(e))}>
@@ -203,6 +209,6 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
         <span class="grow"></span>
         ${p.where === "cloud" && !editURL && html`<button class="btn sm quiet" onClick=${() => setEditURL(true)}>改地址</button>`}
       </div>
-    </div>
+    </div>`}
   </section>`;
 }

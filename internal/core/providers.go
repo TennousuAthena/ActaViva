@@ -48,13 +48,15 @@ type Provider struct {
 func keyRe(s string) *regexp.Regexp { return regexp.MustCompile(s) }
 
 var providers = []Provider{
-	// The speech engine in the app (modules/speech): Qwen3-ASR on this Mac,
-	// its model downloaded on first use.
-	{ID: "builtin", Name: "内置", Where: "builtin", ASR: true, ASRModels: []string{"0.6B", "0.6B-8bit", "1.7B", "1.7B-4bit"}},
 	{ID: "magpie", Name: "magpie", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:3425/v1", Chat: true,
 		hosts: []string{"127.0.0.1:3425", "localhost:3425"}},
 	{ID: "omlx", Name: "oMLX", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:8000/v1", Chat: true, ASR: true,
 		ASRModels: []string{"Qwen3-ASR-1.7B-8bit"}, hosts: []string{"127.0.0.1:8000", "localhost:8000"}},
+	// The speech engine in the app (modules/speech): Qwen3-ASR on this Mac,
+	// for those without oMLX, its model downloaded on first use. The smaller
+	// is the default: on real meetings it differs from oMLX's 1.7B by 12% of
+	// the characters, the larger by 11%.
+	{ID: "builtin", Name: "内置", Where: "builtin", ASR: true, ASRModels: []string{"0.6B", "1.7B-4bit"}},
 	{ID: "ollama", Name: "Ollama", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:11434/v1", Chat: true,
 		hosts: []string{"127.0.0.1:11434", "localhost:11434"}},
 	{ID: "llamacpp", Name: "llama.cpp", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:8080/v1", Chat: true,

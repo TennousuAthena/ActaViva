@@ -82,6 +82,9 @@ func LLMProvider(s LLMSettings) string {
 	if id := GuessURL(s.BaseURL); id != "" {
 		return id
 	}
+	if strings.TrimSpace(s.BaseURL) == "" {
+		return ""
+	}
 	return "custom"
 }
 

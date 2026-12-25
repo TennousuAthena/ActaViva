@@ -32,7 +32,15 @@ import (
 	"time"
 )
 
-var voiceEngines = []string{"coreml", "redimnet2", "camplusplus"}
+// VoiceEngines are the embedders a voiceprint gets a file of. Naming voices
+// uses the first alone; the minutes pipeline keeps the others too, so a
+// folder shared with it gets all three.
+func VoiceEngines() []string {
+	if filepath.Dir(VoiceprintDir) == Home {
+		return []string{"coreml"}
+	}
+	return []string{"coreml", "redimnet2", "camplusplus"}
+}
 
 const (
 	minSampleSeconds = 20.0  // of clean speech, from a recording
@@ -419,7 +427,7 @@ func rebuildVoice(vid string) (float64, error) {
 		return 0, fmt.Errorf("拼接声音失败：%s", truncate(string(out), 200))
 	}
 	embs := map[string][]float64{}
-	for _, e := range voiceEngines {
+	for _, e := range VoiceEngines() {
 		v, err := EmbedSpeaker(context.Background(), wav, e)
 		if err != nil {
 			if e == "coreml" {
@@ -436,7 +444,7 @@ func rebuildVoice(vid string) (float64, error) {
 	if err := moveFile(wav, voiceWav(vid)); err != nil {
 		return 0, err
 	}
-	for _, e := range voiceEngines {
+	for _, e := range VoiceEngines() {
 		if v, ok := embs[e]; ok {
 			if err := writeNpy(voiceNpy(vid, e), v); err != nil {
 				return 0, err

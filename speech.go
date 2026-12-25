@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 
 	"actaviva/internal/core"
 	"actaviva/modules/speech"
@@ -33,6 +34,7 @@ func startSpeech() {
 	e.OnLog(func(line string) { log.Print("speech: " + line) })
 	// The settings show every download of a model, a recording's too.
 	e.OnDownload(downloaded)
+	e.SetHub(hubOf(core.LoadSettings().ModelHub))
 	engine = e
 	core.Speech = speechEngine{e}
 	go warmSpeech(e)
@@ -41,14 +43,26 @@ func startSpeech() {
 // warmSpeech loads the Core ML models this Mac has, in the background. Their
 // first load compiles them for the Neural Engine (CAM++ about a minute),
 // which a recording would otherwise wait for; macOS keeps what it compiled.
+// An embedder this library has no use for is left alone.
 func warmSpeech(e speech.Engine) {
 	for _, m := range e.Models() {
-		if m.Present && (m.Use == speech.Diarization || m.Use == speech.Embedding) {
+		if m.Present && (m.Use == speech.Diarization || m.Use == speech.Embedding && slices.Contains(core.VoiceEngines(), m.Name)) {
 			if err := e.Load(context.Background(), m.ID); err != nil {
 				log.Printf("speech: loading %s: %v", m.Name, err)
 			}
 		}
 	}
+}
+
+// hubOf is the engine's name for where the settings download models from.
+func hubOf(s string) speech.Hub {
+	switch s {
+	case "huggingface":
+		return speech.HubHuggingFace
+	case "mirror":
+		return speech.HubMirror
+	}
+	return speech.HubAuto
 }
 
 // speechEngine is the engine as the library asks for it.

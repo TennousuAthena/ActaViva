@@ -191,6 +191,13 @@ type Settings struct {
 	TagColors map[string]string `json:"tag_colors,omitempty"`
 	// Record is what recording from this Mac records, as last chosen.
 	Record RecordSettings `json:"record"`
+	// ModelHub is where the speech engine's models download from: ""
+	// (Hugging Face, or the mirror when it can't be reached),
+	// "huggingface" or "mirror".
+	ModelHub string `json:"model_hub,omitempty"`
+	// Guide is the first-run guide's state: "new" until it was seen or
+	// skipped, then "done"; "" in a library from before it.
+	Guide string `json:"guide,omitempty"`
 }
 
 // RecordSettings say what a recording from this Mac records.
@@ -230,7 +237,8 @@ func defaults() Settings {
 		OwnerAliases: []string{},
 		Language:     "Chinese",
 		LLM: LLMSettings{
-			Backend: "openai", BaseURL: "http://127.0.0.1:3425/v1", Model: "auto/deepseek-v4.1-flash",
+			// No service until the user picks one.
+			Backend:         "openai",
 			ReasoningEffort: "low", JSONMode: true, SplitMinutes: 100, PartMinutes: 60, ParallelParts: 3,
 			Timeout: 300, ClaudeModel: "sonnet",
 		},

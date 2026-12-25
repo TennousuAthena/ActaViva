@@ -253,6 +253,8 @@ final class SpeechEngine: Engine, @unchecked Sendable {
         }
     }
 
+    func setHub(hub: Hub) { downloads.use(hub: hub) }
+
     func onDownload(f: @escaping @Sendable (Downloading) -> Void) -> any Closer { downloads.subscribe(f) }
 
     func onLog(f: @escaping @Sendable (String) -> Void) -> any Closer { Log.shared.subscribe(f) }

@@ -457,6 +457,11 @@ export interface PublicSettings {
   inbox: string;
   open_at_login: boolean;
   vocab_autofix: boolean;
+  /**
+   * ModelHub is where the built-in transcription's models download from:
+   * "" (automatic), "huggingface" or "mirror".
+   */
+  model_hub: string;
 }
 
 export interface Recalled {
@@ -563,9 +568,13 @@ export interface SpeakerRow {
  * whether it is on this Mac, and how its download goes.
  */
 export interface SpeechModel {
-  /** Name is what the settings call it ("0.6B"), ID its repository. */
+  /**
+   * Name is what the settings call it ("0.6B"), ID its repository, Label
+   * what the page does ("标准"), "" for a model only the settings name.
+   */
   name: string;
   id: string;
+  label: string;
   /** Size is what it takes on this Mac, or about what it will once there. */
   size: number;
   present: boolean;
@@ -933,6 +942,8 @@ export const Library = {
   saveLLM: bind<[LLMInput], PublicSettings>("Library.SaveLLM", (in_: LLMInput) => [in_]),
   /** SaveMarkdown asks where to save a recording as Markdown; "" when canceled. */
   saveMarkdown: bind<[string], string>("Library.SaveMarkdown", (id: string) => [id]),
+  /** SaveModelHub saves where the built-in transcription's models download from. */
+  saveModelHub: bind<[string], PublicSettings>("Library.SaveModelHub", (hub: string) => [hub]),
   /** SaveRecordChoice keeps what recording records, for the next time. */
   saveRecordChoice: bind<[RecordOptions], RecordOptions>("Library.SaveRecordChoice", (opts: RecordOptions) => [opts]),
   /** SaveSettings saves the general settings form. A new name for the user renames them everywhere. */

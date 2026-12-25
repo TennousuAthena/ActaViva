@@ -479,3 +479,44 @@ func errorRate(a, b []rune) float64 {
 	}
 	return float64(prev[len(b)]) / float64(max(1, len(a)))
 }
+
+// Models come from the mirror when Hugging Face can't be reached. Run it with
+// an address nothing answers at and an empty cache, both set outside, where
+// Swift reads them:
+//
+//	ACTAVIVA_SPEECH_HUB=1 HF_ENDPOINT=http://127.0.0.1:9 QWEN3_CACHE_DIR=$(mktemp -d) go test -run TestMirror -v ./modules/speech
+func TestMirror(t *testing.T) {
+	if os.Getenv("ACTAVIVA_SPEECH_HUB") == "" {
+		t.Skip("set ACTAVIVA_SPEECH_HUB=1 to download two small models from the mirror")
+	}
+	e, err := NewEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.OnLog(func(line string) { t.Log(line) }).Close()
+	present := func(id string) bool {
+		for _, m := range e.Models() {
+			if m.ID == id {
+				return m.Present
+			}
+		}
+		t.Fatalf("no model %s", id)
+		return false
+	}
+	const vad, voice = "aufklarer/Silero-VAD-v6.2.1-MLX", "aufklarer/WeSpeaker-ResNet34-LM-CoreML"
+	if present(vad) || present(voice) {
+		t.Fatal("point QWEN3_CACHE_DIR at an empty folder")
+	}
+	e.SetHub(HubHuggingFace)
+	if err := e.Download(t.Context(), vad); !errors.Is(err, ErrDownload) {
+		t.Fatalf("Hugging Face alone, unreachable: %v, want ErrDownload", err)
+	}
+	e.SetHub(HubAuto)
+	if err := e.Download(t.Context(), voice); err != nil || !present(voice) {
+		t.Fatalf("auto: %v, present %v", err, present(voice))
+	}
+	e.SetHub(HubMirror)
+	if err := e.Download(t.Context(), vad); err != nil || !present(vad) {
+		t.Fatalf("mirror: %v, present %v", err, present(vad))
+	}
+}

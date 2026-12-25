@@ -575,6 +575,9 @@ type PublicSettings struct {
 	Inbox        string            `json:"inbox"`
 	OpenAtLogin  bool              `json:"open_at_login"`
 	VocabAutofix bool              `json:"vocab_autofix"`
+	// ModelHub is where the built-in transcription's models download from:
+	// "" (automatic), "huggingface" or "mirror".
+	ModelHub string `json:"model_hub"`
 }
 
 // SettingsInput is the general settings form.
@@ -604,7 +607,7 @@ func publicSettings() PublicSettings {
 		ASR: PublicASR{Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
 			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR)},
 		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),
-		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix()}
+		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix(), ModelHub: s.ModelHub}
 }
 
 // Settings are the current settings.

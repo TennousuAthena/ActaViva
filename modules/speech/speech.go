@@ -54,6 +54,9 @@ type Engine interface {
 	// model with the voice activity model it needs), unless it is there
 	// already.
 	Download(ctx context.Context, model string) error
+	// SetHub says where models download from, HubAuto until it is called.
+	// A download already going on stays where it is.
+	SetHub(hub Hub)
 	// Load loads a model of Models as the first call using it would,
 	// downloading it first, so that the call starts at once. A Core ML
 	// model's first load on a Mac compiles it for the Neural Engine, which
@@ -66,6 +69,19 @@ type Engine interface {
 	// and fail, until closed.
 	OnLog(f func(line string)) io.Closer
 }
+
+// Hub is where models download from.
+type Hub string
+
+const (
+	// HubAuto is Hugging Face, or the mirror when Hugging Face can't be
+	// reached or a download from it fails.
+	HubAuto Hub = "auto"
+	// HubHuggingFace is huggingface.co alone (or $HF_ENDPOINT, if set).
+	HubHuggingFace Hub = "huggingface"
+	// HubMirror is hf-mirror.com alone, a mirror for mainland China.
+	HubMirror Hub = "mirror"
+)
 
 // Embedder is a speaker embedding model, named as the speech CLI's
 // --engine and voiceprint files (<id>.<embedder>.npy) name it.

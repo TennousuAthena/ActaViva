@@ -15,7 +15,7 @@ type SpeechEngine interface {
 	// segmentsOf reads; speakers is how many there are, or 0 to count them.
 	Diarize(ctx context.Context, wav string, speakers int, progress func(float64)) ([]byte, error)
 	// Embed is the voice embedding of an audio file in the space of one of
-	// voiceEngines.
+	// VoiceEngines.
 	Embed(ctx context.Context, wav, engine string) ([]float64, error)
 	// Transcribe is the built-in transcription; hint helps it hear names
 	// and terms right.

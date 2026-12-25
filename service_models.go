@@ -245,9 +245,11 @@ type SpeechModels struct {
 // SpeechModel is a model of the built-in transcription: the room it takes,
 // whether it is on this Mac, and how its download goes.
 type SpeechModel struct {
-	// Name is what the settings call it ("0.6B"), ID its repository.
-	Name string `json:"name"`
-	ID   string `json:"id"`
+	// Name is what the settings call it ("0.6B"), ID its repository, Label
+	// what the page does ("标准"), "" for a model only the settings name.
+	Name  string `json:"name"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
 	// Size is what it takes on this Mac, or about what it will once there.
 	Size     int64         `json:"size"`
 	Present  bool          `json:"present"`
@@ -350,6 +352,24 @@ func fetch(ctx context.Context, id string, stop *context.CancelFunc) error {
 	return err
 }
 
+// speechLabels are the models the settings offer: one that is quick to
+// download and one that hears better. Others work when the settings name them.
+var speechLabels = map[string]string{"0.6B": "标准", "1.7B-4bit": "更准"}
+
+// SaveModelHub saves where the built-in transcription's models download from.
+func (Library) SaveModelHub(hub string) (PublicSettings, error) {
+	if hub != "" && hub != "huggingface" && hub != "mirror" {
+		return PublicSettings{}, errors.New("没有这个下载源")
+	}
+	if _, err := core.UpdateSettings(func(s *core.Settings) { s.ModelHub = hub }); err != nil {
+		return PublicSettings{}, err
+	}
+	if engine != nil {
+		engine.SetHub(hubOf(hub))
+	}
+	return publicSettings(), nil
+}
+
 // SpeechModels lists the built-in transcription's models.
 func (Library) SpeechModels() SpeechModels {
 	out := SpeechModels{Available: engine != nil, Default: speech.DefaultModel, Models: []SpeechModel{}}
@@ -357,10 +377,16 @@ func (Library) SpeechModels() SpeechModels {
 		return out
 	}
 	ms := engine.Models()
+	named := ""
+	if a := core.LoadSettings().ASR; a.Provider == "builtin" {
+		if m, ok := speechModel(a.Model); ok {
+			named = m.ID
+		}
+	}
 	fetches.Lock()
 	defer fetches.Unlock()
 	for _, m := range ms {
-		if m.Use != speech.Recognition {
+		if m.Use != speech.Recognition || speechLabels[m.Name] == "" && m.ID != named {
 			continue
 		}
 		size := m.Size
@@ -370,7 +396,7 @@ func (Library) SpeechModels() SpeechModels {
 		d := fetches.state[m.ID]
 		d.ID = m.ID
 		_, d.Stoppable = fetches.stop[m.ID]
-		out.Models = append(out.Models, SpeechModel{Name: m.Name, ID: m.ID, Size: size, Present: m.Present, Download: d})
+		out.Models = append(out.Models, SpeechModel{Name: m.Name, ID: m.ID, Label: speechLabels[m.Name], Size: size, Present: m.Present, Download: d})
 	}
 	return out
 }

@@ -188,6 +188,7 @@ final class Downloads: @unchecked Sendable {
     private var next: UInt64 = 0
     /// One download of a model at a time.
     private var gates: [String: Gate] = [:]
+    private var hub = Hub.hubAuto
 
     func subscribe(_ f: @escaping @Sendable (Downloading) -> Void) -> any Closer {
         let id: UInt64 = lock.withLock {
@@ -212,6 +213,37 @@ final class Downloads: @unchecked Sendable {
         }
     }
 
+    // MARK: Where from
+
+    func use(hub: Hub) { lock.withLock { self.hub = hub } }
+
+    /// Where to download from, in the order to try. speech-swift takes the
+    /// address from HF_ENDPOINT, for the whole process; one the user set is
+    /// Hugging Face's here.
+    private func sources(_ k: Known) async -> [String] {
+        _ = Self.origin // read before a download sets HF_ENDPOINT
+        switch lock.withLock({ hub }) {
+        case .hubHuggingFace: return [Self.origin]
+        case .hubMirror: return [Self.mirror]
+        case .hubAuto:
+            if await Self.answers(Self.origin, k) { return [Self.origin, Self.mirror] }
+            note("\(Self.origin) can't be reached: downloading from \(Self.mirror)")
+            return [Self.mirror, Self.origin]
+        }
+    }
+
+    static let mirror = "https://hf-mirror.com"
+    static let origin: String = HuggingFaceDownloader.resolvedEndpoint() ?? "https://huggingface.co"
+
+    /// Whether a hub answers for a model, within a few seconds.
+    private static func answers(_ hub: String, _ k: Known) async -> Bool {
+        guard let url = URL(string: "\(hub)/\(k.id)/resolve/main/config.json") else { return false }
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        r.httpMethod = "HEAD"
+        guard let (_, response) = try? await URLSession.shared.data(for: r) else { return false }
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0) < 500
+    }
+
     /// Makes sure a model is complete on disk, downloading what it lacks
     /// the way its `fromPretrained` does. Returns whether it downloaded.
     @discardableResult
@@ -231,19 +263,30 @@ final class Downloads: @unchecked Sendable {
             let root = try HuggingFaceDownloader.getCacheDirectory(for: k.id)
             let dir = Catalog.filesDir(k, root: root)
             let shown = Throttle()
+            let sources = await sources(k)
             let work = Task { [weak self] in
-                try await HuggingFaceDownloader.downloadWeights(
-                    modelId: k.id, to: dir, additionalFiles: k.files,
-                    progressHandler: { fraction in
-                        // Ranges of a file download at once, each telling.
-                        guard shown.next(fraction) else { return }
-                        self?.send(Downloading(model: k.id, fraction: fraction, done: false, error: ""))
-                        do {
-                            try progress?.report(Progress(stage: .fetching, model: k.id, fraction: fraction, seconds: 0))
-                        } catch {
-                            stop.fail(error)
-                        }
-                    })
+                for (i, source) in sources.enumerated() {
+                    setenv("HF_ENDPOINT", source, 1)
+                    do {
+                        try await HuggingFaceDownloader.downloadWeights(
+                            modelId: k.id, to: dir, additionalFiles: k.files,
+                            progressHandler: { fraction in
+                                // Ranges of a file download at once, each telling.
+                                guard shown.next(fraction) else { return }
+                                self?.send(Downloading(model: k.id, fraction: fraction, done: false, error: ""))
+                                do {
+                                    try progress?.report(Progress(stage: .fetching, model: k.id, fraction: fraction, seconds: 0))
+                                } catch {
+                                    stop.fail(error)
+                                }
+                            })
+                        return
+                    } catch {
+                        // The last one's failure is the download's; a stop is no failure.
+                        if i == sources.count - 1 || Task.isCancelled || error is CancellationError || stop.error != nil { throw error }
+                        note("downloading \(k.id) from \(source) failed (\(error)): trying \(sources[i + 1])")
+                    }
+                }
             }
             stop.attach(work)
             try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
