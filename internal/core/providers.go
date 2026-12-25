@@ -48,6 +48,9 @@ type Provider struct {
 func keyRe(s string) *regexp.Regexp { return regexp.MustCompile(s) }
 
 var providers = []Provider{
+	// The speech engine in the app (modules/speech): Qwen3-ASR on this Mac,
+	// its model downloaded on first use.
+	{ID: "builtin", Name: "内置", Where: "builtin", ASR: true, ASRModels: []string{"0.6B", "0.6B-8bit", "1.7B", "1.7B-4bit"}},
 	{ID: "magpie", Name: "magpie", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:3425/v1", Chat: true,
 		hosts: []string{"127.0.0.1:3425", "localhost:3425"}},
 	{ID: "omlx", Name: "oMLX", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:8000/v1", Chat: true, ASR: true,
@@ -508,7 +511,7 @@ func ASRModel(a ASRSettings) string {
 
 // ASRLocal tells whether transcribing keeps the audio on this Mac.
 func ASRLocal(a ASRSettings) bool {
-	if a.Provider == "" || a.Provider == "omlx" {
+	if a.Provider == "" || a.Provider == "omlx" || a.Provider == "builtin" {
 		return true
 	}
 	return IsLocalURL(ASREndpoint(a))

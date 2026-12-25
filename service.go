@@ -138,7 +138,7 @@ func (Library) Status() Status {
 	for _, k := range core.KindList() {
 		kinds[k.ID] = k.Name
 	}
-	st := Status{Queue: queue, OMLX: omlxCache.up, Speech: fileExists(core.SpeechBin), Voiceprints: names,
+	st := Status{Queue: queue, OMLX: omlxCache.up, Speech: core.Speech != nil, Voiceprints: names,
 		LLM: LLMStatus{Configured: core.LLMConfigured(s.LLM), Model: core.LLMLabel(s.LLM), Backend: s.LLM.Backend,
 			Provider: core.LLMProvider(s.LLM)},
 		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),

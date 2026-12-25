@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -89,5 +90,26 @@ func TestNoMoveWhileTesting(t *testing.T) {
 	LoadSettings()
 	if !isDir(oldHome) || isDir(Home) {
 		t.Fatal("a test moved the library")
+	}
+}
+
+// A new library transcribes with the engine in the app; one that already
+// has settings, which said nothing of transcription, keeps oMLX.
+func TestTranscriptionDefaults(t *testing.T) {
+	saved := Home
+	t.Cleanup(func() { Home = saved })
+	Home = t.TempDir()
+	want := "omlx"
+	if runtime.GOOS == "darwin" {
+		want = "builtin"
+	}
+	if got := LoadSettings().ASR.Provider; got != want {
+		t.Errorf("a new library: %q, want %q", got, want)
+	}
+	if err := os.WriteFile(SettingsPath(), []byte(`{"voice_names": {"user": "我"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadSettings().ASR.Provider; got != "omlx" {
+		t.Errorf("a library from before: %q, want omlx", got)
 	}
 }

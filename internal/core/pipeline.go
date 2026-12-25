@@ -245,6 +245,30 @@ func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (
 	return "done", UpdateRec(rec.ID, fields)
 }
 
+// wav16k is the recording's 16 kHz mono WAV, which the media stages read.
+// The index stage clears it when a recording is done, so a recording sent
+// back to transcription or 认人 gets it made again: from its source while
+// that is still there, as the prepare stage made it, else from the
+// library's audio.m4a.
+func wav16k(ctx context.Context, rec *Recording) (string, error) {
+	wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
+	if isFile(wav) {
+		return wav, nil
+	}
+	src := rec.SourcePath
+	if !isFile(src) {
+		src = filepath.Join(RecDir(rec.ID), "audio.m4a")
+	}
+	if !isFile(src) {
+		return "", &stageError{"找不到这条录音的音频"}
+	}
+	if _, err := run(ctx, "ffmpeg", []string{"-y", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
+		"-c:a", "pcm_s16le", wav}, nil, ""); err != nil {
+		return "", err
+	}
+	return wav, nil
+}
+
 const omlxHealth = "http://127.0.0.1:8000/health"
 
 var lastOMLXOpen time.Time
@@ -332,6 +356,13 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 		return 0, "", err
 	}
 	start := time.Now()
+	if a.Provider == "builtin" {
+		if err := transcribeBuiltin(ctx, a, wav, "Chinese", tmp, nil); err != nil {
+			return 0, "", err
+		}
+		text, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
+		return time.Since(start).Seconds(), strings.TrimSpace(string(text)), nil
+	}
 	if err := TranscribeFile(ctx, a, wav, "Chinese", tmp, nil); err != nil {
 		return 0, "", err
 	}
@@ -352,17 +383,26 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 			return "", err
 		}
 	}
-	wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
+	wav, err := wav16k(ctx, rec)
+	if err != nil {
+		return "", err
+	}
 	out := filepath.Join(RecDir(rec.ID), "asr")
 	_ = os.MkdirAll(out, 0o755)
 	lang := rec.Language
 	if lang == "" {
 		lang = "Chinese"
 	}
+	if a.Provider == "builtin" {
+		if err := transcribeBuiltin(ctx, a, wav, lang, out, progress); err != nil {
+			return "", err
+		}
+		return "done", nil
+	}
 	if !ASRLocal(a) {
 		logf("%s: transcribing with %s (uploads the audio)", rec.ID, ASRName(a))
 	}
-	err := TranscribeFile(ctx, a, wav, lang, out, func(done, total int) {
+	err = TranscribeFile(ctx, a, wav, lang, out, func(done, total int) {
 		if total > 0 {
 			progress(float64(done) / float64(total))
 		}
@@ -380,18 +420,21 @@ func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (
 	if rec.Stages["diarize"] == "imported" {
 		return "imported", nil
 	}
-	if !isFile(SpeechBin) {
+	if Speech == nil {
 		return "skipped", nil
 	}
-	wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
-	argv := []string{"diarize", wav, "--engine", "community1", "--json"}
-	if rec.NumSpeakers > 0 {
-		argv = append(argv, "--num-speakers", strconv.Itoa(rec.NumSpeakers))
+	wav, err := wav16k(ctx, rec)
+	if err != nil {
+		return "", err
 	}
 	target := filepath.Join(RecDir(rec.ID), "diarization.json")
-	if _, err := run(ctx, SpeechBin, argv, nil, target); err != nil {
+	raw, err := Speech.Diarize(ctx, wav, rec.NumSpeakers, progress)
+	if err == nil {
+		err = os.WriteFile(target, raw, 0o644)
+	}
+	if err != nil {
 		if ctx.Err() != nil {
-			return "", err
+			return "", ctx.Err()
 		}
 		logf("%s: diarization failed, keeping one voice: %v", rec.ID, err)
 		_ = os.Remove(target)
@@ -423,7 +466,10 @@ func stageIdentify(ctx context.Context, rec *Recording, progress func(float64)) 
 	if err != nil {
 		return "skipped", nil
 	}
-	wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
+	wav, err := wav16k(ctx, rec)
+	if err != nil {
+		return "", err
+	}
 	result, err := IdentifySpeakers(ctx, wav, segmentsOf(raw), VoiceprintDir, EmbedSpeaker)
 	if err != nil {
 		if ctx.Err() != nil {

@@ -293,32 +293,6 @@ func cosine(a, b []float64) float64 {
 	return dot / math.Sqrt(na*nb)
 }
 
-// EmbedSpeaker is the speaker embedding of an audio file in one engine's
-// space, as the speech engine works it out. The app points it at its
-// native module; until then it is the speech CLI.
-var EmbedSpeaker = func(ctx context.Context, wav, engine string) ([]float64, error) {
-	return embed(wav, engine)
-}
-
-// embed is the speaker embedding of an audio file in one engine's space.
-func embed(wav, engine string) ([]float64, error) {
-	out, err := exec.Command(SpeechBin, "embed-speaker", wav, "--engine", engine, "--json").Output()
-	if err != nil {
-		return nil, fmt.Errorf("算声纹失败（%s）：%v", engine, err)
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, "{") {
-			var r struct {
-				Embedding []float64 `json:"embedding"`
-			}
-			if json.Unmarshal([]byte(line), &r) == nil && len(r.Embedding) > 0 {
-				return r.Embedding, nil
-			}
-		}
-	}
-	return nil, fmt.Errorf("算声纹失败（%s）", engine)
-}
-
 func fileSignature(path string) string {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -446,7 +420,7 @@ func rebuildVoice(vid string) (float64, error) {
 	}
 	embs := map[string][]float64{}
 	for _, e := range voiceEngines {
-		v, err := embed(wav, e)
+		v, err := EmbedSpeaker(context.Background(), wav, e)
 		if err != nil {
 			if e == "coreml" {
 				return 0, err
@@ -897,11 +871,11 @@ func CheckVoice(vid string) (VoiceCheck, error) {
 	if out, err := exec.Command("ffmpeg", "-y", "-v", "error", "-ss", half, "-i", wav, b).CombinedOutput(); err != nil {
 		return VoiceCheck{}, fmt.Errorf("切分声音失败：%s", truncate(string(out), 200))
 	}
-	ea, err := embed(a, "coreml")
+	ea, err := EmbedSpeaker(context.Background(), a, "coreml")
 	if err != nil {
 		return VoiceCheck{}, err
 	}
-	eb, err := embed(b, "coreml")
+	eb, err := EmbedSpeaker(context.Background(), b, "coreml")
 	if err != nil {
 		return VoiceCheck{}, err
 	}

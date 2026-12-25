@@ -56,6 +56,9 @@ func runCLI(args []string) (bool, int) {
 		return true, 1
 	}
 	defer core.Close()
+	if args[0] == "process" || args[0] == "reprocess" {
+		startSpeech()
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fail := func(err error) (bool, int) {

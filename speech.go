@@ -1,0 +1,108 @@
+package main
+
+// The speech engine (modules/speech) for the library: who speaks when,
+// voice embeddings and the built-in transcription, in this process.
+
+import (
+	"context"
+	"errors"
+	"log"
+
+	"actaviva/internal/core"
+	"actaviva/modules/speech"
+)
+
+// startSpeech starts the engine and gives it to the library. Where there is
+// none (off macOS 15 on Apple silicon) the library goes without: it skips
+// diarizing, and voiceprints and the built-in transcription say so. Call it
+// once the app is ready, not from init, where making the engine hangs.
+func startSpeech() {
+	e, err := speech.NewEngine()
+	if err != nil {
+		log.Printf("speech: no engine: %v", err)
+		return
+	}
+	e.OnLog(func(line string) { log.Print("speech: " + line) })
+	core.Speech = speechEngine{e}
+	go warmSpeech(e)
+}
+
+// warmSpeech loads the Core ML models this Mac has, in the background. Their
+// first load compiles them for the Neural Engine (CAM++ about a minute),
+// which a recording would otherwise wait for; macOS keeps what it compiled.
+func warmSpeech(e speech.Engine) {
+	for _, m := range e.Models() {
+		if m.Present && (m.Use == speech.Diarization || m.Use == speech.Embedding) {
+			if err := e.Load(context.Background(), m.ID); err != nil {
+				log.Printf("speech: loading %s: %v", m.Name, err)
+			}
+		}
+	}
+}
+
+// speechEngine is the engine as the library asks for it.
+type speechEngine struct{ e speech.Engine }
+
+func (s speechEngine) Diarize(ctx context.Context, wav string, speakers int, progress func(float64)) ([]byte, error) {
+	raw, err := s.e.Diarize(ctx, wav, speakers, running(progress))
+	return raw, speechError(err)
+}
+
+func (s speechEngine) Embed(ctx context.Context, wav, engine string) ([]float64, error) {
+	v, err := s.e.Embed(ctx, wav, speech.Embedder(engine))
+	if err != nil {
+		return nil, speechError(err)
+	}
+	out := make([]float64, len(v))
+	for i, x := range v {
+		out[i] = float64(x)
+	}
+	return out, nil
+}
+
+func (s speechEngine) Transcribe(ctx context.Context, wav, lang, model, hint string, progress func(float64)) (core.SpeechTranscript, error) {
+	t, err := s.e.Transcribe(ctx, wav, speech.Options{Language: lang, Model: model, Context: hint}, func(p speech.Progress) error {
+		// The model's download, if it has to come first, then the run.
+		if progress != nil && p.Stage != speech.Loading {
+			progress(p.Fraction)
+		}
+		return nil
+	})
+	if err != nil {
+		return core.SpeechTranscript{}, speechError(err)
+	}
+	segs := make([]core.Segment, len(t.Segments))
+	for i, x := range t.Segments {
+		segs[i] = core.Segment{Start: x.Start, End: x.End, Text: x.Text}
+	}
+	return core.SpeechTranscript{Segments: segs, Model: t.Model, Seconds: t.Seconds}, nil
+}
+
+// running reports how far a call has run, not its models' downloads.
+func running(progress func(float64)) func(speech.Progress) error {
+	return func(p speech.Progress) error {
+		if progress != nil && p.Stage == speech.Running {
+			progress(p.Fraction)
+		}
+		return nil
+	}
+}
+
+// speechError says what went wrong in the app's words.
+func speechError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, speech.ErrUnreadable):
+		return errors.New("读不了这段音频")
+	case errors.Is(err, speech.ErrTooShort):
+		return errors.New("声音太短")
+	case errors.Is(err, speech.ErrUnknownModel):
+		return errors.New("没有这个模型")
+	case errors.Is(err, speech.ErrDownload):
+		return errors.New("模型没下载下来")
+	case errors.Is(err, speech.ErrModel):
+		return errors.New("模型出错了")
+	}
+	return err
+}

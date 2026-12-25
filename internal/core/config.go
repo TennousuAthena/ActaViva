@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +21,6 @@ import (
 // Paths of the library, its voiceprints, and the tools it runs.
 var (
 	Home          string
-	SpeechBin     string
 	VoiceprintDir string
 	OMLXSettings  string
 )
@@ -34,7 +34,6 @@ var MediaExts = map[string]bool{
 
 func init() {
 	home, _ := os.UserHomeDir()
-	SpeechBin = filepath.Join(home, ".agents/tools/speech-swift/.build/release/speech")
 	OMLXSettings = filepath.Join(home, ".omlx/settings.json")
 	Home = os.Getenv("ACTAVIVA_HOME")
 	if Home == "" {
@@ -235,7 +234,7 @@ func defaults() Settings {
 			ReasoningEffort: "low", JSONMode: true, SplitMinutes: 100, PartMinutes: 60, ParallelParts: 3,
 			Timeout: 300, ClaudeModel: "sonnet",
 		},
-		ASR:        ASRSettings{Provider: "omlx", BaseURL: defaultASRBase},
+		ASR:        ASRSettings{},
 		Watch:      WatchSettings{Folders: []string{}, Interval: 30},
 		VoiceNames: map[string]string{"user": "我"},
 	}
@@ -249,8 +248,14 @@ func LoadSettings() Settings {
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
 	s := defaults()
-	if raw, err := os.ReadFile(SettingsPath()); err == nil {
+	raw, err := os.ReadFile(SettingsPath())
+	if err == nil {
 		_ = json.Unmarshal(raw, &s)
+	}
+	// A new library transcribes with the engine in the app; one from before
+	// it, which said nothing, keeps oMLX.
+	if s.ASR.Provider == "" && err != nil && runtime.GOOS == "darwin" {
+		s.ASR = ASRSettings{Provider: "builtin"}
 	}
 	if s.VoiceNames == nil {
 		s.VoiceNames = map[string]string{}

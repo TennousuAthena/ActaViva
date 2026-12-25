@@ -233,7 +233,14 @@ func Reidentify(ctx context.Context, rec *Recording) (int, error) {
 	var segs []segment
 	if !hasVoices(lines) {
 		if !isFile(diar) {
-			if _, err := run(ctx, SpeechBin, []string{"diarize", wav, "--engine", "community1", "--json"}, nil, diar); err != nil {
+			if Speech == nil {
+				return 0, errNoSpeech
+			}
+			raw, err := Speech.Diarize(ctx, wav, 0, nil)
+			if err == nil {
+				err = os.WriteFile(diar, raw, 0o644)
+			}
+			if err != nil {
 				_ = os.Remove(diar)
 				return 0, err
 			}

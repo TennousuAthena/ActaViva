@@ -92,6 +92,7 @@ func main() {
 			mygo.App.Quit()
 			return
 		}
+		startSpeech()
 		core.OnChange = recordingChanged
 		core.OnReady = notifyReady
 		core.OnVoiceJob = func(j core.VoiceJob) {
