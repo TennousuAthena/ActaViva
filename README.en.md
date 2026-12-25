@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml"><img src="https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml/badge.svg" alt="Build"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111" alt="macOS · Apple Silicon">
-  <!-- LICENSE BADGE -->
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
 <p align="center"><a href="README.md">简体中文</a> · English</p>
@@ -133,4 +133,6 @@ Written with [MyGo](https://mygo.run): Go owns the library, the processing queue
 - [MyGo](https://mygo.run), [oMLX](https://github.com/jundot/omlx), Qwen3-ASR, [speech-swift](https://github.com/soniqo/speech-swift).
 - The Geist font (OFL-1.1), Reicon icons (MIT), LobeHub's `@lobehub/icons-static-svg` (MIT; each mark belongs to its company), DiceBear (MIT) with Zoish's Notionists (CC0 1.0), all bundled in the app.
 
-<!-- LICENSE SECTION -->
+## License
+
+[MIT](LICENSE). The parts adapted from Cicada and the third-party components bundled in the app keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

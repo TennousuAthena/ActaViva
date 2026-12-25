@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml"><img src="https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml/badge.svg" alt="Build"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111" alt="macOS · Apple Silicon">
-  <!-- LICENSE BADGE -->
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a></p>
@@ -197,4 +197,6 @@ DESIGN.md  AGENTS.md                       界面设计规范；给 agent 看的
 - 「一句话找回来」靠大模型读全库目录；录音多到几千条时再加向量检索。
 - 腾讯会议、飞书妙记导出的文字稿还不能直接导入。
 
-<!-- LICENSE SECTION -->
+## 许可
+
+[MIT](LICENSE)。参照 Cicada 改写的部分和打包进应用的第三方组件，各自的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
