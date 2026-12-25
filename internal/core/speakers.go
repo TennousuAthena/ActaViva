@@ -359,11 +359,3 @@ func MergeSpeakers(lines []Line, segs []segment) []Line {
 	}
 	return out
 }
-
-// pyRound is Python's round(x, places): the nearest decimal, a tie going to
-// the even digit, as math.Round(x*1e4)/1e4 doesn't always (0.03125 rounds
-// to 0.0312).
-func pyRound(x float64, places int) float64 {
-	r, _ := strconv.ParseFloat(strconv.FormatFloat(x, 'f', places, 64), 64)
-	return r
-}
