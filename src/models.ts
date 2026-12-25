@@ -146,7 +146,7 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
       ${m.present ? html`<span class="bmodel-state"><span class="dim">已下载</span></span>`
         : d.state === "downloading" ? html`<span class="bmodel-state">
             <span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span>
-            <b class="bmodel-pct">${pct(d.fraction)}%</b>
+            <b class="bmodel-pct">${d.fraction > 0 ? `${pct(d.fraction)}%` : "连接中"}</b>
             ${d.stoppable && html`<button class="ibtn reveal" aria-label="停止下载" title="停止下载" onClick=${() => Library.stopSpeechDownload(m.name).catch(fail)}><${Icon} of=${I.close} /></button>`}</span>`
         : html`<span class="bmodel-state">${d.state === "failed" && html`<span class="warn"><${Icon} of=${I.alert} />没下载成</span>`}
             <button class="ibtn" aria-label="下载" title="下载" onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}><${Icon} of=${I.download} /></button></span>`}
@@ -154,7 +154,7 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
   };
   const near = list.filter((x) => x.where === "builtin" || x.where === "local" || x.where === "cli"), far = list.filter((x) => x.where === "cloud" || x.where === "custom");
   return html`<section class="set">
-    <h2 class="sec-h"><${Icon} of=${what === "asr" ? I.asr : I.ai} />${what === "asr" ? "转写" : "大模型"}
+    <h2 class="sec-h" id=${"set-" + what}><${Icon} of=${what === "asr" ? I.asr : I.ai} />${what === "asr" ? "转写" : "大模型"}
       ${what === "asr" && html`<span class=${"where" + (local ? "" : " out")} title=${local ? "音频不出这台 Mac" : "音频会上传到 " + p.name}>
         <${Icon} of=${local ? I.local : I.cloud} />${local ? "音频不上传" : "会上传音频"}</span>`}</h2>
     <div class="provs"><span class="provs-where" title="本机"><${Icon} of=${I.local} /></span><div class="provs-list">${near.map(tile)}</div></div>

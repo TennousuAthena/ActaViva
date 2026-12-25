@@ -22,6 +22,7 @@ import { NewKindModal } from "./words";
 import { Faces, KindBadge, kindIconOf, kindInk, kindOf, loadTags, Tag, tagNames, useTags } from "./looks";
 import { loudness, speakerAt, talkWith } from "./talk";
 import { LiveCard, RecordButton, SideLive, watchLive } from "./record";
+import { Guide, NoLLM, watchGuide } from "./guide";
 
 // The look follows DESIGN.md: neutral surfaces, one accent, no explanations,
 // and the manners of a Mac app: no web view menus, links or history.
@@ -37,6 +38,8 @@ const INSIGHT_HINT: Record<string, string> = {
   polish: "整理成能发的文字",
 };
 const INSIGHT_ICON: Record<string, IconType> = { sprout: I.sprout, critique: I.critique, interrogate: I.interrogate, polish: I.polish };
+/** Whether an AI service is chosen; taken to be until the status is in. */
+const useLLM = () => statusStore.use()?.llm?.configured !== false;
 const nobody = (name: string) => !name || /^说话人\d+$/.test(name) || name === "未识别" || name === "未知";
 
 // MARK: - Shell
@@ -53,6 +56,7 @@ function App() {
     const offPeople = events.peopleChanged.on(debounce(loadPeople, 200));
     const offJob = watchVoiceJob();
     const offLive = watchLive();
+    const offGuide = watchGuide();
     const iv = setInterval(loadStatus, 15000);
     const offNav = events.navigate.on((r) => {
       if (r.includes("focus=search")) {
@@ -82,7 +86,7 @@ function App() {
     document.addEventListener("click", click);
     document.addEventListener("keydown", key);
     return () => {
-      off(); offPeople(); offJob(); offLive(); offNav(); clearInterval(iv);
+      off(); offPeople(); offJob(); offLive(); offGuide(); offNav(); clearInterval(iv);
       document.removeEventListener("contextmenu", ctx);
       document.removeEventListener("click", click);
       document.removeEventListener("keydown", key);
@@ -133,6 +137,7 @@ function App() {
     <${Side} route=${route} />
     <main class="main" ref=${main}><div class="dragbar"></div><div class="content">${(pages[route.page] || pages.library!)()}</div></main>
     ${drag && html`<div class="drop"><div class="drop-in"><${Icon} of=${I.inbox} />松手导入</div></div>`}
+    <${Guide} hash=${route.raw} />
     <${Toast} /><${Confirm} /><${ContextHost} />
   </div>`;
 }
@@ -358,7 +363,7 @@ function RecItem({ r, menu }: { r: Brief; menu: (r: Brief) => MenuItem[] }) {
   const d = parseDate(r.recorded_at);
   const busy = r.status === "queued" || r.status === "processing";
   const open = () => nav("#/r/" + r.id);
-  return html`<div class="item" role="link" tabIndex=${0} onClick=${open} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && open()}
+  return html`<div class="item" data-rec=${r.id} role="link" tabIndex=${0} onClick=${open} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && open()}
       onContextMenu=${(e: MouseEvent) => openContext(e, menu(r))}>
     <div class="day">${d ? html`<b>${d.getDate()}</b><span>周${WD[d.getDay()]}</span>` : html`<b>—</b>`}</div>
     <div>
@@ -556,9 +561,11 @@ function TodoLine({ td, owner, toggle, dismiss, time, open }: { td: TodoRow; own
 function NotesView({ rec, seek, reload, owner }: { rec: Detail; seek: (t: number) => void; reload: () => void; owner: string }) {
   const n: Notes | null = rec.notes;
   const [fixing, setFixing] = useState("");
+  const llm = useLLM();
   if (!n) {
     if (rec.status === "queued" || rec.status === "processing") return html`<div class="empty sm"><${Icon} of=${I.loader} spin /></div>`;
     if (rec.notes_status === "failed") return html`<div class="empty sm">纪要没写成</div>`;
+    if (!llm) return html`<${NoLLM} />`;
     return html`<div class="empty sm"><span>还没有纪要</span>
       ${rec.status === "ready" && html`<button class="btn" onClick=${async () => { try { await Library.reprocess(rec.id, "notes"); reload(); } catch (e) { fail(e); } }}>写纪要</button>`}</div>`;
   }
@@ -618,8 +625,10 @@ function Insights({ rec, busy, make, reload }: { rec: Detail; busy: string; make
     }
     make(k);
   };
+  const llm = useLLM();
+  if (!llm && !rec.insights.length) return html`<${NoLLM} />`;
   return html`<div>
-    <div class="make">${Object.entries(INSIGHT).map(([k, v]) => html`<button class="btn sm" disabled=${!!busy || !rec.lines.length} title=${INSIGHT_HINT[k]} onClick=${() => again(k, v)}>
+    <div class="make">${Object.entries(INSIGHT).map(([k, v]) => html`<button class="btn sm" disabled=${!!busy || !llm || !rec.lines.length} title=${INSIGHT_HINT[k]} onClick=${() => again(k, v)}>
       <${Icon} of=${busy === k ? I.loader : INSIGHT_ICON[k]!} spin=${busy === k} />${v}</button>`)}</div>
     ${rec.insights.map((i) => html`<article class="insight intent" id=${"insight-" + i.id} onContextMenu=${(e: MouseEvent) => {
         const sel = getSelection()?.toString().trim();
@@ -675,6 +684,7 @@ function AskOne({ rec }: { rec: Detail }) {
   const base = baseKind(rec.kind);
   const sugg = base === "lecture" ? ["这节课最重要的三个概念是什么？", "老师布置了什么作业？", "哪些地方可能会考？"]
     : base === "memo" ? ["我当时想做什么？", "帮我列出里面提到的点子"] : ["我答应了谁做什么？", "有哪些分歧没有结论？", "谁提出了最关键的意见？"];
+  if (!useLLM() && !msgs.length) return html`<${NoLLM} />`;
   return html`<div class="chat">
     ${!msgs.length && html`<div class="suggest">${sugg.map((s) => html`<button class="btn sm" onClick=${() => ask(s)}>${s}</button>`)}</div>`}
     ${msgs.map((m) => m.role === "user" ? html`<div class="msg-u selectable">${m.text}</div>`
@@ -1116,7 +1126,9 @@ function SearchPage({ q }: { q: string }) {
   const [res, setRes] = useState<SearchResult | null>(cached ? lastSearch.res : null);
   const [aiRes, setAi] = useState<FindResult | null>(cached ? lastSearch.ai : null);
   const [aiBusy, setAiBusy] = useState(false);
+  const llm = useLLM();
   const runAI = async () => {
+    if (!llm) return;
     setAiBusy(true);
     try { const r = await Library.find(q); setAi(r); if (lastSearch.q === q) lastSearch.ai = r; } catch (e) { fail(e); }
     setAiBusy(false);
@@ -1155,7 +1167,7 @@ function SearchPage({ q }: { q: string }) {
     </section>`}
     ${res === null ? (q ? html`<div class="empty"><${Icon} of=${I.loader} spin /></div>` : "") : found > 0 && html`<section class="sec">
       <div class="sec-row"><h2 class="sec-h">含「${trunc(q, 12)}」<span class="n">${found} 条录音</span></h2>
-        ${!aiRes && !aiBusy && html`<button class="btn sm" onClick=${runAI}><${Icon} of=${I.ai} />让 AI 找</button>`}</div>
+        ${llm && !aiRes && !aiBusy && html`<button class="btn sm" onClick=${runAI}><${Icon} of=${I.ai} />让 AI 找</button>`}</div>
       ${res.recordings.map((r) => html`<div class="hit-rec">
         <div class="hit-head">${title(r.id, r.title)}<span class="dim">${shortDate(r.recorded_at)} · ${r.total} 处</span></div>
         ${r.notes.slice(0, 3).map((nh) => html`<${HitRow} to=${`#/r/${r.id}${nh.t != null ? "@" + Math.floor(nh.t) : ""}`} lead=${html`<${Icon} of=${I.note} label="纪要" />`} text=${marked(nh.text, nh.spans, soundClass(nh.match))} />`)}
@@ -1214,6 +1226,7 @@ function AskPage() {
   const [recs, setRecs] = useState<Brief[] | null>(null);
   useEffect(() => { Library.recordings("", "", "").then(setRecs).catch(() => setRecs([])); }, []);
   const sugg = useMemo(() => askIdeas(recs || [], status?.owner || ""), [recs, status?.owner]);
+  if (!useLLM() && !msgs.length) return html`<div class="page narrow"><header class="head"><h1>问问</h1></header><${NoLLM} /></div>`;
   return html`<div class="page narrow">
     <header class="head"><h1>问问</h1>${msgs.length > 0 && html`<button class="btn sm quiet" onClick=${() => setMsgs(() => [])}>新的对话</button>`}</header>
     <div class="chat">

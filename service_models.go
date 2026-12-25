@@ -99,9 +99,16 @@ func applyASR(s *core.Settings, in ASRInput) {
 }
 
 // SaveLLM saves which service writes notes and answers.
+//
+// The first one chosen writes the notes of what was transcribed without one.
 func (Library) SaveLLM(in LLMInput) (PublicSettings, error) {
-	if _, err := core.UpdateSettings(func(s *core.Settings) { applyLLM(s, in) }); err != nil {
+	had := core.LLMConfigured(core.LoadSettings().LLM)
+	s, err := core.UpdateSettings(func(s *core.Settings) { applyLLM(s, in) })
+	if err != nil {
 		return PublicSettings{}, err
+	}
+	if !had && core.LLMConfigured(s.LLM) {
+		core.WriteMissingNotes()
 	}
 	return publicSettings(), nil
 }

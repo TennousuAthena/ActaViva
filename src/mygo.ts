@@ -159,6 +159,17 @@ export interface Found {
   models: ModelList;
 }
 
+/** GuideInfo says whether to show the guide, and on which recording. */
+export interface GuideInfo {
+  /**
+   * Show is true until a new library's guide was seen or skipped, and
+   * after it was asked for again.
+   */
+  show: boolean;
+  /** Sample is the sample recording, "" until it is made. */
+  sample: string;
+}
+
 export interface HitLine {
   idx: number;
   start: number;
@@ -814,6 +825,8 @@ export const Library = {
   downloadSpeechModel: bind<[string], void>("Library.DownloadSpeechModel", (name: string) => [name]),
   /** EditLine changes the text of one line. */
   editLine: bind<[string, number, string], void>("Library.EditLine", (id: string, idx: number, text: string) => [id, idx, text]),
+  /** EndGuide is called when the guide was seen or skipped. */
+  endGuide: bind<[], void>("Library.EndGuide", () => []),
   /** ExportAll writes every finished recording into the export folder. */
   exportAll: bind<[string], number>("Library.ExportAll", (folder: string) => [folder]),
   /** Find is 一句话找回来: recordings from a vague description. */
@@ -826,6 +839,8 @@ export const Library = {
   guessKey: bind<[string], string[]>("Library.GuessKey", (key: string) => [key]),
   /** GuessURL names the service an address belongs to, "" for none. */
   guessURL: bind<[string], string>("Library.GuessURL", (address: string) => [address]),
+  /** Guide says whether to show the first-run guide. */
+  guide: bind<[], GuideInfo>("Library.Guide", () => []),
   /** Import queues audio and video files, and the media inside folders. */
   import: bind<[string[]], Imported>("Library.Import", (paths: string[]) => [paths]),
   /** ImportVocab adds pasted lines, or with apply false says what it would do. */
@@ -940,7 +955,11 @@ export const Library = {
    * engine, the built-in transcription can't be chosen.
    */
   saveASR: bind<[ASRInput], PublicSettings>("Library.SaveASR", (in_: ASRInput) => [in_]),
-  /** SaveLLM saves which service writes notes and answers. */
+  /**
+   * SaveLLM saves which service writes notes and answers.
+   *
+   * The first one chosen writes the notes of what was transcribed without one.
+   */
   saveLLM: bind<[LLMInput], PublicSettings>("Library.SaveLLM", (in_: LLMInput) => [in_]),
   /** SaveMarkdown asks where to save a recording as Markdown; "" when canceled. */
   saveMarkdown: bind<[string], string>("Library.SaveMarkdown", (id: string) => [id]),
@@ -1036,6 +1055,8 @@ export const events = {
    * while it records, and when it starts, stops and is saved.
    */
   liveChanged: event<LiveState>("live:changed"),
+  /** GuideChanged is sent when the guide is asked for, and when its sample is there. */
+  guideChanged: event<GuideInfo>("guide:changed"),
   /**
    * SpeechDownload is sent as a model of the speech engine downloads, from the
    * settings or on a recording's first use of it: as it starts, goes and ends.

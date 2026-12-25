@@ -235,6 +235,21 @@ final class Downloads: @unchecked Sendable {
     static let mirror = "https://hf-mirror.com"
     static let origin: String = HuggingFaceDownloader.resolvedEndpoint() ?? "https://huggingface.co"
 
+    /// Points speech-swift's downloader, set by the environment, at a hub.
+    private static func set(_ hub: String) {
+        setenv("HF_ENDPOINT", hub, 1)
+        // The user's Hugging Face token, if there is one, is not the
+        // mirror's to have; the models are public.
+        if hub == mirror {
+            unsetenv("HF_TOKEN")
+            unsetenv("HUGGING_FACE_HUB_TOKEN")
+        }
+        // It tells of progress as a piece of a file is in, 16 coming at
+        // once. By default they are 8 MB, which on a slow line are in
+        // together, minutes apart.
+        setenv("HF_DOWNLOAD_RANGE_CHUNK", "\(1 << 20)", 0)
+    }
+
     /// Whether a hub answers for a model, within a few seconds.
     private static func answers(_ hub: String, _ k: Known) async -> Bool {
         guard let url = URL(string: "\(hub)/\(k.id)/resolve/main/config.json") else { return false }
@@ -266,7 +281,7 @@ final class Downloads: @unchecked Sendable {
             let sources = await sources(k)
             let work = Task { [weak self] in
                 for (i, source) in sources.enumerated() {
-                    setenv("HF_ENDPOINT", source, 1)
+                    Self.set(source)
                     do {
                         try await HuggingFaceDownloader.downloadWeights(
                             modelId: k.id, to: dir, additionalFiles: k.files,

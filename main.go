@@ -94,6 +94,7 @@ func main() {
 		}
 		startMedia()
 		startSpeech()
+		firstRun()
 		core.OnChange = recordingChanged
 		core.OnReady = notifyReady
 		core.OnVoiceJob = func(j core.VoiceJob) {

@@ -1,0 +1,178 @@
+// The first-run guide (DESIGN.md › 第一次打开): small marks beside the real
+// things, on a sample recording made for a new library, then the two
+// choices only the user can make. Nothing is covered or locked: what a mark
+// points at works as it always does.
+import { html } from "htm/preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { events, Library, type Found, type PublicSettings, type SpeechModels } from "./mygo";
+import { I, Icon } from "./icons";
+import { fail, nav, pct, store } from "./ui";
+
+type Step = {
+  /** The page it is on. */
+  at: (sample: string) => string;
+  /** What it points at. */
+  target: string;
+  text: string;
+  /** What the main button says, when not 下一步. */
+  next?: string;
+  /** It needs the sample recording. */
+  sample?: boolean;
+  setup?: "asr" | "llm";
+};
+
+const STEPS: Step[] = [
+  { at: () => "#/", target: "[data-rec='$']", text: "先看这条示例", next: "打开", sample: true },
+  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: "点时间，听原话", sample: true },
+  { at: (s) => "#/r/" + s, target: ".whos .who:nth-child(2)", text: "点名字，给说话人改名", sample: true },
+  { at: (s) => "#/r/" + s, target: ".navs .nav:nth-child(3)", text: "谁答应了什么，都在待办里", sample: true },
+  { at: () => "#/", target: ".rec-btn", text: "开会时点这里录音" },
+  { at: () => "#/settings?tab=models", target: "#set-asr", text: "", setup: "asr" },
+  { at: () => "#/settings?tab=models", target: "#set-llm", text: "", setup: "llm", next: "完成" },
+];
+
+const info = store<{ show: boolean; sample: string; ready: boolean }>({ show: false, sample: "", ready: false });
+
+/** Follows whether the guide is wanted, for the whole window. */
+export function watchGuide() {
+  let late = 0;
+  const take = (g: { show: boolean; sample: string }, made: boolean) => {
+    clearTimeout(late);
+    info.set({ ...g, ready: made || !!g.sample });
+    // The sample takes a few seconds to make; without one the guide goes on.
+    if (g.show && !g.sample && !made) late = window.setTimeout(() => info.set({ ...info.get(), ready: true }), 20000);
+  };
+  Library.guide().then((g) => take(g, false)).catch(() => {});
+  const off = events.guideChanged.on((g) => take(g, !!g.sample || info.get().show));
+  return () => { off(); clearTimeout(late); };
+}
+
+export function Guide({ hash }: { hash: string }) {
+  const g = info.use();
+  const [i, setI] = useState(0);
+  const steps = STEPS.filter((s) => !s.sample || g.sample);
+  const on = g.show && g.ready;
+  // Asked for again, it starts over.
+  useEffect(() => { if (!on) setI(0); }, [on]);
+  const step = steps[Math.min(i, steps.length - 1)]!;
+  const page = step.at(g.sample);
+  useEffect(() => { if (on && (location.hash || "#/") !== page) nav(page, { root: page === "#/" || !!step.setup }); }, [on, i, page]);
+  if (!on) return null;
+  const end = () => {
+    info.set({ ...g, show: false });
+    Library.endGuide().catch(fail);
+  };
+  const next = () => {
+    if (i < steps.length - 1) { setI(i + 1); return; }
+    end();
+    nav("#/", { root: true });
+  };
+  // On another page than the step's, the mark waits in the corner.
+  const here = "#/" + hash.replace(/^#?\/?/, "").split("@")[0] === page;
+  return html`<${Mark} key=${i} above=${!!step.setup} target=${here ? step.target.replace("$", g.sample) : ""} last=${i === steps.length - 1} end=${end}>
+    ${step.setup === "asr" ? html`<${SetupASR} />` : step.setup === "llm" ? html`<${SetupLLM} />` : html`<b>${step.text}</b>`}
+    <div class="mark-acts"><span class="dim">${i + 1} / ${steps.length}</span><span class="grow"></span>
+      ${i < steps.length - 1 && html`<button class="btn sm quiet" onClick=${end}>跳过</button>`}
+      <button class="btn sm primary" onClick=${here ? next : () => nav(page)}>${here ? step.next || "下一步" : "继续"}</button></div>
+  </${Mark}>`;
+}
+
+/**
+ * A small panel beside what it points at, which gets a ring; above it at
+ * the right when what comes under it is to be used.
+ */
+function Mark({ target, above, last, end, children }: { target: string; above: boolean; last: boolean; end: () => void; children?: unknown }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ x: number; y: number; ring: DOMRect | null; radius: number } | null>(null);
+  useLayoutEffect(() => {
+    let raf = 0, seen: Element | null = null, was = "";
+    const place = () => {
+      raf = requestAnimationFrame(place);
+      const m = box.current;
+      if (!m) return;
+      const el = target ? document.querySelector(target) : null;
+      if (el && el !== seen) {
+        seen = el;
+        // To the middle, unless it is well clear of the player and the top.
+        const b = el.getBoundingClientRect();
+        if (above || b.top < 80 || b.bottom > innerHeight - 200) el.scrollIntoView({ block: "center" });
+      }
+      const w = m.offsetWidth, h = m.offsetHeight, W = innerWidth, H = innerHeight, gap = 12;
+      const r = el?.getBoundingClientRect();
+      const shown = r && r.width > 0 && r.bottom > 0 && r.top < H;
+      const clampX = (x: number) => Math.max(gap, Math.min(W - w - gap, x)), clampY = (y: number) => Math.max(gap, Math.min(H - h - gap, y));
+      let x = W - w - 24, y = H - h - 24;
+      if (shown) {
+        if (above && r.top - gap - h > 0) { x = clampX(r.right - w); y = r.top - gap - h; }
+        else if (r.right < 260 && r.right + gap + w < W) { x = r.right + gap; y = clampY(r.top); }
+        else if (r.bottom + gap + h < H) { x = clampX(r.left); y = r.bottom + gap; }
+        else if (r.top - gap - h > 0) { x = clampX(r.left); y = r.top - gap - h; }
+        else { x = clampX(r.right - w - gap); y = clampY(r.top + gap); }
+      }
+      const key = [x, y, r?.x, r?.y, r?.width, r?.height, shown].map((n) => (typeof n === "number" ? Math.round(n) : n)).join();
+      if (key === was) return;
+      was = key;
+      setAt({ x: Math.round(x), y: Math.round(y), ring: shown ? r : null, radius: el ? parseFloat(getComputedStyle(el).borderRadius) || 4 : 0 });
+    };
+    place();
+    return () => cancelAnimationFrame(raf);
+  }, [target, above]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".menu, .modal, .pop")) end(); };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
+  const ring = at?.ring;
+  return html`${ring && html`<div class="mark-ring" style=${{ left: `${ring.x - 4}px`, top: `${ring.y - 4}px`, width: `${ring.width + 8}px`, height: `${ring.height + 8}px`, borderRadius: `${at.radius + 4}px` }}></div>`}
+    <div class="mark" ref=${box} role="dialog" aria-label=${last ? "新手引导，最后一步" : "新手引导"} style=${at ? { left: `${at.x}px`, top: `${at.y}px` } : { visibility: "hidden" }}>${children}</div>`;
+}
+
+/** The transcription the library has, and its model's download, one click away. */
+function SetupASR() {
+  const [s, setS] = useState<PublicSettings | null>(null);
+  const [engine, setEngine] = useState<SpeechModels | null>(null);
+  useEffect(() => {
+    const load = () => { Library.settings().then(setS).catch(() => {}); Library.speechModels().then(setEngine).catch(() => {}); };
+    load();
+    const off = events.speechDownload.on((d) => {
+      if (d.state === "done") load();
+      else setEngine((e) => e && { ...e, models: e.models.map((m) => (m.id === d.id ? { ...m, download: d } : m)) });
+    });
+    // A choice made in the page below shows here too.
+    const iv = setInterval(() => Library.settings().then(setS).catch(() => {}), 2000);
+    return () => { off(); clearInterval(iv); };
+  }, []);
+  if (!s || !engine) return html`<b>选谁来转写</b>`;
+  if (s.asr.provider !== "builtin") return html`<b>${s.asr.provider === "omlx" ? "转写用你的 oMLX" : "转写选好了"}</b>`;
+  if (!engine.available) return html`<b>选一家来转写</b>`;
+  const m = engine.models.find((x) => x.name === (s.asr.model || engine.default)) || engine.models[0];
+  if (!m || m.present) return html`<b>转写用内置的，已就绪</b>`;
+  const d = m.download;
+  return html`<b>转写用内置的，先下载模型</b>
+    ${d.state === "downloading" ? html`<div class="mark-load"><span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span><span class="dim">${d.fraction > 0 ? `${pct(d.fraction)}%` : "连接中"}</span></div>`
+      : html`<button class="btn sm mark-do" onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}>
+          <${Icon} of=${I.download} />${d.state === "failed" ? "没下载成，重试" : `下载 · ${Math.round(m.size / 1e6)} MB`}</button>`}`;
+}
+
+/** The AI service, naming one that already runs here. */
+function SetupLLM() {
+  const [found, setFound] = useState<Found[]>([]);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    Library.providers().then((ps) => setNames(Object.fromEntries(ps.filter((p) => p.chat).map((p) => [p.id, p.name])))).catch(() => {});
+    Library.detectServices().then(setFound).catch(() => {});
+    const look = () => Library.status().then((s) => setDone(!!s.llm?.configured)).catch(() => {});
+    look();
+    const iv = setInterval(look, 1500);
+    return () => clearInterval(iv);
+  }, []);
+  if (done) return html`<b>大模型选好了</b>`;
+  const up = found.filter((f) => f.up && names[f.provider] && (f.provider === "claude-cli" || f.models.chat.length > 0)).slice(0, 2);
+  return html`<b>${up.length ? `写纪要用哪个？本机有 ${up.map((f) => names[f.provider]).join("、")}` : "选一家写纪要，填上 API Key"}</b>`;
+}
+
+/** Where the AI is needed and none is chosen: the way to choose one. */
+export function NoLLM() {
+  return html`<div class="empty sm"><span>还没选大模型</span><button class="btn" onClick=${() => nav("#/settings?tab=models", { root: true })}>去选</button></div>`;
+}

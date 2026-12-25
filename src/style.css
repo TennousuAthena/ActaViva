@@ -681,3 +681,16 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .side-live:hover { background: var(--fill-2); }
 .side-live b { color: var(--ink-2); font: 400 14px/20px var(--mono); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+/* MARK: the first-run guide (DESIGN.md › 第一次打开): a panel beside what
+   it points at, which gets an accent ring. Nothing else is dimmed. */
+.mark { position: fixed; z-index: 45; display: flex; flex-direction: column; gap: 12px; width: 280px; padding: 16px; border-radius: 16px; background: var(--bg); box-shadow: var(--float); animation: mark-in .16s ease-out; }
+.mark > b { font: 500 16px/24px var(--font); }
+.mark-acts { display: flex; align-items: center; gap: 8px; }
+.mark-acts .dim, .mark-load .dim { font-variant-numeric: tabular-nums; }
+.mark-load { display: flex; align-items: center; gap: 12px; height: 32px; }
+.mark-load .bar { flex: 1; }
+.mark-do { align-self: flex-start; }
+.mark-ring { position: fixed; z-index: 40; pointer-events: none; box-shadow: 0 0 0 2px var(--accent); }
+@keyframes mark-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .mark { animation: none; } }

@@ -53,7 +53,7 @@ func unreachable(url string, err error) *LLMError {
 }
 
 // ErrNoLLM means no AI service is set up.
-var ErrNoLLM = &LLMError{"还没设大模型"}
+var ErrNoLLM = &LLMError{"还没选大模型"}
 
 var llmGate = make(chan struct{}, 4)
 var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)

@@ -301,10 +301,11 @@ func buildMenu() *mygo.Menu {
 		// An app's View menu, not a browser's: no reloading or zooming the page.
 		{Label: "显示", Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
 		{Role: mygo.RoleWindowMenu},
+		{Label: "帮助", Submenu: []*mygo.MenuItem{{Label: "新手引导", Click: func(*mygo.MenuItem, *mygo.Window) { go showGuide() }}}},
 	})
 }
 
-// extendPath lets an app opened from Finder find ffmpeg, uv and the rest,
+// extendPath lets an app opened from Finder find ffmpeg, claude and the rest,
 // which live outside the short PATH macOS gives it.
 func extendPath() {
 	home, _ := os.UserHomeDir()
