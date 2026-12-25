@@ -316,6 +316,19 @@ export interface MicInfo {
   default: boolean;
 }
 
+/**
+ * ModelDownload is how the download of a model of the speech engine goes.
+ * State is "downloading" (Fraction of it done), "done" or "failed"; "" is
+ * none, or one stopped.
+ */
+export interface ModelDownload {
+  id: string;
+  state: string;
+  fraction: number;
+  /** Stoppable is a download the settings started, which they can stop. */
+  stoppable: boolean;
+}
+
 export interface ModelInfo {
   id: string;
   label?: string;
@@ -545,6 +558,32 @@ export interface SpeakerRow {
   seconds: number;
 }
 
+/**
+ * SpeechModel is a model of the built-in transcription: the room it takes,
+ * whether it is on this Mac, and how its download goes.
+ */
+export interface SpeechModel {
+  /** Name is what the settings call it ("0.6B"), ID its repository. */
+  name: string;
+  id: string;
+  /** Size is what it takes on this Mac, or about what it will once there. */
+  size: number;
+  present: boolean;
+  download: ModelDownload;
+}
+
+/** SpeechModels are the models of the built-in transcription. */
+export interface SpeechModels {
+  /**
+   * Available is false where the app has no speech engine (off macOS 15
+   * on Apple silicon): the built-in transcription can't be chosen there.
+   */
+  available: boolean;
+  /** Default is the model a recording uses when the settings name none. */
+  default: string;
+  models: SpeechModel[];
+}
+
 /** Status is what the sidebar shows. */
 export interface Status {
   queue: Brief[];
@@ -756,6 +795,12 @@ export const Library = {
   detectServices: bind<[], Found[]>("Library.DetectServices", () => []),
   /** DismissMerge says two people are not one, so they aren't suggested again. */
   dismissMerge: bind<[string, string], void>("Library.DismissMerge", (a: string, b: string) => [a, b]),
+  /**
+   * DownloadSpeechModel starts downloading a model of the built-in
+   * transcription, by its name, unless it is on this Mac or on its way.
+   * SpeechDownload tells how it goes; StopSpeechDownload stops it.
+   */
+  downloadSpeechModel: bind<[string], void>("Library.DownloadSpeechModel", (name: string) => [name]),
   /** EditLine changes the text of one line. */
   editLine: bind<[string, number, string], void>("Library.EditLine", (id: string, idx: number, text: string) => [id, idx, text]),
   /** ExportAll writes every finished recording into the export folder. */
@@ -879,7 +924,10 @@ export const Library = {
   restoreVoice: bind<[string], void>("Library.RestoreVoice", (token: string) => [token]),
   /** Reveal shows a recording's original file in Finder. */
   reveal: bind<[string], void>("Library.Reveal", (id: string) => [id]),
-  /** SaveASR saves which service transcribes. */
+  /**
+   * SaveASR saves which service transcribes. Where the app has no speech
+   * engine, the built-in transcription can't be chosen.
+   */
   saveASR: bind<[ASRInput], PublicSettings>("Library.SaveASR", (in_: ASRInput) => [in_]),
   /** SaveLLM saves which service writes notes and answers. */
   saveLLM: bind<[LLMInput], PublicSettings>("Library.SaveLLM", (in_: LLMInput) => [in_]),
@@ -916,6 +964,8 @@ export const Library = {
    * more, the newest recording first and its most talkative voice first.
    */
   speakers: bind<[], SpeakerRow[]>("Library.Speakers", () => []),
+  /** SpeechModels lists the built-in transcription's models. */
+  speechModels: bind<[], SpeechModels>("Library.SpeechModels", () => []),
   /**
    * StartRecording records from this Mac: a microphone, the sound of other
    * apps, or both. The microphone is asked for first, the first time.
@@ -930,9 +980,15 @@ export const Library = {
   stopRecording: bind<[], LiveState>("Library.StopRecording", () => []),
   /** StopReidentify stops 认人 after the recording it is on. */
   stopReidentify: bind<[], void>("Library.StopReidentify", () => []),
+  /** StopSpeechDownload stops a download DownloadSpeechModel started. */
+  stopSpeechDownload: bind<[string], void>("Library.StopSpeechDownload", (name: string) => [name]),
   /** Tags are the tags in use, the most used first. */
   tags: bind<[], TagInfo[]>("Library.Tags", () => []),
-  /** TestASR transcribes a short spoken clip with the transcription settings in the form. */
+  /**
+   * TestASR transcribes a short spoken clip with the transcription settings in
+   * the form. The built-in one first downloads its model, as a recording's
+   * first use of it would, without the test's time limit.
+   */
   testASR: bind<[ASRInput], TestResult>("Library.TestASR", (in_: ASRInput) => [in_]),
   /** TestLLM tries the AI settings in the form without saving them. */
   testLLM: bind<[LLMInput], TestResult>("Library.TestLLM", (in_: LLMInput) => [in_]),
@@ -967,6 +1023,11 @@ export const events = {
    * while it records, and when it starts, stops and is saved.
    */
   liveChanged: event<LiveState>("live:changed"),
+  /**
+   * SpeechDownload is sent as a model of the speech engine downloads, from the
+   * settings or on a recording's first use of it: as it starts, goes and ends.
+   */
+  speechDownload: event<ModelDownload>("speech:download"),
   /** PeopleChanged is sent when people, their avatars or voiceprints change. */
   peopleChanged: event<string>("people:changed"),
   /** VoiceJobChanged is sent at every step of 在旧录音里认人. */

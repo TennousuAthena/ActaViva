@@ -3,7 +3,7 @@ import { html } from "htm/preact";
 import { useEffect, useState } from "preact/hooks";
 import { Library, type PublicSettings } from "./mygo";
 import { I, Icon, type IconType } from "./icons";
-import { ModelsPanel } from "./models";
+import { ModelsPanel, NO_ENGINE } from "./models";
 import { fail, loadPeople, loadStatus, nav, status as statusStore, toast, value } from "./ui";
 import { KindsPanel, TagsPanel, VocabPanel } from "./words";
 
@@ -93,7 +93,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
           <label class="lbl" for="mac-login">登录时打开</label>
           <div><input id="mac-login" type="checkbox" class="toggle" checked=${s.open_at_login} title="开机后自动处理新录音"
             onChange=${async (e: Event) => { const on = (e.target as HTMLInputElement).checked; try { await Library.setOpenAtLogin(on); setS({ ...s, open_at_login: on }); } catch (x) { fail(x); load(); } }} /></div>
-          ${st && !st.speech && html`<span class="lbl">区分说话人</span><span class="warn" title="speech 命令行没找到，重装 mlx-audio-transcription 技能"><${Icon} of=${I.alert} />分不了说话人</span>`}
+          ${st && !st.speech && html`<span class="lbl">区分说话人</span><span class="warn" title=${NO_ENGINE}><${Icon} of=${I.alert} />分不了说话人</span>`}
           <span class="lbl">录音库</span><div class="row"><span class="path grow">${homeShort(s.home)}</span>
             <button class="btn sm quiet" onClick=${() => Library.openLibraryFolder().catch(fail)}><${Icon} of=${I.folder} />在访达中显示</button></div>
         </div>

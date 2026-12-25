@@ -12,17 +12,28 @@ import (
 	"actaviva/modules/speech"
 )
 
+// engine is the speech engine, nil where there is none. 设置 › 模型 lists
+// its transcription models and downloads them (service_models.go).
+var engine speech.Engine
+
+// newEngine makes the engine; an automation build can go without one
+// (speech_e2e.go).
+var newEngine = speech.NewEngine
+
 // startSpeech starts the engine and gives it to the library. Where there is
 // none (off macOS 15 on Apple silicon) the library goes without: it skips
 // diarizing, and voiceprints and the built-in transcription say so. Call it
 // once the app is ready, not from init, where making the engine hangs.
 func startSpeech() {
-	e, err := speech.NewEngine()
+	e, err := newEngine()
 	if err != nil {
 		log.Printf("speech: no engine: %v", err)
 		return
 	}
 	e.OnLog(func(line string) { log.Print("speech: " + line) })
+	// The settings show every download of a model, a recording's too.
+	e.OnDownload(downloaded)
+	engine = e
 	core.Speech = speechEngine{e}
 	go warmSpeech(e)
 }
