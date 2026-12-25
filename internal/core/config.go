@@ -37,12 +37,6 @@ func init() {
 	home, _ := os.UserHomeDir()
 	SkillDir = filepath.Join(home, ".agents/skills/mlx-audio-transcription")
 	SpeechBin = filepath.Join(home, ".agents/tools/speech-swift/.build/release/speech")
-	VoiceprintDir = filepath.Join(SkillDir, "voiceprints")
-	// Tests point this at a copy: the shared library is also the meeting
-	// minutes pipeline's.
-	if dir := os.Getenv("ACTAVIVA_VOICEPRINTS"); dir != "" {
-		VoiceprintDir = dir
-	}
 	OMLXSettings = filepath.Join(home, ".omlx/settings.json")
 	Home = os.Getenv("ACTAVIVA_HOME")
 	if Home == "" {
@@ -52,6 +46,16 @@ func init() {
 		}
 		Home = filepath.Join(dir, "ActaViva")
 		defaultHome, oldHome = Home, filepath.Join(dir, "Jide")
+	}
+	// Voiceprints live in the library, unless this Mac keeps the meeting
+	// minutes pipeline's shared folder: then both use that one. Tests point
+	// ACTAVIVA_VOICEPRINTS at a copy.
+	VoiceprintDir = filepath.Join(Home, "voiceprints")
+	if shared := filepath.Join(home, ".agents/skills/mlx-audio-transcription/voiceprints"); isDir(shared) {
+		VoiceprintDir = shared
+	}
+	if dir := os.Getenv("ACTAVIVA_VOICEPRINTS"); dir != "" {
+		VoiceprintDir = dir
 	}
 }
 
