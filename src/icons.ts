@@ -8,6 +8,7 @@ import ArrowUp from "reicon-preact/icons/ArrowUp";
 import ArrowUpRight from "reicon-preact/icons/ArrowUpRight";
 import Backward15Seconds from "reicon-preact/icons/Backward15Seconds";
 import BookOpen from "reicon-preact/icons/BookOpen";
+import Box from "reicon-preact/icons/Box";
 import Bulb from "reicon-preact/icons/Bulb";
 import Category from "reicon-preact/icons/Category";
 import ChatRoundDots from "reicon-preact/icons/ChatRoundDots";
@@ -23,6 +24,7 @@ import Cloud from "reicon-preact/icons/Cloud";
 import Copy from "reicon-preact/icons/Copy";
 import Cpu from "reicon-preact/icons/Cpu";
 import DocumentText from "reicon-preact/icons/DocumentText";
+import Download from "reicon-preact/icons/Download";
 import Edit2 from "reicon-preact/icons/Edit2";
 import FaceSmile from "reicon-preact/icons/FaceSmile";
 import Folder from "reicon-preact/icons/Folder";
@@ -71,7 +73,7 @@ export const I = {
   person: Users, merge: Users, newVoice: UserAdd, yes: UserCheck, no: UserX, scan: Scan, target: Target,
   face: FaceSmile, photo: Gallery, color: Palette2, shuffle: Shuffle, words: BookOpen,
   paste: ClipboardImport, undo: Undo, tag: Tag, kinds: Category, models: Cpu, asr: Subtitles, local: Laptop, cloud: Cloud,
-  key: Key, external: ArrowUpRight, radar: Radar, user: User,
+  key: Key, external: ArrowUpRight, radar: Radar, user: User, builtin: Box, download: Download,
   search: Search, more: More, back: ChevronLeft, sub: ChevronRight, down: ChevronDown, up: ChevronUp,
   play: Play, pause: Pause, back15: Backward15Seconds, ahead15: Forward15Seconds,
   record: Record, stop: Stop, speaker: VolumeHigh,

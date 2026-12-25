@@ -1,39 +1,63 @@
 // 设置 › 模型: which service transcribes, which writes notes and answers.
 // Opening the tab looks for the services running on this Mac; a pasted key
-// that belongs to another service says so.
+// that belongs to another service says so. 内置, the transcription in the
+// app, has no address, key or scan: its models show their size and whether
+// they are on this Mac, and download from here.
 import { html } from "htm/preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { Library, type Found, type ModelInfo, type Provider, type PublicSettings, type TestResult } from "./mygo";
+import { events, Library, type Found, type ModelInfo, type Provider, type PublicSettings, type SpeechModel, type SpeechModels, type TestResult } from "./mygo";
 import { I, Icon } from "./icons";
 import { Logo } from "./logos";
-import { debounce, errText, fail, loadStatus, toast, trunc, value } from "./ui";
+import { debounce, errText, fail, loadStatus, pct, toast, trunc, value } from "./ui";
 
 type What = "asr" | "llm";
 type Scan = Record<string, Found> | null;
 
+/** What the speech engine in the app needs, where it can't run. */
+export const NO_ENGINE = "要 Apple 芯片和 macOS 15";
+
+/** A model's size as Finder writes it: 713 MB, 2.5 GB. */
+const size = (n: number) => (!n ? "" : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+
 export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: PublicSettings) => void }) {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [found, setFound] = useState<Scan>(null);
+  const [engine, setEngine] = useState<SpeechModels | null>(null);
   const scan = () => {
     setFound(null);
     Library.detectServices().then((fs) => setFound(Object.fromEntries(fs.map((f) => [f.provider, f])))).catch(() => setFound({}));
   };
-  useEffect(() => { Library.providers().then(setProviders).catch(fail); scan(); }, []);
-  if (!providers.length) return html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`;
+  const loadEngine = () => Library.speechModels().then(setEngine).catch((e) => { fail(e); setEngine({ available: false, default: "", models: [] }); });
+  useEffect(() => {
+    Library.providers().then(setProviders).catch(fail);
+    loadEngine();
+    scan();
+    // A download goes on with this page closed too; once one is done, the
+    // models are read again for where they are and how big.
+    return events.speechDownload.on((d) => {
+      if (d.state === "done") { loadEngine(); return; }
+      setEngine((e) => e && { ...e, models: e.models.map((m) => (m.id === d.id ? { ...m, download: d } : m)) });
+    });
+  }, []);
+  if (!providers.length || !engine) return html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`;
   return html`
     <div class="scan-row"><button class="btn sm quiet" disabled=${found === null} onClick=${scan}>
       <${Icon} of=${found === null ? I.loader : I.radar} spin=${found === null} />${found === null ? "扫描中" : "扫描本机"}</button></div>
-    <${Service} what="asr" s=${s} providers=${providers} found=${found} saved=${saved} />
-    <${Service} what="llm" s=${s} providers=${providers} found=${found} saved=${saved} />`;
+    <${Service} what="asr" s=${s} providers=${providers} found=${found} engine=${engine} saved=${saved} />
+    <${Service} what="llm" s=${s} providers=${providers} found=${found} engine=${engine} saved=${saved} />`;
 }
 
-const isLocal = (p: Provider, base: string) => p.where === "local" || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(base);
+const isLocal = (p: Provider, base: string) => p.where === "local" || p.where === "builtin" || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(base);
 
-function Service({ what, s, providers, found, saved }: { what: What; s: PublicSettings; providers: Provider[]; found: Scan; saved: (p: PublicSettings) => void }) {
+/** A built-in model the settings name, by its name or its repository. */
+const isModel = (m: SpeechModel, name: string) => m.name.toLowerCase() === name.trim().toLowerCase() || m.id === name.trim();
+
+function Service({ what, s, providers, found, engine, saved }: { what: What; s: PublicSettings; providers: Provider[]; found: Scan; engine: SpeechModels; saved: (p: PublicSettings) => void }) {
   const cur = what === "asr" ? s.asr : s.llm;
   const list = providers.filter((p) => (what === "asr" ? p.asr : p.chat));
   const [pid, setPid] = useState(cur.provider);
   const p = list.find((x) => x.id === pid) || list[0]!;
+  const builtin = p.where === "builtin";
   const [base, setBase] = useState(cur.base_url);
   const [model, setModel] = useState(cur.model);
   const [key, setKey] = useState("");
@@ -56,11 +80,13 @@ function Service({ what, s, providers, found, saved }: { what: What; s: PublicSe
   const known = guess.key === typed;
   const fits = known && (guess.ids.length === 0 || guess.ids.includes(pid));
   useEffect(() => {
+    // 内置 is no service to ask: its models are the engine's.
+    if (builtin) { setModels({ list: [], error: "" }); return; }
     if (typed && !known) return;
     setModels(null);
     fetchModels(pid, base, fits ? typed : "");
   }, [pid, base, typed, known, fits]);
-  useEffect(() => { if (picked && models && !model && models.list[0]) setModel(models.list[0].id); }, [models]);
+  useEffect(() => { if (picked && !builtin && models && !model && models.list[0]) setModel(models.list[0].id); }, [models]);
   const pick = (id: string) => {
     if (id === pid) return;
     const np = list.find((x) => x.id === id)!;
@@ -90,7 +116,9 @@ function Service({ what, s, providers, found, saved }: { what: What; s: PublicSe
     setTest({ ok: false, seconds: 0, reply: "", error: "", busy: true });
     try { setTest(what === "asr" ? await Library.testASR(input()) : await Library.testLLM(input())); } catch (e) { setTest({ ok: false, seconds: 0, reply: "", error: errText(e) }); }
   };
-  const dirty = pid !== cur.provider || base !== cur.base_url || model !== cur.model || !!key.trim() || (what === "llm" && effort !== s.llm.reasoning_effort)
+  // A built-in model left unnamed is the default one.
+  const same = (a: string, b: string) => (builtin ? (a.trim() || engine.default).toLowerCase() === (b.trim() || engine.default).toLowerCase() : a === b);
+  const dirty = pid !== cur.provider || base !== cur.base_url || !same(model, cur.model) || !!key.trim() || (what === "llm" && effort !== s.llm.reasoning_effort)
     || (what === "asr" && lang !== s.language);
   const local = isLocal(p, base);
   const savedKey = s.keys[pid];
@@ -98,12 +126,31 @@ function Service({ what, s, providers, found, saved }: { what: What; s: PublicSe
   const name = (id: string) => list.find((x) => x.id === id)?.name || id;
   const tile = (x: Provider) => {
     const f = found?.[x.id];
-    const state = x.where === "local" || x.where === "cli" ? (found === null ? "" : f?.up ? " up" : " off") : "";
-    return html`<button class=${"prov" + (x.id === pid ? " on" : "") + state} aria-pressed=${x.id === pid} onClick=${() => pick(x.id)}
-        title=${state === " up" ? "在运行" : state === " off" ? "没开" : s.keys[x.id] ? "已填 API Key" : x.name}>
-      <${Logo} id=${x.id} /><span>${x.name}</span>${s.keys[x.id] && x.where === "cloud" && html`<${Icon} of=${I.key} />`}</button>`;
+    // 内置 needs the speech engine, which this computer may not have.
+    const none = x.where === "builtin" && !engine.available;
+    const state = none ? " off" : x.where === "local" || x.where === "cli" ? (found === null ? "" : f?.up ? " up" : " off") : "";
+    return html`<button class=${"prov" + (x.id === pid ? " on" : "") + state} aria-pressed=${x.id === pid} aria-disabled=${none || undefined}
+        onClick=${() => { if (!none) pick(x.id); }}
+        title=${none ? NO_ENGINE : state === " up" ? "在运行" : state === " off" ? "没开" : s.keys[x.id] ? "已填 API Key" : x.name}>
+      ${x.where === "builtin" ? html`<${Icon} of=${I.builtin} />` : html`<${Logo} id=${x.id} />`}<span>${x.name}</span>
+      ${none && html`<span class="prov-note">用不了</span>`}${s.keys[x.id] && x.where === "cloud" && html`<${Icon} of=${I.key} />`}</button>`;
   };
-  const near = list.filter((x) => x.where === "local" || x.where === "cli"), far = list.filter((x) => x.where === "cloud" || x.where === "custom");
+  // A built-in model: what it takes, and whether it is on this Mac, or how its download goes.
+  const builtinModel = (m: SpeechModel) => {
+    const on = isModel(m, model || engine.default);
+    const d = m.download;
+    return html`<div class=${"bmodel intent" + (on ? " on" : "")} key=${m.id}>
+      <button class="bmodel-pick" aria-pressed=${on} onClick=${() => setModel(m.name)}><b>${m.name}</b><span class="dim">${size(m.size)}</span></button>
+      ${m.present ? html`<span class="bmodel-state"><span class="dim">已下载</span></span>`
+        : d.state === "downloading" ? html`<span class="bmodel-state">
+            <span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span>
+            <b class="bmodel-pct">${pct(d.fraction)}%</b>
+            ${d.stoppable && html`<button class="ibtn reveal" aria-label="停止下载" title="停止下载" onClick=${() => Library.stopSpeechDownload(m.name).catch(fail)}><${Icon} of=${I.close} /></button>`}</span>`
+        : html`<span class="bmodel-state">${d.state === "failed" && html`<span class="warn"><${Icon} of=${I.alert} />没下载成</span>`}
+            <button class="ibtn" aria-label="下载" title="下载" onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}><${Icon} of=${I.download} /></button></span>`}
+    </div>`;
+  };
+  const near = list.filter((x) => x.where === "builtin" || x.where === "local" || x.where === "cli"), far = list.filter((x) => x.where === "cloud" || x.where === "custom");
   return html`<section class="set">
     <h2 class="sec-h"><${Icon} of=${what === "asr" ? I.asr : I.ai} />${what === "asr" ? "转写" : "大模型"}
       ${what === "asr" && html`<span class=${"where" + (local ? "" : " out")} title=${local ? "音频不出这台 Mac" : "音频会上传到 " + p.name}>
@@ -111,12 +158,17 @@ function Service({ what, s, providers, found, saved }: { what: What; s: PublicSe
     <div class="provs"><span class="provs-where" title="本机"><${Icon} of=${I.local} /></span><div class="provs-list">${near.map(tile)}</div></div>
     <div class="provs"><span class="provs-where" title="云端"><${Icon} of=${I.cloud} /></span><div class="provs-list">${far.map(tile)}</div></div>
     <div class="form">
-      <label class="lbl" for=${what + "-model"}>模型</label>
-      <div class="row">
-        <input id=${what + "-model"} class="input grow" list=${what + "-models"} placeholder=${pid === cur.provider && !cur.model ? "默认" : "模型名"} value=${model} onInput=${(e: Event) => setModel(value(e))} />
-        <datalist id=${what + "-models"}>${(models?.list || []).map((m) => html`<option value=${m.id}>${m.label || ""}</option>`)}</datalist>
-        ${models === null && html`<${Icon} of=${I.loader} spin />`}
-      </div>
+      ${builtin ? (engine.available
+        ? html`<span class="lbl lbl-top" id="asr-model">模型</span>
+          <div class="bmodels" role="group" aria-labelledby="asr-model">${engine.models.map(builtinModel)}</div>`
+        : html`<span class="lbl">模型</span><span class="warn" title=${NO_ENGINE}><${Icon} of=${I.alert} />用不了</span>`)
+      : html`
+        <label class="lbl" for=${what + "-model"}>模型</label>
+        <div class="row">
+          <input id=${what + "-model"} class="input grow" list=${what + "-models"} placeholder=${pid === cur.provider && !cur.model ? "默认" : "模型名"} value=${model} onInput=${(e: Event) => setModel(value(e))} />
+          <datalist id=${what + "-models"}>${(models?.list || []).map((m) => html`<option value=${m.id}>${m.label || ""}</option>`)}</datalist>
+          ${models === null && html`<${Icon} of=${I.loader} spin />`}
+        </div>`}
       ${what === "asr" && html`
         <label class="lbl" for="asr-lang">录音语言</label>
         <select id="asr-lang" class="input" value=${lang} onChange=${(e: Event) => setLang(value(e))}>
@@ -133,7 +185,7 @@ function Service({ what, s, providers, found, saved }: { what: What; s: PublicSe
           ${known && !fits ? html`<span class="dim">这个 Key 像是</span>${guess.ids.map((g) => html`<button class="btn sm" onClick=${() => { const k = key; pick(g); typeKey(k); }}><${Logo} id=${g} />${name(g)}</button>`)}`
             : html`<span class="warn"><${Icon} of=${I.alert} />API Key 不对</span>`}
         </div>`}`}
-      ${p.api !== "claude-cli" && (p.where !== "cloud" || editURL) && html`
+      ${p.api !== "claude-cli" && !builtin && (p.where !== "cloud" || editURL) && html`
         <label class="lbl" for=${what + "-url"}>地址</label>
         <input id=${what + "-url"} class="input" placeholder="http://127.0.0.1:8080/v1" value=${base} onInput=${(e: Event) => setBase(value(e))} />`}
       ${what === "llm" && p.api === "openai" && html`
@@ -144,7 +196,7 @@ function Service({ what, s, providers, found, saved }: { what: What; s: PublicSe
       <span></span>
       <div class="form-acts">
         <button class="btn primary" disabled=${!dirty} onClick=${save}>保存</button>
-        <button class="btn" disabled=${!!test?.busy} onClick=${runTest}>${test?.busy && html`<${Icon} of=${I.loader} spin />`}测一下</button>
+        <button class="btn" disabled=${!!test?.busy || (builtin && !engine.available)} onClick=${runTest}>${test?.busy && html`<${Icon} of=${I.loader} spin />`}测一下</button>
         ${test && !test.busy && (test.ok
           ? html`<span class="ok" title=${test.reply}><${Icon} of=${I.check} />通了 · ${test.seconds} 秒${what === "asr" && test.reply ? `「${trunc(test.reply, 10)}」` : ""}</span>`
           : html`<span class="warn" title=${test.error}><${Icon} of=${I.alert} />${trunc(test.error, 40)}</span>`)}

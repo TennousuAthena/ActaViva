@@ -1,18 +1,21 @@
 package main
 
 // The model settings: which service writes notes and answers, which one
-// transcribes, the services found on this Mac, and their models. Keys never
-// come back to the page; a saved one is named by its last four characters.
+// transcribes, the services found on this Mac, and their models, the
+// built-in transcription's downloaded from here. Keys never come back to the
+// page; a saved one is named by its last four characters.
 
 import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 
 	"actaviva/internal/core"
+	"actaviva/modules/speech"
 )
 
 // LLMInput is a change to the AI settings; an empty key keeps the saved one.
@@ -103,8 +106,12 @@ func (Library) SaveLLM(in LLMInput) (PublicSettings, error) {
 	return publicSettings(), nil
 }
 
-// SaveASR saves which service transcribes.
+// SaveASR saves which service transcribes. Where the app has no speech
+// engine, the built-in transcription can't be chosen.
 func (Library) SaveASR(in ASRInput) (PublicSettings, error) {
+	if in.Provider == "builtin" && engine == nil && core.LoadSettings().ASR.Provider != "builtin" {
+		return PublicSettings{}, errNoEngine
+	}
 	if _, err := core.UpdateSettings(func(s *core.Settings) { applyASR(s, in) }); err != nil {
 		return PublicSettings{}, err
 	}
@@ -132,10 +139,19 @@ func (Library) TestLLM(ctx context.Context, in LLMInput) TestResult {
 	return TestResult{OK: true, Seconds: tenths(secs), Reply: reply}
 }
 
-// TestASR transcribes a short spoken clip with the transcription settings in the form.
+// TestASR transcribes a short spoken clip with the transcription settings in
+// the form. The built-in one first downloads its model, as a recording's
+// first use of it would, without the test's time limit.
 func (Library) TestASR(ctx context.Context, in ASRInput) TestResult {
 	s := core.LoadSettings()
 	applyASR(&s, in)
+	if s.ASR.Provider == "builtin" && engine != nil {
+		if m, ok := speechModel(s.ASR.Model); ok && !m.Present {
+			if err := fetch(ctx, m.ID, nil); err != nil {
+				return TestResult{Error: speechError(err).Error()}
+			}
+		}
+	}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	secs, text, err := core.TestASR(cctx, s.ASR)
@@ -212,4 +228,197 @@ func (Library) OpenKeyPage(provider string) error {
 		return errors.New("这家没有拿 API Key 的页面")
 	}
 	return mygo.Shell.OpenExternal(p.KeyURL)
+}
+
+// MARK: - The built-in transcription's models
+
+// SpeechModels are the models of the built-in transcription.
+type SpeechModels struct {
+	// Available is false where the app has no speech engine (off macOS 15
+	// on Apple silicon): the built-in transcription can't be chosen there.
+	Available bool `json:"available"`
+	// Default is the model a recording uses when the settings name none.
+	Default string        `json:"default"`
+	Models  []SpeechModel `json:"models"`
+}
+
+// SpeechModel is a model of the built-in transcription: the room it takes,
+// whether it is on this Mac, and how its download goes.
+type SpeechModel struct {
+	// Name is what the settings call it ("0.6B"), ID its repository.
+	Name string `json:"name"`
+	ID   string `json:"id"`
+	// Size is what it takes on this Mac, or about what it will once there.
+	Size     int64         `json:"size"`
+	Present  bool          `json:"present"`
+	Download ModelDownload `json:"download"`
+}
+
+// ModelDownload is how the download of a model of the speech engine goes.
+// State is "downloading" (Fraction of it done), "done" or "failed"; "" is
+// none, or one stopped.
+type ModelDownload struct {
+	ID       string  `json:"id"`
+	State    string  `json:"state"`
+	Fraction float64 `json:"fraction"`
+	// Stoppable is a download the settings started, which they can stop.
+	Stoppable bool `json:"stoppable"`
+}
+
+// SpeechDownload is sent as a model of the speech engine downloads, from the
+// settings or on a recording's first use of it: as it starts, goes and ends.
+var SpeechDownload = mygo.NewEvent[ModelDownload]("speech:download")
+
+var errNoEngine = errors.New("这台电脑用不了内置转写")
+
+// fetches are the downloads going on and the last ones that failed, by
+// model ID, and the downloads the settings started, to stop them.
+var fetches = struct {
+	sync.Mutex
+	state map[string]ModelDownload
+	stop  map[string]*context.CancelFunc
+}{state: map[string]ModelDownload{}, stop: map[string]*context.CancelFunc{}}
+
+// tell keeps how a model's download goes and sends it to the page.
+func tell(d ModelDownload) {
+	fetches.Lock()
+	_, d.Stoppable = fetches.stop[d.ID]
+	if d.State == "downloading" || d.State == "failed" {
+		fetches.state[d.ID] = d
+	} else {
+		delete(fetches.state, d.ID)
+	}
+	fetches.Unlock()
+	_ = SpeechDownload.Broadcast(d)
+}
+
+// downloaded follows the engine's downloads (Engine.OnDownload). One
+// canceled, or stopped by the call it was for, is none.
+func downloaded(d speech.Downloading) {
+	m := ModelDownload{ID: d.Model, Fraction: d.Fraction}
+	switch {
+	case d.Error == "" && d.Done:
+		m.State = "done"
+	case d.Error == "":
+		m.State = "downloading"
+	case d.Error != "canceled" && d.Error != "stopped":
+		m.State = "failed"
+	}
+	tell(m)
+}
+
+// speechModel is the engine's transcription model the settings name, by its
+// name or its repository; "" is the default one.
+func speechModel(name string) (speech.Model, bool) {
+	if name = strings.TrimSpace(name); name == "" {
+		name = speech.DefaultModel
+	}
+	for _, m := range engine.Models() {
+		if m.Use == speech.Recognition && (strings.EqualFold(m.Name, name) || m.ID == name) {
+			return m, true
+		}
+	}
+	return speech.Model{}, false
+}
+
+// fetch downloads a model of the engine and tells the page from the start,
+// while the voice activity model a transcription model needs comes first,
+// or a download a recording started is waited for. The engine's own news of
+// it arrives after Download returns, ending as this ends it.
+func fetch(ctx context.Context, id string, stop *context.CancelFunc) error {
+	fetches.Lock()
+	d := fetches.state[id]
+	fetches.Unlock()
+	if d.State != "downloading" {
+		d = ModelDownload{ID: id, State: "downloading"}
+	}
+	tell(d)
+	err := engine.Download(ctx, id)
+	fetches.Lock()
+	if stop != nil && fetches.stop[id] == stop {
+		delete(fetches.stop, id)
+	}
+	fetches.Unlock()
+	end := ModelDownload{ID: id, State: "done", Fraction: 1}
+	switch {
+	case ctx.Err() != nil:
+		end = ModelDownload{ID: id}
+	case err != nil:
+		end = ModelDownload{ID: id, State: "failed"}
+	}
+	tell(end)
+	return err
+}
+
+// SpeechModels lists the built-in transcription's models.
+func (Library) SpeechModels() SpeechModels {
+	out := SpeechModels{Available: engine != nil, Default: speech.DefaultModel, Models: []SpeechModel{}}
+	if engine == nil {
+		return out
+	}
+	ms := engine.Models()
+	fetches.Lock()
+	defer fetches.Unlock()
+	for _, m := range ms {
+		if m.Use != speech.Recognition {
+			continue
+		}
+		size := m.Size
+		if m.Present && m.Bytes > 0 {
+			size = m.Bytes
+		}
+		d := fetches.state[m.ID]
+		d.ID = m.ID
+		_, d.Stoppable = fetches.stop[m.ID]
+		out.Models = append(out.Models, SpeechModel{Name: m.Name, ID: m.ID, Size: size, Present: m.Present, Download: d})
+	}
+	return out
+}
+
+// DownloadSpeechModel starts downloading a model of the built-in
+// transcription, by its name, unless it is on this Mac or on its way.
+// SpeechDownload tells how it goes; StopSpeechDownload stops it.
+func (Library) DownloadSpeechModel(name string) error {
+	if engine == nil {
+		return errNoEngine
+	}
+	m, ok := speechModel(name)
+	if !ok {
+		return errors.New("没有这个模型")
+	}
+	if m.Present {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := &cancel
+	fetches.Lock()
+	if _, going := fetches.stop[m.ID]; going {
+		fetches.Unlock()
+		cancel()
+		return nil
+	}
+	fetches.stop[m.ID] = stop
+	fetches.Unlock()
+	go func() {
+		defer cancel()
+		_ = fetch(ctx, m.ID, stop)
+	}()
+	return nil
+}
+
+// StopSpeechDownload stops a download DownloadSpeechModel started.
+func (Library) StopSpeechDownload(name string) {
+	if engine == nil {
+		return
+	}
+	m, ok := speechModel(name)
+	if !ok {
+		return
+	}
+	fetches.Lock()
+	stop := fetches.stop[m.ID]
+	fetches.Unlock()
+	if stop != nil {
+		(*stop)()
+	}
 }

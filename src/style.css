@@ -613,8 +613,27 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .prov > .icon:last-child:not(:first-child) { margin-right: -8px; color: var(--ink-2); }
 .prov.up > .icon:last-child { color: var(--accent); }
 .icon.logo > svg { width: 18px; height: 18px; }
+.prov-note { font-weight: 400; }
+.prov[aria-disabled="true"]:not(.on):hover { background: var(--fill); }
 .guess { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .input.bad, .input.bad:focus { box-shadow: inset 0 0 0 2px var(--ink); }
+/* 内置's models: a row each, the chosen one ringed as the services are;
+   on the right whether it is on this Mac, else its download. */
+.lbl-top { align-self: start; line-height: 40px; }
+.bmodels { display: flex; flex-direction: column; gap: 4px; }
+.bmodel { display: flex; flex-wrap: wrap; align-items: center; min-height: 40px; border-radius: 12px; background: var(--fill); transition: background .12s, box-shadow .12s; }
+.bmodel:hover { background: var(--fill-2); }
+.bmodel.on { background: var(--bg); box-shadow: inset 0 0 0 2px var(--accent); }
+.bmodel:has(> .bmodel-pick:focus-visible) { box-shadow: 0 0 0 2px var(--accent); }
+.bmodel.on:has(> .bmodel-pick:focus-visible) { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 2px var(--accent); }
+.bmodel-pick { display: flex; flex: 1 1 auto; align-items: center; gap: 12px; min-height: 40px; padding: 0 16px; border: 0; border-radius: 12px; background: none; color: var(--ink); text-align: left; }
+.bmodel-pick:focus-visible { box-shadow: none; }
+.bmodel-pick b { font-weight: 500; white-space: nowrap; }
+.bmodel-pick .dim { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bmodel-state { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; margin-left: auto; padding-right: 4px; white-space: nowrap; }
+.bmodel-state > :last-child:not(.ibtn) { margin-right: 12px; }
+.bmodel-state .bar { width: 64px; flex: none; }
+.bmodel-pct { min-width: 40px; color: var(--accent); font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
 
 /* MARK: talking faces — whoever speaks while audio plays (DESIGN.md ›
    说话的头像): a big face swaps between its own mouth, a little open and
