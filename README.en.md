@@ -21,7 +21,7 @@ The interface is in Chinese, and the transcription models work best for Mandarin
 ## Features
 
 - **Recording**: the microphone and the system sound (the other side of a call) at once, with echo cancellation, so speakers can play out loud. Written as it records, so a crash or power loss keeps it; it stops by itself when the meeting app hangs up.
-- **Transcription and speakers**: Qwen3-ASR on your Mac, Core ML diarization, voiceprints; renaming or merging a person changes the whole library.
+- **Transcription and speakers**: Qwen3-ASR, diarization and voiceprints all run inside the app, with nothing else to install; if you run oMLX, it transcribes with that. Renaming or merging a person changes the whole library.
 - **Minutes with sources**: summary, topics, decisions, to-dos and open questions, each pointing at the transcript; click one to play from that line.
 - **Search**: exact words, same-sounding Chinese, or "the meeting last month about the server".
 - **Ask**: about one recording or the whole library, with citations.
@@ -49,10 +49,10 @@ The recordings, people and conversations in the screenshots were made up for the
 | | macOS (Apple Silicon) | Windows, Linux |
 |---|:---:|:---:|
 | Library, minutes, search, ask, to-dos | ✓ | experimental |
-| Recording (microphone + system sound) | ✓ | — |
-| Local transcription and speakers | ✓ | — |
+| Recording (microphone + system sound) | ✓ macOS 14.2 or later | — |
+| Built-in transcription, speakers, voiceprints | ✓ macOS 15 or later | — |
 
-CI builds the installers of all three on every commit. The Windows and Linux apps install and open; recording and local transcription need an Apple Silicon Mac (macOS 14.2 or later).
+CI builds the installers of all three on every commit. The Windows and Linux apps install and open, but transcribe with a cloud service and need ffmpeg installed.
 
 ## Install
 
@@ -68,17 +68,21 @@ Open [the latest successful build in Actions](https://github.com/TennousuAthena/
 
 They are not signed. On macOS, the first time, right-click the app in Finder and choose Open, or click Open Anyway in System Settings › Privacy & Security; on Windows, choose Run anyway when SmartScreen asks.
 
-### What local transcription needs
+### The first time
 
-ActaViva carries no speech models; it hands transcription and speakers to these, on your Mac:
+There is nothing else to install. A short guide walks through a sample recording and ends at two choices:
 
-1. [oMLX](https://github.com/jundot/omlx), the Apple Silicon inference server, with a Qwen3-ASR model.
-2. The mlx-audio-transcription skill in `~/.agents/skills/mlx-audio-transcription`: the scripts that transcribe, split and identify, and the voiceprints.<!-- SKILL -->
-3. [speech-swift](https://github.com/soniqo/speech-swift) for Core ML diarization, built in `~/.agents/tools/speech-swift`.
-4. ffmpeg: `brew install ffmpeg`.
-5. A model service for the minutes: a local one (oMLX, Ollama, llama.cpp, LM Studio) or a cloud one (OpenAI, Claude, DeepSeek…), chosen in Settings › Models.
+1. **Transcription**: if [oMLX](https://github.com/jundot/omlx) runs here with a speech model, the app uses it. Otherwise the built-in one, after downloading its model:
 
-Transcription can use a cloud service instead (OpenAI, Groq, SiliconFlow, Mistral); the settings then say that audio is uploaded.
+   | Built-in model | Download | |
+   |---|---|---|
+   | 标准, standard (Qwen3-ASR 0.6B) | 713 MB | the default, good for everyday use |
+   | 更准, more accurate (Qwen3-ASR 1.7B) | 2.2 GB | slightly fewer errors, more memory |
+
+   The models that tell speakers apart and recognize them, about 50 MB, download when first needed. Models come from Hugging Face, or from the mirror hf-mirror.com when it can't be reached; the settings can fix either.
+2. **The AI service that writes the minutes**: a local one (oMLX, Ollama, llama.cpp, LM Studio, Claude Code) or a cloud one (OpenAI, Claude, DeepSeek…, with its API key). Recording and transcribing work without one, and the missing minutes are written once you pick it.
+
+m4a, mp3, wav, aac, flac, aiff, mp4 and mov are decoded by macOS. Formats it can't read, such as mkv, webm and wma, need ffmpeg (`brew install ffmpeg`).
 
 ## Command line and MCP
 
@@ -105,14 +109,14 @@ MCP tools: `actaviva_search`, `actaviva_find`, `actaviva_list`, `actaviva_get`, 
 
 The library is in `~/Library/Application Support/ActaViva` (`ACTAVIVA_HOME` moves it): a SQLite database, `settings.json` (readable only by you), the recordings and the voiceprints' clips.
 
-- Transcription uses oMLX on your Mac by default: the audio stays there.
+- Transcription runs on your Mac by default, in your oMLX or in the app: the audio stays there. The settings say so when a cloud service would get it.
 - Minutes and answers send only the transcript's text, to the one service you picked.
 - Each service's key is kept only in `settings.json` and sent only to that service; the interface only ever shows it masked.
 - Before remembering a new person's voice, the app asks you to confirm that they agreed.
 
 ## Build from source
 
-Go 1.27+ and Bun 1.3+; on macOS, Xcode for the Swift recorder.
+Go 1.27+ and Bun 1.3+; on macOS, also Xcode and its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`). The first build fetches and compiles the speech engine, which takes a few minutes.
 
 ```bash
 git clone https://github.com/TennousuAthena/ActaViva.git
@@ -124,13 +128,13 @@ bun run build -- -platform windows/amd64     # Windows and Linux build on any ma
 CGO_ENABLED=0 go test ./... && bun run typecheck
 ```
 
-Written with [MyGo](https://mygo.run): Go owns the library, the processing queue and the AI; the interface is a web page (Preact + htm, built with Vite) in the system's web view, calling Go through MyGo's generated, typed client. See [`AGENTS.md`](AGENTS.md) for the layout and rules, and [`DESIGN.md`](DESIGN.md) for the interface (in Chinese).
+Written with [MyGo](https://mygo.run): Go owns the library, the processing queue and the AI; the interface is a web page (Preact + htm, built with Vite) in the system's web view, calling Go through MyGo's generated, typed client. Three Swift modules record, read and write sound files, and run the speech models ([speech-swift](https://github.com/soniqo/speech-swift): MLX on the GPU, Core ML on the Neural Engine); there is no Python and no separate server. See [`AGENTS.md`](AGENTS.md) for the layout and rules, and [`DESIGN.md`](DESIGN.md) for the interface (in Chinese).
 
 ## Acknowledgements
 
 - [Cicada](https://github.com/wquguru/cicada) (Apache-2.0): how it records (the process tap, the echo-cancelled microphone, writing as it records and keeping the tracks aligned, noticing meeting apps), and the ideas of its minutes engine and word list, rewritten here.
 - The product ideas of Get笔记 (now 得到大脑).
-- [MyGo](https://mygo.run), [oMLX](https://github.com/jundot/omlx), Qwen3-ASR, [speech-swift](https://github.com/soniqo/speech-swift).
+- [MyGo](https://mygo.run), [speech-swift](https://github.com/soniqo/speech-swift), [MLX](https://github.com/ml-explore/mlx-swift), [oMLX](https://github.com/jundot/omlx); the models are Qwen3-ASR, pyannote Community-1 (CC BY 4.0), WeSpeaker and Silero VAD.
 - The Geist font (OFL-1.1), Reicon icons (MIT), LobeHub's `@lobehub/icons-static-svg` (MIT; each mark belongs to its company), DiceBear (MIT) with Zoish's Notionists (CC0 1.0), all bundled in the app.
 
 ## License

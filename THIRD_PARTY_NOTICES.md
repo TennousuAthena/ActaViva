@@ -1,6 +1,6 @@
 # Third-party notices
 
-ActaViva is licensed under the MIT License ([LICENSE](LICENSE)). It builds on the works below, each under its own license.
+ActaViva is licensed under the MIT License ([LICENSE](LICENSE)). It builds on the works below, each under its own license. The full texts of what the app bundles are in [resources/licenses.txt](resources/licenses.txt), which ships inside it (`bun run licenses` collects them).
 
 ## Adapted from Cicada
 
@@ -11,6 +11,10 @@ Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), w
 - `internal/core/notes.go`: the notes engine, with evidence for every item.
 - `internal/core/vocab.go`, `src/words.ts`: the word list, and when a fix is worth remembering.
 - `internal/core/text.go`: the rule for the names of exported Markdown files.
+
+## Copied from speech-swift
+
+`modules/speech/swift/Sources/Speech/CamPlusPlus.swift` is copied, with the changes its header lists, from [speech-swift](https://github.com/soniqo/speech-swift) (`Sources/CosyVoiceTTS/CamPlusPlusSpeaker.swift` and `CamPlusPlusMelExtractor.swift`), licensed under the Apache License 2.0. The rest of `modules/speech/` calls that library as its command line does.
 
 ## Bundled in the app
 
@@ -29,3 +33,28 @@ Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), w
 | [golang.org/x](https://pkg.go.dev/golang.org/x) (crypto, image, net, sys, text) | BSD-3-Clause |
 | [go-text/typesetting](https://github.com/go-text/typesetting) | Unlicense or BSD-3-Clause |
 | [CIRCL](https://github.com/cloudflare/circl) | BSD-3-Clause |
+
+In the speech engine of the macOS app:
+
+| Component | License |
+|---|---|
+| [speech-swift](https://github.com/soniqo/speech-swift) | Apache-2.0 |
+| [mlx-swift](https://github.com/ml-explore/mlx-swift), with MLX and mlx-c | MIT |
+| metal-cpp (in mlx-swift) | Apache-2.0 |
+| [{fmt}](https://github.com/fmtlib/fmt), [JSON for Modern C++](https://github.com/nlohmann/json) (in mlx-swift) | MIT |
+| [swift-transformers](https://github.com/huggingface/swift-transformers), [swift-huggingface](https://github.com/huggingface/swift-huggingface), [swift-jinja](https://github.com/huggingface/swift-jinja) | Apache-2.0 |
+| [swift-collections](https://github.com/apple/swift-collections), [swift-numerics](https://github.com/apple/swift-numerics), [swift-crypto](https://github.com/apple/swift-crypto) | Apache-2.0 |
+| [EventSource](https://github.com/mattt/eventsource), [yyjson](https://github.com/ibireme/yyjson) | MIT |
+
+## Downloaded on first use
+
+The app doesn't contain these models. It downloads the ones it needs from Hugging Face, or its mirror hf-mirror.com, the first time they are used. They are conversions published by [aufklarer](https://huggingface.co/aufklarer), under the licenses their model cards state.
+
+| Model | From | License |
+|---|---|---|
+| [Pyannote-Community-1-CoreML](https://huggingface.co/aufklarer/Pyannote-Community-1-CoreML): who speaks when | [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), by pyannote | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [WeSpeaker-ResNet34-LM-CoreML](https://huggingface.co/aufklarer/WeSpeaker-ResNet34-LM-CoreML): voiceprints | [pyannote/wespeaker-voxceleb-resnet34-LM](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM) | MIT |
+| [Qwen3-ASR-0.6B-MLX-4bit](https://huggingface.co/aufklarer/Qwen3-ASR-0.6B-MLX-4bit), [Qwen3-ASR-1.7B-MLX-4bit](https://huggingface.co/aufklarer/Qwen3-ASR-1.7B-MLX-4bit): the built-in transcription | [Qwen/Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B), [Qwen/Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) | Apache-2.0 |
+| [Silero-VAD-v6.2.1-MLX](https://huggingface.co/aufklarer/Silero-VAD-v6.2.1-MLX): where someone speaks | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) | MIT |
+| [ReDimNet2-B6-CoreML](https://huggingface.co/aufklarer/ReDimNet2-B6-CoreML), only for a voiceprint folder shared with another program | [PalabraAI/redimnet2](https://github.com/PalabraAI/redimnet2) | MIT |
+| [CamPlusPlus-Speaker-CoreML](https://huggingface.co/aufklarer/CamPlusPlus-Speaker-CoreML), likewise | [3D-Speaker](https://github.com/modelscope/3D-Speaker) | Apache-2.0 |

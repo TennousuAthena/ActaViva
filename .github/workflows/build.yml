@@ -3,7 +3,8 @@ name: Build
 # Every push and pull request checks the code and builds the apps of every
 # platform, kept as the run's artifacts. MyGo needs no cgo, so an Ubuntu
 # runner builds the Windows apps as well as the Linux ones; the macOS app
-# needs a macOS runner, for its Swift recorder and its disk image.
+# needs a macOS runner, for its Swift modules (recording, sound files, the
+# speech engine) and its disk image.
 on:
   push:
   pull_request:
@@ -57,7 +58,26 @@ jobs:
       - name: Install NSIS, for the Windows installers
         if: matrix.name == 'Windows'
         run: sudo apt-get update && sudo apt-get install -y nsis
+      # MLX compiles its Metal shaders with a toolchain Xcode doesn't come with.
+      - name: Install the Metal toolchain
+        id: xcode
+        if: runner.os == 'macOS'
+        run: |
+          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun metal --version
+      # The speech engine and its 40 packages take minutes to fetch and
+      # compile; MyGo keeps a module's build under the hash of its sources.
+      - name: Keep the built Swift modules
+        if: runner.os == 'macOS'
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/native-builds
+          key: native-${{ hashFiles('modules/**') }}-${{ steps.xcode.outputs.build }}
+          restore-keys: native-
       - name: Build
+        env:
+          MYGO_NATIVE_CACHE: ${{ runner.temp }}/native-builds
         run: bun run build -- -platform "${{ matrix.platform }}"
       - uses: actions/upload-artifact@v7
         with:
