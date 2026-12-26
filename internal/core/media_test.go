@@ -72,7 +72,7 @@ func TestNeedsFFmpeg(t *testing.T) {
 	}
 	findTool = func(string) string { return "" }
 	err := CheckMedia(t.Context(), path)
-	if !errors.Is(err, ErrNeedsFFmpeg) || err.Error() != ".mkv 要先装 FFmpeg" {
+	if !errors.Is(err, ErrNeedsFFmpeg) || err.Error() != ".mkv 格式需要安装 FFmpeg" {
 		t.Errorf("without ffmpeg: %v", err)
 	}
 	findTool = func(string) string { return "/usr/bin/true" }

@@ -282,7 +282,7 @@ func authorize(req *http.Request, p Provider, key string) {
 func getJSON(ctx context.Context, p Provider, address, key string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return fmt.Errorf("地址不对")
+		return fmt.Errorf("地址无效")
 	}
 	authorize(req, p, key)
 	resp, err := probe.Do(req)
@@ -290,20 +290,20 @@ func getJSON(ctx context.Context, p Provider, address, key string, out any) erro
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("连不上")
+		return fmt.Errorf("无法连接")
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	switch {
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
-		return fmt.Errorf("API Key 不对")
+		return fmt.Errorf("API Key 无效")
 	case resp.StatusCode == 404:
-		return fmt.Errorf("不列出模型")
+		return fmt.Errorf("未提供模型列表")
 	case resp.StatusCode >= 400:
-		return fmt.Errorf("出错了（%d）", resp.StatusCode)
+		return fmt.Errorf("请求失败（%d）", resp.StatusCode)
 	}
 	if json.Unmarshal(body, out) != nil {
-		return fmt.Errorf("回的不是模型列表")
+		return fmt.Errorf("返回内容不是模型列表")
 	}
 	return nil
 }
@@ -319,13 +319,13 @@ func ListModels(ctx context.Context, p Provider, base, key string) (ModelList, e
 		base = p.BaseURL
 	}
 	if base == "" {
-		return fallback, fmt.Errorf("先填地址")
+		return fallback, fmt.Errorf("请填写地址")
 	}
 	if key == "" && p.ID == "omlx" {
 		key = OMLXKey()
 	}
 	if key == "" && p.NeedKey {
-		return fallback, fmt.Errorf("先填 API Key")
+		return fallback, fmt.Errorf("请填写 API Key")
 	}
 	var data struct {
 		Data []map[string]any `json:"data"`

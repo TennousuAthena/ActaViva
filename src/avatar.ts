@@ -181,7 +181,7 @@ export function AvatarEditor({ name, close }: { name: string; close: () => void 
     try {
       await Library.setAvatar(name, cfg ? JSON.stringify(cfg) : "");
       await loadPeople();
-      toast("头像换好了");
+      toast("头像已更新");
       close();
     } catch (e) { fail(e); }
     setBusy(false);
@@ -196,12 +196,12 @@ export function AvatarEditor({ name, close }: { name: string; close: () => void 
           <div class="seg" role="tablist">${STYLES.map(([k, l]) => html`<button class=${"chip" + (style === k ? " on" : "")} role="tab"
             aria-selected=${style === k} onClick=${() => (k === "photo" && !a.photo ? photo() : setStyle(k))}>${l}</button>`)}</div>
           <span class="grow"></span>
-          ${(style === "notion" || style === "face") && html`<button class="btn sm quiet" onClick=${shuffle}><${Icon} of=${I.shuffle} />换一个</button>`}
+          ${(style === "notion" || style === "face") && html`<button class="btn sm quiet" onClick=${shuffle}><${Icon} of=${I.shuffle} />随机更换</button>`}
         </div>
         <div class="swatches" role="radiogroup" aria-label="颜色">
           ${PALETTE.map(([c, l]) => html`<button class=${"swatch" + (a.color === c ? " on" : "")} role="radio" aria-checked=${a.color === c}
             title=${l} style=${`background:${c}`} onClick=${() => set({ color: c })}></button>`)}
-          <label class=${"swatch any" + (a.color && !PALETTE.some(([c]) => c === a.color) ? " on" : "")} title="别的颜色">
+          <label class=${"swatch any" + (a.color && !PALETTE.some(([c]) => c === a.color) ? " on" : "")} title="其他颜色">
             <${Icon} of=${I.color} /><input type="color" value=${a.color || "#D4E2F7"} onInput=${(e: Event) => set({ color: (e.target as HTMLInputElement).value })} /></label>
         </div>
       </div>
@@ -209,13 +209,13 @@ export function AvatarEditor({ name, close }: { name: string; close: () => void 
     ${(style === "notion" || style === "face") && html`<div class="av-parts">
       <div class="seg wrap">${parts.map((p) => html`<button class=${"chip" + (p.key === cur.key ? " on" : "")} onClick=${() => setPart(p.key)}>${p.label}</button>`)}</div>
       <div class="av-grid" role="radiogroup" aria-label=${cur.label}>
-        ${cur.optional && html`<button class=${"av-cell none" + (picked === "none" ? " on" : "")} role="radio" aria-checked=${picked === "none"} title="不要"
+        ${cur.optional && html`<button class=${"av-cell none" + (picked === "none" ? " on" : "")} role="radio" aria-checked=${picked === "none"} title="无"
           onClick=${() => pick("none")}><${Avatar} name=${name} size=${48} cfg=${thumb("none")} /></button>`}
         ${choices.map((v, i) => html`<button class=${"av-cell" + (picked === v ? " on" : "")} role="radio" aria-checked=${picked === v}
           title=${`${cur.label} ${i + 1}`} onClick=${() => pick(v)}><${Avatar} name=${name} size=${48} cfg=${thumb(v)} /></button>`)}
       </div>
     </div>`}
-    ${style === "photo" && html`<div class="av-parts"><button class="btn" onClick=${photo}><${Icon} of=${I.photo} />${a.photo ? "换一张照片…" : "选照片…"}</button></div>`}
+    ${style === "photo" && html`<div class="av-parts"><button class="btn" onClick=${photo}><${Icon} of=${I.photo} />${a.photo ? "更换照片…" : "选择照片…"}</button></div>`}
     <div class="acts">
       <button class="btn quiet" disabled=${busy} onClick=${() => save(null)} title=${me ? "插画头像" : "简笔头像"}>恢复默认</button>
       <span class="grow"></span>

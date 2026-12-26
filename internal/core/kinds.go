@@ -163,10 +163,10 @@ func KindInfos() []KindInfo {
 func cleanKindName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", fmt.Errorf("类型要有个名字")
+		return "", fmt.Errorf("请填写类型名称")
 	}
 	if utf8.RuneCountInString(name) > 12 {
-		return "", fmt.Errorf("类型名最多 12 个字")
+		return "", fmt.Errorf("类型名称最多 12 个字")
 	}
 	return name, nil
 }
@@ -188,7 +188,7 @@ func AddKind(name, base, hint string) (KindDef, error) {
 	list := KindList()
 	for _, k := range list {
 		if k.Name == name {
-			return KindDef{}, fmt.Errorf("已经有「%s」了", name)
+			return KindDef{}, fmt.Errorf("「%s」已存在", name)
 		}
 	}
 	b := make([]byte, 3)
@@ -208,7 +208,7 @@ func UpdateKind(id, name, base, hint string) error {
 	found := false
 	for i, k := range list {
 		if k.ID != id && k.Name == name {
-			return fmt.Errorf("已经有「%s」了", name)
+			return fmt.Errorf("「%s」已存在", name)
 		}
 		if k.ID == id {
 			found = true
@@ -220,7 +220,7 @@ func UpdateKind(id, name, base, hint string) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("没有这个类型")
+		return fmt.Errorf("类型不存在")
 	}
 	return saveKinds(list)
 }
@@ -229,7 +229,7 @@ func UpdateKind(id, name, base, hint string) error {
 func DeleteKind(id, moveTo string) (int, error) {
 	list := KindList()
 	if len(list) <= 1 {
-		return 0, fmt.Errorf("至少要留一个类型")
+		return 0, fmt.Errorf("至少保留一个类型")
 	}
 	kept := []KindDef{}
 	for _, k := range list {
@@ -238,17 +238,17 @@ func DeleteKind(id, moveTo string) (int, error) {
 		}
 	}
 	if len(kept) == len(list) {
-		return 0, fmt.Errorf("没有这个类型")
+		return 0, fmt.Errorf("类型不存在")
 	}
 	if moveTo == id {
-		return 0, fmt.Errorf("要换成另一个类型")
+		return 0, fmt.Errorf("请选择其他类型")
 	}
 	valid := moveTo == "auto"
 	for _, k := range kept {
 		valid = valid || k.ID == moveTo
 	}
 	if !valid {
-		return 0, fmt.Errorf("没有要换成的类型")
+		return 0, fmt.Errorf("目标类型不存在")
 	}
 	res, err := DB.X("UPDATE recordings SET kind=?, updated_at=? WHERE kind=?", moveTo, NowISO(), id)
 	if err != nil {
@@ -267,7 +267,7 @@ func DeleteKind(id, moveTo string) (int, error) {
 // SetKindLook gives a kind another icon or color.
 func SetKindLook(id, icon, color string) error {
 	if !lookRe.MatchString(icon) || !slices.Contains(Colors, color) {
-		return fmt.Errorf("没有这个图标或颜色")
+		return fmt.Errorf("图标或颜色不存在")
 	}
 	list := KindList()
 	for i, k := range list {
@@ -276,7 +276,7 @@ func SetKindLook(id, icon, color string) error {
 			return saveKinds(list)
 		}
 	}
-	return fmt.Errorf("没有这个类型")
+	return fmt.Errorf("类型不存在")
 }
 
 // MoveKind moves a kind up (-1) or down (+1) the list.
@@ -292,7 +292,7 @@ func MoveKind(id string, by int) error {
 			return saveKinds(list)
 		}
 	}
-	return fmt.Errorf("没有这个类型")
+	return fmt.Errorf("类型不存在")
 }
 
 // kindLine is how a kind is described to the model that picks one.

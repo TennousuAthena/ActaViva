@@ -19,15 +19,15 @@ const usage = `记得：本机 AI 录音纪要库
 用法：actaviva <命令> [参数]
 
   list [--limit N]                    最近的录音
-  search <关键词> [--json]             搜原话、听错的写法和同音字
-  find <描述>                          按描述找录音（AI）
-  show <id> [--transcript] [--json]    看一条录音的纪要（和原文）
-  ask <问题> [--rec <id>]              问整个库，或一条录音
+  search <关键词> [--json]             搜索原话、误识写法和同音字
+  find <描述>                          按描述查找录音（AI）
+  show <id> [--transcript] [--json]    查看录音的纪要（和原文）
+  ask <问题> [--rec <id>]              向录音库或某条录音提问
   todos [--all]                       待办
   import <文件或文件夹…> [--kind K] [--speakers N]
   import-transcripts <文件夹>          导入 mlx-audio-transcription 已有的转写
   reprocess <id> [--from notes|transcribe|…]
-  process                             在终端里把队列跑完（「记得」没开时用）
+  process                             在终端中处理队列（「记得」未运行时使用）
   mcp                                 给 agent 用的 MCP 服务（stdio）
 
 不带命令运行时打开桌面窗口。录音库：` + "%s\n"
@@ -66,7 +66,7 @@ func runCLI(args []string) (bool, int) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fail := func(err error) (bool, int) {
-		fmt.Fprintln(os.Stderr, "出错了：", err)
+		fmt.Fprintln(os.Stderr, "错误：", err)
 		return true, 1
 	}
 	need := func(n int) bool {
@@ -176,7 +176,7 @@ func runCLI(args []string) (bool, int) {
 		if added == 0 {
 			return true, 1
 		}
-		fmt.Println("已加入队列；「记得」开着时会自动处理（或者运行 actaviva process）")
+		fmt.Println("已加入队列，「记得」运行时会自动处理（或运行 actaviva process）")
 	case "import-transcripts":
 		if !need(1) {
 			return true, 2
@@ -187,7 +187,7 @@ func runCLI(args []string) (bool, int) {
 			case err != nil:
 				fmt.Fprintln(os.Stderr, filepath.Base(p)+"：", err)
 			case id == "":
-				fmt.Printf("%-12s  %s\n", "已在库里", filepath.Base(p))
+				fmt.Printf("%-12s  %s\n", "已在录音库中", filepath.Base(p))
 			default:
 				fmt.Printf("%s  %s\n", id, filepath.Base(p))
 			}
@@ -229,7 +229,7 @@ func runCLI(args []string) (bool, int) {
 			case <-time.After(3 * time.Second):
 			}
 		}
-		fmt.Println("\n队列跑完了")
+		fmt.Println("\n队列已处理完毕")
 	}
 	return true, 0
 }

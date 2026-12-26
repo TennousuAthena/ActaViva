@@ -166,7 +166,7 @@ func (Library) TestASR(ctx context.Context, in ASRInput) TestResult {
 		return TestResult{Error: firstLine(err.Error())}
 	}
 	if text == "" {
-		return TestResult{Error: "没听出字"}
+		return TestResult{Error: "未识别到文字"}
 	}
 	return TestResult{OK: true, Seconds: tenths(secs), Reply: text}
 }
@@ -232,7 +232,7 @@ func (Library) GuessURL(address string) string { return core.GuessURL(address) }
 func (Library) OpenKeyPage(provider string) error {
 	p := core.ProviderOf(provider)
 	if p.KeyURL == "" {
-		return errors.New("这家没有拿 API Key 的页面")
+		return errors.New("该服务未提供 API Key 页面")
 	}
 	return mygo.Shell.OpenExternal(p.KeyURL)
 }
@@ -278,7 +278,7 @@ type ModelDownload struct {
 // settings or on a recording's first use of it: as it starts, goes and ends.
 var SpeechDownload = mygo.NewEvent[ModelDownload]("speech:download")
 
-var errNoEngine = errors.New("这台电脑用不了内置转写")
+var errNoEngine = errors.New("此电脑不支持内置转写")
 
 // fetches are the downloads going on and the last ones that failed, by
 // model ID, and the downloads the settings started, to stop them.
@@ -361,12 +361,12 @@ func fetch(ctx context.Context, id string, stop *context.CancelFunc) error {
 
 // speechLabels are the models the settings offer: one that is quick to
 // download and one that hears better. Others work when the settings name them.
-var speechLabels = map[string]string{"0.6B": "标准", "1.7B-4bit": "更准"}
+var speechLabels = map[string]string{"0.6B": "标准", "1.7B-4bit": "高精度"}
 
 // SaveModelHub saves where the built-in transcription's models download from.
 func (Library) SaveModelHub(hub string) (PublicSettings, error) {
 	if hub != "" && hub != "huggingface" && hub != "mirror" {
-		return PublicSettings{}, errors.New("没有这个下载源")
+		return PublicSettings{}, errors.New("下载源不存在")
 	}
 	if _, err := core.UpdateSettings(func(s *core.Settings) { s.ModelHub = hub }); err != nil {
 		return PublicSettings{}, err
@@ -417,7 +417,7 @@ func (Library) DownloadSpeechModel(name string) error {
 	}
 	m, ok := speechModel(name)
 	if !ok {
-		return errors.New("没有这个模型")
+		return errors.New("模型不存在")
 	}
 	if m.Present {
 		return nil

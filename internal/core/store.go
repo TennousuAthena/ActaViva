@@ -141,7 +141,7 @@ func Open() error {
 	ctx := context.Background()
 	db, err := sqlite.Open(ctx, DBPath(), sqlite.OpenOptions{BusyTimeout: 15 * time.Second})
 	if err != nil {
-		return fmt.Errorf("打不开录音库：%w", err)
+		return fmt.Errorf("无法打开录音库：%w", err)
 	}
 	s := &Store{db: db}
 	if _, err := s.Q("PRAGMA journal_mode=WAL"); err != nil {

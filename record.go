@@ -101,8 +101,8 @@ type MicInfo struct {
 }
 
 var (
-	errNoRecorder = errors.New("这台 Mac 录不了音")
-	errMicDenied  = errors.New("麦克风没开权限")
+	errNoRecorder = errors.New("此 Mac 不支持录音")
+	errMicDenied  = errors.New("未获得麦克风权限")
 )
 
 // Auto-stopping, after Cicada's MeetingEndWatch.
@@ -269,7 +269,7 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 	busy := live.dir != ""
 	live.Unlock()
 	if busy {
-		return broadcastLive(), errors.New("已经在录音了")
+		return broadcastLive(), errors.New("已在录音")
 	}
 	if opts.Sources == "" {
 		opts.Sources = "both"
@@ -297,11 +297,11 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 		_ = os.RemoveAll(dir)
 		switch {
 		case errors.Is(err, recorder.ErrBusy):
-			return broadcastLive(), errors.New("已经在录音了")
+			return broadcastLive(), errors.New("已在录音")
 		case errors.Is(err, recorder.ErrNothing):
-			return idleState(), errors.New("麦克风和电脑声音都没打开")
+			return idleState(), errors.New("麦克风和系统音频均无法录制")
 		}
-		return idleState(), fmt.Errorf("录音没开始：%w", err)
+		return idleState(), fmt.Errorf("无法开始录音：%w", err)
 	}
 	_, _ = core.UpdateSettings(func(s *core.Settings) {
 		s.Record = core.RecordSettings{Sources: opts.Sources, Microphone: opts.Microphone}
@@ -331,7 +331,7 @@ func stopRecording(why string) (LiveState, error) {
 	live.Lock()
 	if live.dir == "" {
 		live.Unlock()
-		return idleState(), errors.New("没在录音")
+		return idleState(), errors.New("当前未在录音")
 	}
 	dir := live.dir
 	close(live.stop)
@@ -547,13 +547,13 @@ func notifyStopped(why, id string, err error) {
 	if !mygo.NotificationsSupported() {
 		return
 	}
-	body := "10 分钟没人说话"
+	body := "10 分钟无人发言"
 	if why == "app" {
-		body = "会议结束了"
+		body = "会议已结束"
 	}
-	title := "录音存好了"
+	title := "录音已保存"
 	if err != nil {
-		title, body = "录音没存成", err.Error()
+		title, body = "录音保存失败", err.Error()
 	}
 	n := mygo.NewNotification(mygo.NotificationOptions{ID: "live/" + id, Title: title, Body: body})
 	n.OnClick(func() {
@@ -671,14 +671,14 @@ func toggleRecording() {
 		navigate("#/")
 		if _, err := startRecording(context.Background(), Library{}.RecordChoice()); err != nil {
 			if errors.Is(err, errMicDenied) {
-				res, _ := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: "麦克风没开权限",
-					Detail: "在系统设置里打开「记得」", Buttons: []string{"取消", "去设置"}, CancelButton: 0})
+				res, _ := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: "未获得麦克风权限",
+					Detail: "请在系统设置中允许「记得」使用麦克风", Buttons: []string{"取消", "打开设置"}, CancelButton: 0})
 				if res.Button == 1 {
 					_ = Library{}.OpenPrivacy("microphone")
 				}
 				return
 			}
-			mygo.Dialog.Error("录音没开始", err.Error())
+			mygo.Dialog.Error("无法开始录音", err.Error())
 		}
 	}()
 }
@@ -708,7 +708,7 @@ func holdQuit(e *mygo.QuitEvent) {
 	go func() {
 		if recording {
 			res, _ := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: "正在录音，停止并退出？",
-				Detail: "录到的会存好", Buttons: []string{"取消", "停止并退出"}, CancelButton: 0})
+				Detail: "已录制的内容将会保存", Buttons: []string{"取消", "停止并退出"}, CancelButton: 0})
 			if res.Button != 1 {
 				return
 			}
@@ -739,7 +739,7 @@ func recoverLive() {
 			continue
 		}
 		if mygo.NotificationsSupported() {
-			n := mygo.NewNotification(mygo.NotificationOptions{ID: "live/" + id, Title: "上次的录音存好了", Body: "没停就退出的那段"})
+			n := mygo.NewNotification(mygo.NotificationOptions{ID: "live/" + id, Title: "已恢复上次的录音", Body: "应用退出时未停止的录音"})
 			n.OnClick(func() { navigate("#/r/" + id); n.Close() })
 			go func() { _ = n.Show() }()
 		}

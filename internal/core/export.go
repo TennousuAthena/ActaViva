@@ -13,7 +13,7 @@ import (
 var conclusionsLabel = map[string]string{"meeting": "结论", "call": "结论", "lecture": "要点回顾", "media": "要点回顾",
 	"interview": "要点回顾", "memo": "主要想法"}
 var questionsLabel = map[string]string{"meeting": "待定问题", "call": "待定问题", "interview": "待定问题", "lecture": "复习题",
-	"media": "复习题", "memo": "留下的问题"}
+	"media": "复习题", "memo": "遗留问题"}
 
 func q(s string) string {
 	raw, _ := json.Marshal(s)
@@ -216,7 +216,7 @@ func Markdown(id string, transcript bool) string {
 			out = append(out, "")
 		}
 		if len(n.Terms) > 0 {
-			out = append(out, "## 术语和人名", "", "| 名称 | 说明 | 听成 |", "|---|---|---|")
+			out = append(out, "## 术语和人名", "", "| 名称 | 说明 | 误识为 |", "|---|---|---|")
 			for _, t := range n.Terms {
 				out = append(out, fmt.Sprintf("| %s | %s | %s |", t.Name, t.Note, strings.Join(t.Heard, "、")))
 			}

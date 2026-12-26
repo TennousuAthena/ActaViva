@@ -95,7 +95,7 @@ export function Tag({ name, onClick, remove }: { name: string; onClick?: (e: Mou
   const body = html`<${Icon} of=${I.tag} /><span>${name}</span>`;
   return html`<span class=${"badge tag" + (remove ? " intent" : "")} style=${paint(tagColor(name))}>
     ${onClick ? html`<button class="tag-name" onClick=${onClick}>${body}</button>` : body}
-    ${remove && html`<button class="tag-x reveal" aria-label=${`去掉「${name}」`} onClick=${(e: MouseEvent) => { e.stopPropagation(); remove(); }}><${Icon} of=${I.close} /></button>`}
+    ${remove && html`<button class="tag-x reveal" aria-label=${`移除「${name}」`} onClick=${(e: MouseEvent) => { e.stopPropagation(); remove(); }}><${Icon} of=${I.close} /></button>`}
   </span>`;
 }
 

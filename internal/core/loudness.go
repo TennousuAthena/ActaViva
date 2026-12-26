@@ -22,7 +22,7 @@ const LoudRate = 25
 func Loudness(src, cache string) ([]byte, error) {
 	st, err := os.Stat(src)
 	if err != nil || st.IsDir() {
-		return nil, fmt.Errorf("没有音频")
+		return nil, fmt.Errorf("无音频")
 	}
 	if cache != "" {
 		if c, err := os.Stat(cache); err == nil && !c.ModTime().Before(st.ModTime()) {
@@ -39,11 +39,11 @@ func Loudness(src, cache string) ([]byte, error) {
 	tmp.Close()
 	defer os.Remove(tmp.Name())
 	if err := toWAV(context.Background(), src, tmp.Name(), rate, 0, 0); err != nil {
-		return nil, fmt.Errorf("读不了音频：%w", err)
+		return nil, fmt.Errorf("无法读取音频：%w", err)
 	}
 	w, err := openPCM(tmp.Name())
 	if err != nil {
-		return nil, fmt.Errorf("读不了音频：%w", err)
+		return nil, fmt.Errorf("无法读取音频：%w", err)
 	}
 	defer w.f.Close()
 	r := bufio.NewReaderSize(io.NewSectionReader(w.f, w.offset, 2*w.frames), 1<<16)

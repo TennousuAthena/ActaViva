@@ -29,7 +29,7 @@ type LiveMeta struct {
 }
 
 // ErrSilent is a recording with no sound in it.
-var ErrSilent = errors.New("没录到声音")
+var ErrSilent = errors.New("未录到声音")
 
 // LiveRoot is the folder of recordings being made.
 func LiveRoot() string { return filepath.Join(Home, "live") }
@@ -153,7 +153,7 @@ func mixTracks(ctx context.Context, tracks []string, out string) error {
 	}
 	args = append(args, "-movflags", "+faststart")
 	if err := convert(ctx, out, func() error { return Media.M4A(ctx, tracks, out, 96) }, args...); err != nil {
-		return fmt.Errorf("录音没合成：%w", err)
+		return fmt.Errorf("录音合成失败：%w", err)
 	}
 	return nil
 }

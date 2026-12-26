@@ -166,13 +166,13 @@ func TestUnquoteMe(t *testing.T) {
 }
 
 func TestFailureText(t *testing.T) {
-	if got := failureText("transcribe", fmt.Errorf("运行 transcribe.py 失败：exit status 1\nTraceback ...")); got != "转写没成" {
+	if got := failureText("transcribe", fmt.Errorf("运行 transcribe.py 失败：exit status 1\nTraceback ...")); got != "转写失败" {
 		t.Fatalf("program output: %q", got)
 	}
-	if got := failureText("notes", &LLMError{"大模型的 API Key 不对"}); got != "写纪要没成：大模型的 API Key 不对" {
+	if got := failureText("notes", &LLMError{"大模型的 API Key 无效"}); got != "生成纪要失败：大模型的 API Key 无效" {
 		t.Fatalf("ai reason: %q", got)
 	}
-	if got := failureText("prepare", fmt.Errorf("找不到原文件")); got != "准备音频没成：找不到原文件" {
+	if got := failureText("prepare", fmt.Errorf("找不到原文件")); got != "准备音频失败：找不到原文件" {
 		t.Fatalf("plain words: %q", got)
 	}
 }

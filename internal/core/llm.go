@@ -27,19 +27,19 @@ func refused(status int, body []byte) *LLMError {
 	low := strings.ToLower(string(body))
 	switch {
 	case status == 401 || status == 403:
-		return &LLMError{"大模型的 API Key 不对"}
+		return &LLMError{"大模型的 API Key 无效"}
 	case status == 402 || strings.Contains(low, "quota") || strings.Contains(low, "balance") || strings.Contains(low, "余额"):
-		return &LLMError{"大模型的额度用完了"}
+		return &LLMError{"大模型额度已用尽"}
 	case status == 404:
-		return &LLMError{"大模型那边没有这个模型"}
+		return &LLMError{"该服务未提供此模型"}
 	case status == 413 || strings.Contains(low, "context") && (strings.Contains(low, "length") || strings.Contains(low, "too long") || strings.Contains(low, "maximum")):
-		return &LLMError{"内容太长，大模型收不下"}
+		return &LLMError{"内容超出大模型的长度限制"}
 	case status == 429:
-		return &LLMError{"大模型太忙，稍后再试"}
+		return &LLMError{"大模型繁忙，请稍后重试"}
 	case status >= 500:
 		return &LLMError{"大模型暂时不可用"}
 	}
-	return &LLMError{fmt.Sprintf("大模型拒绝了（%d）", status)}
+	return &LLMError{fmt.Sprintf("大模型拒绝了请求（%d）", status)}
 }
 
 // unreachable says the AI service can't be reached; a service on this Mac is
@@ -47,13 +47,13 @@ func refused(status int, body []byte) *LLMError {
 func unreachable(url string, err error) *LLMError {
 	logf("llm: %s: %v", url, err)
 	if IsLocalURL(url) {
-		return &LLMError{"连不上本机的大模型，它开着吗"}
+		return &LLMError{"无法连接本机大模型，请确认已运行"}
 	}
-	return &LLMError{"连不上大模型，看看网络"}
+	return &LLMError{"无法连接大模型，请检查网络"}
 }
 
 // ErrNoLLM means no AI service is set up.
-var ErrNoLLM = &LLMError{"还没选大模型"}
+var ErrNoLLM = &LLMError{"未设置大模型"}
 
 var llmGate = make(chan struct{}, 4)
 var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
@@ -230,18 +230,18 @@ func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatO
 		}
 		if json.Unmarshal(data, &out) != nil || len(out.Choices) == 0 {
 			logf("llm: unreadable reply: %s", truncate(string(data), 300))
-			return "", &LLMError{"大模型回的内容读不懂"}
+			return "", &LLMError{"大模型返回的内容无法解析"}
 		}
 		content := textOf(out.Choices[0].Message.Content)
 		content = strings.TrimSpace(thinkRe.ReplaceAllString(content, ""))
 		if content == "" {
-			last = &LLMError{"大模型什么也没回"}
+			last = &LLMError{"大模型未返回内容"}
 			continue
 		}
 		return content, nil
 	}
 	if last == nil {
-		last = &LLMError{"大模型没回成"}
+		last = &LLMError{"大模型响应失败"}
 	}
 	return "", last
 }
@@ -308,7 +308,7 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 		}
 		if json.Unmarshal(data, &out) != nil {
 			logf("llm: unreadable reply: %s", truncate(string(data), 300))
-			return "", &LLMError{"大模型回的内容读不懂"}
+			return "", &LLMError{"大模型返回的内容无法解析"}
 		}
 		var b strings.Builder
 		for _, c := range out.Content {
@@ -319,10 +319,10 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 		if text := strings.TrimSpace(b.String()); text != "" {
 			return text, nil
 		}
-		last = &LLMError{"大模型什么也没回"}
+		last = &LLMError{"大模型未返回内容"}
 	}
 	if last == nil {
-		last = &LLMError{"大模型没回成"}
+		last = &LLMError{"大模型响应失败"}
 	}
 	return "", last
 }
@@ -403,7 +403,7 @@ func ChatJSON(ctx context.Context, s LLMSettings, system, user string, o ChatOpt
 			return v, nil
 		}
 	}
-	return nil, &LLMError{"大模型回的内容读不懂"}
+	return nil, &LLMError{"大模型返回的内容无法解析"}
 }
 
 // TestLLM checks that the service answers.

@@ -266,7 +266,7 @@ type Detail struct {
 func (Library) Recording(id string) (Detail, error) {
 	rec := core.GetRec(id)
 	if rec == nil {
-		return Detail{}, errors.New("没有这条录音")
+		return Detail{}, errors.New("录音不存在")
 	}
 	owner := core.LoadSettings().OwnerName
 	lines := core.GetLines(id)
@@ -368,10 +368,10 @@ func (Library) SetKind(id, kind string) error {
 func (Library) Delete(ctx context.Context, id string) (bool, error) {
 	rec := core.GetRec(id)
 	if rec == nil {
-		return false, errors.New("没有这条录音")
+		return false, errors.New("录音不存在")
 	}
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: mygo.CallerWindow(ctx), Type: mygo.MessageWarning,
-		Message: "删除「" + rec.Title + "」？", Detail: "原文件不动",
+		Message: "删除「" + rec.Title + "」？", Detail: "原文件不受影响",
 		Buttons: []string{"取消", "删除"}, DestructiveButtons: []int{1}, CancelButton: 0})
 	if err != nil || res.Button != 1 {
 		return false, err
@@ -457,7 +457,7 @@ func (Library) ChooseAndImport(ctx context.Context) (Imported, error) {
 
 func chooseMedia(parent *mygo.Window) ([]string, error) {
 	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: "导入录音", ButtonLabel: "导入",
-		Message: "选录音或视频", Multiple: true,
+		Message: "选择录音或视频", Multiple: true,
 		Filters: []mygo.FileFilter{{Name: "录音和视频", MIMETypes: []string{"audio/*", "video/*"}}}})
 }
 
@@ -668,7 +668,7 @@ func (Library) ChooseFolder(ctx context.Context, title string) (string, error) {
 func (Library) ExportAll(folder string) (int, error) {
 	folder = strings.TrimSpace(folder)
 	if folder == "" {
-		return 0, errors.New("先选一个导出文件夹")
+		return 0, errors.New("请先选择导出文件夹")
 	}
 	if _, err := core.UpdateSettings(func(s *core.Settings) { s.Export.Folder = folder }); err != nil {
 		return 0, err
@@ -686,7 +686,7 @@ func (Library) ExportAll(folder string) (int, error) {
 func (Library) SaveMarkdown(ctx context.Context, id string) (string, error) {
 	rec := core.GetRec(id)
 	if rec == nil {
-		return "", errors.New("没有这条录音")
+		return "", errors.New("录音不存在")
 	}
 	date := ""
 	if len(rec.RecordedAt) >= 10 {
@@ -705,7 +705,7 @@ func (Library) SaveMarkdown(ctx context.Context, id string) (string, error) {
 func (Library) CopyNotes(id string) error {
 	md := core.Markdown(id, false)
 	if md == "" {
-		return errors.New("没有这条录音")
+		return errors.New("录音不存在")
 	}
 	if strings.HasPrefix(md, "---\n") {
 		if i := strings.Index(md[4:], "\n---\n"); i >= 0 {
@@ -719,7 +719,7 @@ func (Library) CopyNotes(id string) error {
 func (Library) Reveal(id string) error {
 	rec := core.GetRec(id)
 	if rec == nil {
-		return errors.New("没有这条录音")
+		return errors.New("录音不存在")
 	}
 	if fileExists(rec.SourcePath) {
 		return mygo.Shell.RevealItem(rec.SourcePath)
@@ -727,7 +727,7 @@ func (Library) Reveal(id string) error {
 	if p := filepath.Join(core.RecDir(id), "audio.m4a"); fileExists(p) {
 		return mygo.Shell.RevealItem(p)
 	}
-	return errors.New("原文件找不到了")
+	return errors.New("找不到原文件")
 }
 
 // OpenLibraryFolder shows the library in Finder.
@@ -747,7 +747,7 @@ func (Library) OpenFolder(path string) error {
 			return mygo.Shell.OpenPath(path)
 		}
 	}
-	return errors.New("不是设置里的文件夹")
+	return errors.New("不是设置中的文件夹")
 }
 
 // OpenInbox shows the folder whose new recordings are imported by themselves.
@@ -757,7 +757,7 @@ func (Library) OpenInbox() error { return mygo.Shell.OpenPath(core.InboxDir()) }
 func (Library) SetOpenAtLogin(on bool) error {
 	if err := mygo.App.SetOpenAtLogin(on); err != nil {
 		log.Printf("open at login: %v", err)
-		return errors.New("没设成：要从「应用程序」里打开「记得」")
+		return errors.New("设置失败：请从「应用程序」中打开「记得」")
 	}
 	return nil
 }

@@ -34,7 +34,7 @@ type SpeechTranscript struct {
 // skipped, and voiceprints and the built-in transcription say so.
 var Speech SpeechEngine
 
-var errNoSpeech = errors.New("这台电脑用不了语音引擎")
+var errNoSpeech = errors.New("此电脑不支持语音引擎")
 
 // EmbedSpeaker is a voice's embedding in one engine's space.
 func EmbedSpeaker(ctx context.Context, wav, engine string) ([]float64, error) {
@@ -43,7 +43,7 @@ func EmbedSpeaker(ctx context.Context, wav, engine string) ([]float64, error) {
 	}
 	v, err := Speech.Embed(ctx, wav, engine)
 	if err != nil {
-		return nil, fmt.Errorf("算声纹失败（%s）：%v", engine, err)
+		return nil, fmt.Errorf("声纹计算失败（%s）：%v", engine, err)
 	}
 	return v, nil
 }
@@ -67,14 +67,14 @@ func vocabHint() string {
 // transcript's files as TranscribeFile does.
 func transcribeBuiltin(ctx context.Context, a ASRSettings, wav, lang, outDir string, progress func(float64)) error {
 	if Speech == nil {
-		return &stageError{"这台电脑用不了内置转写，在设置 › 模型里换一个"}
+		return &stageError{"此电脑不支持内置转写，请在「设置 › 模型」中更换"}
 	}
 	t, err := Speech.Transcribe(ctx, wav, lang, a.Model, vocabHint(), progress)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return &stageError{"转写没成：" + err.Error()}
+		return &stageError{"转写失败：" + err.Error()}
 	}
 	speech := 0.0
 	for _, s := range t.Segments {

@@ -14,7 +14,7 @@ type What = "asr" | "llm";
 type Scan = Record<string, Found> | null;
 
 /** What the speech engine in the app needs, where it can't run. */
-export const NO_ENGINE = "要 Apple 芯片和 macOS 15";
+export const NO_ENGINE = "需要 Apple 芯片和 macOS 15";
 
 /** A model's size as Finder writes it: 713 MB, 2.5 GB. */
 const size = (n: number) => (!n ? "" : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
@@ -110,7 +110,7 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
       }
       saved(what === "asr" ? await Library.saveASR(input()) : await Library.saveLLM(input()));
       setKey("");
-      toast("存好了");
+      toast("已保存");
       loadStatus();
     } catch (e) { fail(e); }
   };
@@ -124,7 +124,7 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
     || (what === "asr" && lang !== s.language);
   const local = isLocal(p, base);
   const savedKey = s.keys[pid];
-  const keyBad = models?.error === "key 不对" || models?.error === "API Key 不对";
+  const keyBad = models?.error === "API Key 无效";
   const name = (id: string) => list.find((x) => x.id === id)?.name || id;
   const tile = (x: Provider) => {
     const f = found?.[x.id];
@@ -133,9 +133,9 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
     const state = none ? " off" : x.where === "local" || x.where === "cli" ? (found === null ? "" : f?.up ? " up" : " off") : "";
     return html`<button class=${"prov" + (x.id === pid ? " on" : "") + state} aria-pressed=${x.id === pid} aria-disabled=${none || undefined}
         onClick=${() => { if (!none) pick(x.id); }}
-        title=${none ? NO_ENGINE : state === " up" ? "在运行" : state === " off" ? "没开" : s.keys[x.id] ? "已填 API Key" : x.name}>
+        title=${none ? NO_ENGINE : state === " up" ? "在运行" : state === " off" ? "未运行" : s.keys[x.id] ? "已填 API Key" : x.name}>
       ${x.where === "builtin" ? html`<${Icon} of=${I.builtin} />` : html`<${Logo} id=${x.id} />`}<span>${x.name}</span>
-      ${none && html`<span class="prov-note">用不了</span>`}${s.keys[x.id] && x.where === "cloud" && html`<${Icon} of=${I.key} />`}</button>`;
+      ${none && html`<span class="prov-note">不可用</span>`}${s.keys[x.id] && x.where === "cloud" && html`<${Icon} of=${I.key} />`}</button>`;
   };
   // A built-in model: what it takes, and whether it is on this Mac, or how its download goes.
   const builtinModel = (m: SpeechModel) => {
@@ -148,22 +148,22 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
             <span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span>
             <b class="bmodel-pct">${d.fraction > 0 ? `${pct(d.fraction)}%` : "连接中"}</b>
             ${d.stoppable && html`<button class="ibtn reveal" aria-label="停止下载" title="停止下载" onClick=${() => Library.stopSpeechDownload(m.name).catch(fail)}><${Icon} of=${I.close} /></button>`}</span>`
-        : html`<span class="bmodel-state">${d.state === "failed" && html`<span class="warn"><${Icon} of=${I.alert} />没下载成</span>`}
+        : html`<span class="bmodel-state">${d.state === "failed" && html`<span class="warn"><${Icon} of=${I.alert} />下载失败</span>`}
             <button class="ibtn" aria-label="下载" title="下载" onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}><${Icon} of=${I.download} /></button></span>`}
     </div>`;
   };
   const near = list.filter((x) => x.where === "builtin" || x.where === "local" || x.where === "cli"), far = list.filter((x) => x.where === "cloud" || x.where === "custom");
   return html`<section class="set">
     <h2 class="sec-h" id=${"set-" + what}><${Icon} of=${what === "asr" ? I.asr : I.ai} />${what === "asr" ? "转写" : "大模型"}
-      ${what === "asr" && html`<span class=${"where" + (local ? "" : " out")} title=${local ? "音频不出这台 Mac" : "音频会上传到 " + p.name}>
-        <${Icon} of=${local ? I.local : I.cloud} />${local ? "音频不上传" : "会上传音频"}</span>`}</h2>
+      ${what === "asr" && html`<span class=${"where" + (local ? "" : " out")} title=${local ? "音频仅在本机处理" : "音频将上传到 " + p.name}>
+        <${Icon} of=${local ? I.local : I.cloud} />${local ? "音频不上传" : "音频将上传"}</span>`}</h2>
     <div class="provs"><span class="provs-where" title="本机"><${Icon} of=${I.local} /></span><div class="provs-list">${near.map(tile)}</div></div>
     <div class="provs"><span class="provs-where" title="云端"><${Icon} of=${I.cloud} /></span><div class="provs-list">${far.map(tile)}</div></div>
     ${!none && html`<div class="form">
       ${builtin ? (engine.available
         ? html`<span class="lbl lbl-top" id="asr-model">模型</span>
           <div class="bmodels" role="group" aria-labelledby="asr-model">${engine.models.map(builtinModel)}</div>`
-        : html`<span class="lbl">模型</span><span class="warn" title=${NO_ENGINE}><${Icon} of=${I.alert} />用不了</span>`)
+        : html`<span class="lbl">模型</span><span class="warn" title=${NO_ENGINE}><${Icon} of=${I.alert} />不可用</span>`)
       : html`
         <label class="lbl" for=${what + "-model"}>模型</label>
         <div class="row">
@@ -178,7 +178,7 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
       ${what === "asr" && html`
         <label class="lbl" for="asr-lang">录音语言</label>
         <select id="asr-lang" class="input" value=${lang} onChange=${(e: Event) => setLang(value(e))}>
-          ${[["Chinese", "中文"], ["English", "英文"], ["Cantonese", "粤语"], ["Japanese", "日语"], ["Korean", "韩语"], ["auto", "自动认"]].map(([v, l]) => html`<option value=${v}>${l}</option>`)}
+          ${[["Chinese", "中文"], ["English", "英文"], ["Cantonese", "粤语"], ["Japanese", "日语"], ["Korean", "韩语"], ["auto", "自动识别"]].map(([v, l]) => html`<option value=${v}>${l}</option>`)}
         </select>`}
       ${p.need_key && html`
         <label class="lbl" for=${what + "-key"}>API Key</label>
@@ -188,26 +188,26 @@ function Service({ what, s, providers, found, engine, saved }: { what: What; s: 
           ${p.key_url && html`<button class="btn quiet" onClick=${() => Library.openKeyPage(pid).catch(fail)}><${Icon} of=${I.external} />获取</button>`}
         </div>
         ${(keyBad || (known && !fits)) && html`<span></span><div class="guess">
-          ${known && !fits ? html`<span class="dim">这个 Key 像是</span>${guess.ids.map((g) => html`<button class="btn sm" onClick=${() => { const k = key; pick(g); typeKey(k); }}><${Logo} id=${g} />${name(g)}</button>`)}`
-            : html`<span class="warn"><${Icon} of=${I.alert} />API Key 不对</span>`}
+          ${known && !fits ? html`<span class="dim">此 Key 可能属于</span>${guess.ids.map((g) => html`<button class="btn sm" onClick=${() => { const k = key; pick(g); typeKey(k); }}><${Logo} id=${g} />${name(g)}</button>`)}`
+            : html`<span class="warn"><${Icon} of=${I.alert} />API Key 无效</span>`}
         </div>`}`}
       ${p.api !== "claude-cli" && !builtin && (p.where !== "cloud" || editURL) && html`
         <label class="lbl" for=${what + "-url"}>地址</label>
         <input id=${what + "-url"} class="input" placeholder="http://127.0.0.1:8080/v1" value=${base} onInput=${(e: Event) => setBase(value(e))} />`}
       ${what === "llm" && p.api === "openai" && html`
         <label class="lbl" for="llm-effort">思考深度</label>
-        <select id="llm-effort" class="input" value=${effort} title="越高越细，也越慢" onChange=${(e: Event) => setEffort(value(e))}>
+        <select id="llm-effort" class="input" value=${effort} title="越高越细致，耗时越长" onChange=${(e: Event) => setEffort(value(e))}>
           <option value="">默认</option><option value="low">低</option><option value="high">高</option><option value="max">最高</option>
         </select>`}
       <span></span>
       <div class="form-acts">
         <button class="btn primary" disabled=${!dirty} onClick=${save}>保存</button>
-        <button class="btn" disabled=${!!test?.busy || (builtin && !engine.available)} onClick=${runTest}>${test?.busy && html`<${Icon} of=${I.loader} spin />`}测一下</button>
+        <button class="btn" disabled=${!!test?.busy || (builtin && !engine.available)} onClick=${runTest}>${test?.busy && html`<${Icon} of=${I.loader} spin />`}测试</button>
         ${test && !test.busy && (test.ok
-          ? html`<span class="ok" title=${test.reply}><${Icon} of=${I.check} />通了 · ${test.seconds} 秒${what === "asr" && test.reply ? `「${trunc(test.reply, 10)}」` : ""}</span>`
+          ? html`<span class="ok" title=${test.reply}><${Icon} of=${I.check} />测试通过 · ${test.seconds} 秒${what === "asr" && test.reply ? `「${trunc(test.reply, 10)}」` : ""}</span>`
           : html`<span class="warn" title=${test.error}><${Icon} of=${I.alert} />${trunc(test.error, 40)}</span>`)}
         <span class="grow"></span>
-        ${p.where === "cloud" && !editURL && html`<button class="btn sm quiet" onClick=${() => setEditURL(true)}>改地址</button>`}
+        ${p.where === "cloud" && !editURL && html`<button class="btn sm quiet" onClick=${() => setEditURL(true)}>修改地址</button>`}
       </div>
     </div>`}
   </section>`;

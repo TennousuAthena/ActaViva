@@ -28,14 +28,14 @@ import { Guide, NoLLM, watchGuide } from "./guide";
 // and the manners of a Mac app: no web view menus, links or history.
 
 const CONCL: Record<string, string> = { meeting: "结论", call: "结论", lecture: "要点回顾", media: "要点回顾", interview: "要点回顾", memo: "主要想法" };
-const QUEST: Record<string, string> = { meeting: "待定问题", call: "待定问题", interview: "待定问题", lecture: "复习题", media: "复习题", memo: "留下的问题" };
+const QUEST: Record<string, string> = { meeting: "待定问题", call: "待定问题", interview: "待定问题", lecture: "复习题", media: "复习题", memo: "遗留问题" };
 const INSIGHT: Record<string, string> = { sprout: "发芽", critique: "点评", interrogate: "拷问", polish: "润色" };
 // Shown only as tooltips.
 const INSIGHT_HINT: Record<string, string> = {
-  sprout: "连起旧录音，长出新想法",
-  critique: "直言点评",
-  interrogate: "问最难答的问题",
-  polish: "整理成能发的文字",
+  sprout: "关联旧录音，延伸新想法",
+  critique: "指出问题与不足",
+  interrogate: "提出关键追问",
+  polish: "整理为可发布的文稿",
 };
 const INSIGHT_ICON: Record<string, IconType> = { sprout: I.sprout, critique: I.critique, interrogate: I.interrogate, polish: I.polish };
 /** Whether an AI service is chosen; taken to be until the status is in. */
@@ -136,7 +136,7 @@ function App() {
   return html`<div class="shell">
     <${Side} route=${route} />
     <main class="main" ref=${main}><div class="dragbar"></div><div class="content">${(pages[route.page] || pages.library!)()}</div></main>
-    ${drag && html`<div class="drop"><div class="drop-in"><${Icon} of=${I.inbox} />松手导入</div></div>`}
+    ${drag && html`<div class="drop"><div class="drop-in"><${Icon} of=${I.inbox} />松开以导入</div></div>`}
     <${Guide} hash=${route.raw} />
     <${Toast} /><${Confirm} /><${ContextHost} />
   </div>`;
@@ -150,11 +150,11 @@ function afterImport(r: { ids: string[]; new: number; refused: number }, toLibra
   if (!r.ids.length) return;
   const known = r.ids.length - r.new;
   if (!r.new) {
-    toast(known > 1 ? `都在录音库里了 · ${known} 条` : "已在录音库里");
+    toast(known > 1 ? `均已在录音库中 · ${known} 条` : "已在录音库中");
     if (known === 1) nav("#/r/" + r.ids[0]);
     return;
   }
-  toast(`导入了 ${r.new} 个文件${known ? ` · ${known} 个已在录音库里` : ""}${r.refused ? ` · ${r.refused} 个要先装 FFmpeg` : ""}`);
+  toast(`已导入 ${r.new} 个文件${known ? ` · ${known} 个已存在` : ""}${r.refused ? ` · ${r.refused} 个需要安装 FFmpeg` : ""}`);
   if (toLibrary && !/^#?\/?(\?|$)/.test(location.hash)) nav("#/", { root: true });
 }
 
@@ -166,7 +166,7 @@ function Side({ route }: { route: Route }) {
   const waiting = q.length - running.length;
   const owner = status?.owner || "我";
   const items: [string, string, IconType, string, number][] = [
-    ["library", "#/", I.library, "录音", 0], ["ask", "#/ask", I.ask, "问问", 0], ["todos", "#/todos", I.todos, "待办", status?.todos_mine || 0],
+    ["library", "#/", I.library, "录音", 0], ["ask", "#/ask", I.ask, "问答", 0], ["todos", "#/todos", I.todos, "待办", status?.todos_mine || 0],
     ["voices", "#/voices", I.voices, "声纹", 0], ["settings", "#/settings", I.settings, "设置", 0],
   ];
   const meOn = route.page === "person" && route.name === owner;
@@ -184,9 +184,9 @@ function Side({ route }: { route: Route }) {
         <span class="bar"><i style=${`width:${pct(overall(r.stage, r.progress))}%`}></i></span>
       </button>`)}
       ${waiting > 0 && html`<div class="side-note">排队 ${waiting} 条</div>`}
-      ${status && status.asr && !status.asr.up && html`<button class="side-note" title=${status.asr.name + " 没开"} onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />转写没开</button>`}
-      ${status && !status.llm?.configured && html`<button class="side-note" onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />还没选大模型</button>`}
-      ${status && !status.processing && html`<div class="side-note" title="新录音交给它处理"><${Icon} of=${I.alert} />另一个「记得」在处理</div>`}
+      ${status && status.asr && !status.asr.up && html`<button class="side-note" title=${status.asr.name + " 未运行"} onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />转写服务未运行</button>`}
+      ${status && !status.llm?.configured && html`<button class="side-note" onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />未设置大模型</button>`}
+      ${status && !status.processing && html`<div class="side-note" title="新录音由其处理"><${Icon} of=${I.alert} />另一个「记得」正在处理</div>`}
     </div>
     <button class=${"me-row" + (meOn ? " on" : "")} onClick=${() => nav(personHash(owner), { root: true })}><${Avatar} name=${owner} size=${32} /><span class="grow">${owner}</span></button>
   </aside>`;
@@ -211,10 +211,10 @@ function recordingItems(r: { id: string; kind: string; status: string; imported?
   // Both throw away what's there, so they ask first and say what goes.
   const reprocess = async (from: "notes" | "transcribe") => {
     const ok = from === "notes"
-      ? await confirmBox("重写纪要？", "重写", "现在的纪要换成新写的；勾掉的待办不动")
-      : await confirmBox("重新转写？", "重新转写", "原文和纪要都重来；改过的字、没存声纹的名字会丢", true);
+      ? await confirmBox("重新生成纪要？", "重新生成", "将替换现有纪要，已完成的待办不受影响")
+      : await confirmBox("重新转写？", "重新转写", "将重新生成原文和纪要；已更正的文字、未录入声纹的名字会丢失", true);
     if (!ok) return;
-    try { await Library.reprocess(r.id, from); toast(from === "notes" ? "重写纪要中" : "重新转写中"); act.reload?.(); } catch (e) { fail(e); }
+    try { await Library.reprocess(r.id, from); toast(from === "notes" ? "正在重新生成纪要" : "正在重新转写"); act.reload?.(); } catch (e) { fail(e); }
   };
   const items: MenuItem[] = [];
   if (act.open) items.push({ label: "打开", icon: I.note, run: act.open });
@@ -229,13 +229,13 @@ function recordingItems(r: { id: string; kind: string; status: string; imported?
       { label: "新标签…", icon: I.add, gap: allTags().length > 0, run: act.newTag },
     ] },
     { label: "重新处理", icon: I.redo, disabled: busy, items: [
-      { label: "重写纪要", run: () => reprocess("notes") },
+      { label: "重新生成纪要", run: () => reprocess("notes") },
       ...(r.imported ? [] : [{ label: "重新转写", run: () => reprocess("transcribe") }]),
-      { label: "重新认说话人", icon: I.scan, run: () => reidentify([r.id]) },
+      { label: "重新识别说话人", icon: I.scan, run: () => reidentify([r.id]) },
     ] },
     { label: "导出", icon: I.export, disabled: busy, items: [
-      { label: "复制纪要", icon: I.copy, run: () => { Library.copyNotes(r.id).then(() => toast("复制好了"), fail); } },
-      { label: "存成 Markdown…", icon: I.note, run: async () => { try { const p = await Library.saveMarkdown(r.id); if (p) toast("存好了：" + p); } catch (e) { fail(e); } } },
+      { label: "复制纪要", icon: I.copy, run: () => { Library.copyNotes(r.id).then(() => toast("已复制"), fail); } },
+      { label: "存储为 Markdown…", icon: I.note, run: async () => { try { const p = await Library.saveMarkdown(r.id); if (p) toast("已保存：" + p); } catch (e) { fail(e); } } },
     ] },
     { label: "显示原文件", icon: I.folder, run: () => { Library.reveal(r.id).catch(fail); } },
     { label: "删除…", icon: I.trash, gap: true, run: async () => {
@@ -265,7 +265,7 @@ function NewTag({ tags, close, done }: { tags: string[]; close: () => void; done
 async function setKindOf(id: string, k: string, reload?: () => void) {
   try {
     await Library.setKind(id, k);
-    toast(`改成了「${kindName(k)}」`, { action: { label: "重写纪要", fn: async () => { try { await Library.reprocess(id, "notes"); reload?.(); } catch (e) { fail(e); } } } });
+    toast(`已改为「${kindName(k)}」`, { action: { label: "重新生成纪要", fn: async () => { try { await Library.reprocess(id, "notes"); reload?.(); } catch (e) { fail(e); } } } });
     reload?.();
   } catch (e) { fail(e); }
 }
@@ -333,19 +333,19 @@ function LibraryPage({ route }: { route: Route }) {
       ${chips.map((k) => html`<button class=${"chip kind-chip" + (kind === k.id ? " on" : "")} style=${`--k-fg:${kindInk(k.color)}`} onClick=${() => setFilter("kind", kind === k.id ? "" : k.id)}>
         <${Icon} of=${kindIconOf(k.icon || "folder")} />${k.name}</button>`)}
       ${(person || tag || tags.length > 0) && html`<span class="filters-gap"></span>`}
-      ${tag ? html`<button class="chip on" aria-label=${`不再只看 ${tag}`} onClick=${() => setFilter("tag", "")}><${Icon} of=${I.tag} />${tag}<${Icon} of=${I.close} /></button>`
+      ${tag ? html`<button class="chip on" aria-label=${`取消筛选「${tag}」`} onClick=${() => setFilter("tag", "")}><${Icon} of=${I.tag} />${tag}<${Icon} of=${I.close} /></button>`
         : tags.length > 0 && html`<button class="chip" aria-haspopup="menu" aria-expanded=${tagMenu ? "true" : "false"} onClick=${(e: MouseEvent) => setTagMenu(tagMenu ? null : (e.currentTarget as HTMLElement))}>
           <${Icon} of=${I.tag} />标签<${Icon} of=${I.down} /></button>`}
       ${tagMenu && html`<${Menu} anchor=${tagMenu} align="start" onClose=${() => setTagMenu(null)} items=${tags.map((t) => ({ label: t.name, note: String(t.count), icon: I.tag, run: () => setFilter("tag", t.name) }))} />`}
-      ${person && html`<button class="chip on" aria-label=${`不再只看 ${person}`} onClick=${() => setFilter("person", "")}>
+      ${person && html`<button class="chip on" aria-label=${`取消筛选「${person}」`} onClick=${() => setFilter("person", "")}>
         <${Avatar} name=${person} size=${20} />${person}<${Icon} of=${I.close} /></button>`}
     </div>`}
     ${recs === null ? html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`
-      : !recs.length ? html`<div class="empty">${filtered ? html`<span>没有符合的录音</span>`
-          : html`<b class="empty-h">还没有录音</b><span>点「录音」，或把文件拖进窗口</span>`}</div>`
+      : !recs.length ? html`<div class="empty">${filtered ? html`<span>无符合条件的录音</span>`
+          : html`<b class="empty-h">暂无录音</b><span>点按「录音」，或将文件拖入窗口</span>`}</div>`
       : groups.map((g) => html`<section class="group"><h2 class="month">${g.label}</h2>${g.items.map((r) => html`<${RecItem} r=${r} key=${r.id} menu=${menu} />`)}</section>`)}
     ${renaming && html`<${RenameRec} title=${renaming.title || renaming.source_name} close=${() => setRenaming(null)}
-      apply=${async (t: string) => { try { await Library.rename(renaming.id, t); toast("名字改好了"); setRenaming(null); load(); } catch (e) { fail(e); } }} />`}
+      apply=${async (t: string) => { try { await Library.rename(renaming.id, t); toast("已重命名"); setRenaming(null); load(); } catch (e) { fail(e); } }} />`}
     ${kindFor && html`<${NewKindModal} close=${() => setKindFor(null)} done=${(k: string) => setKindOf(kindFor, k, load)} />`}
     ${tagFor && html`<${NewTag} tags=${tagFor.tags} close=${() => setTagFor(null)} done=${(t: string[]) => setTagsOf(tagFor.id, t, load)} />`}
   </div>`;
@@ -376,7 +376,7 @@ function RecItem({ r, menu }: { r: Brief; menu: (r: Brief) => MenuItem[] }) {
       ${busy && html`<span class="state live" title=${r.error || ""}>${r.status === "processing" && html`<${Icon} of=${I.loader} spin />`}
         ${r.status === "queued" ? (r.error ? "等转写" : "排队") : `${r.stage_label || "处理中"} ${pct(overall(r.stage, r.progress))}%`}</span>`}
       ${r.status === "failed" && html`<span class="state"><${Icon} of=${I.alert} />失败</span>`}
-      ${!busy && r.status !== "failed" && r.notes_status === "failed" && html`<span class="state"><${Icon} of=${I.alert} />纪要没写成</span>`}
+      ${!busy && r.status !== "failed" && r.notes_status === "failed" && html`<span class="state"><${Icon} of=${I.alert} />纪要生成失败</span>`}
       ${r.todos_open > 0 && html`<span class="state" title="未完成的待办"><${Icon} of=${I.todos} />${r.todos_open}</span>`}
     </div>
   </div>`;
@@ -451,7 +451,7 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
   };
   const undoFixes = async () => {
     if (!rec) return;
-    try { const n = await Library.undoCorrections(rec.auto_fixes); toast(`撤销了 ${n} 处`); load(); } catch (e) { fail(e); }
+    try { const n = await Library.undoCorrections(rec.auto_fixes); toast(`已撤销 ${n} 处`); load(); } catch (e) { fail(e); }
   };
 
   if (err) return html`<div class="page"><button class="back" onClick=${back}><${Icon} of=${I.back} />${backLabel()}</button><div class="empty">${err}</div></div>`;
@@ -480,14 +480,14 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
       <button class="back" onClick=${back}><${Icon} of=${I.back} />${backLabel()}</button>
       <div class="title-row">
         <input class="title-edit" ref=${titleRef} value=${rec.title} aria-label="录音名" onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          onBlur=${async (e: Event) => { const v = value(e).trim(); if (v && v !== rec.title) { try { await Library.rename(id, v); toast("名字改好了"); load(); } catch (x) { fail(x); } } }} />
+          onBlur=${async (e: Event) => { const v = value(e).trim(); if (v && v !== rec.title) { try { await Library.rename(id, v); toast("已重命名"); load(); } catch (x) { fail(x); } } }} />
         <button class=${"ibtn reveal" + (menuAt ? " keep" : "")} aria-label="更多" aria-haspopup="menu" aria-expanded=${menuAt ? "true" : "false"}
           onClick=${(e: MouseEvent) => setMenuAt(menuAt ? null : (e.currentTarget as HTMLElement))}><${Icon} of=${I.more} /></button>
         ${menuAt && html`<${Menu} anchor=${menuAt} items=${menu} onClose=${() => setMenuAt(null)} />`}
       </div>
       <div class="meta">${meta}</div>
       <div class="facets">
-        ${kindOf(rec.kind) ? html`<${KindBadge} id=${rec.kind} title="换类型" onClick=${(e: MouseEvent) => setKindAt(kindAt ? null : (e.currentTarget as HTMLElement))} />`
+        ${kindOf(rec.kind) ? html`<${KindBadge} id=${rec.kind} title="更改类型" onClick=${(e: MouseEvent) => setKindAt(kindAt ? null : (e.currentTarget as HTMLElement))} />`
           : html`<button class="badge add" onClick=${(e: MouseEvent) => setKindAt(kindAt ? null : (e.currentTarget as HTMLElement))}><${Icon} of=${I.add} />类型</button>`}
         ${rec.tags.map((t) => html`<${Tag} name=${t} key=${t} remove=${() => setTagsOf(id, rec.tags.filter((x) => x !== t), load)} />`)}
         <button class="badge add" aria-haspopup="menu" onClick=${addTag}><${Icon} of=${I.add} />标签</button>
@@ -499,19 +499,19 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
           { label: "新标签…", icon: I.add, gap: true, run: () => setNewTag(true) },
         ]} />`}
       </div>
-      ${rec.auto_fixed > 0 && html`<div class="fixed intent"><span>按词表改了 ${rec.auto_fixed} 处</span>
+      ${rec.auto_fixed > 0 && html`<div class="fixed intent"><span>已按词表更正 ${rec.auto_fixed} 处</span>
         <button class="btn sm quiet reveal" onClick=${undoFixes}><${Icon} of=${I.undo} />撤销</button></div>`}
       ${busy && html`<div class="status"><${Icon} of=${I.loader} spin />
         <span>${rec.status === "queued" ? (rec.error || "排队") : rec.stage_label || "处理中"}</span>${rec.status === "processing" && html`<b>${pct(overall(rec.stage, rec.progress))}%</b>`}</div>`}
       ${rec.status === "failed" && html`<div class="status bad"><${Icon} of=${I.alert} /><span class="grow">${rec.error}</span><button class="btn sm" onClick=${async () => { try { await Library.reprocess(id, rec.stage || "prepare"); load(); } catch (e) { fail(e); } }}>重试</button></div>`}
-      ${!busy && rec.status !== "failed" && rec.notes_status === "failed" && html`<div class="status bad"><${Icon} of=${I.alert} /><span class="grow">${rec.error || "纪要没写成"}</span><button class="btn sm" onClick=${async () => { try { await Library.reprocess(id, "notes"); load(); } catch (e) { fail(e); } }}>重试</button></div>`}
+      ${!busy && rec.status !== "failed" && rec.notes_status === "failed" && html`<div class="status bad"><${Icon} of=${I.alert} /><span class="grow">${rec.error || "纪要生成失败"}</span><button class="btn sm" onClick=${async () => { try { await Library.reprocess(id, "notes"); load(); } catch (e) { fail(e); } }}>重试</button></div>`}
     </header>
     <div class="cols">
       <section>
         <div class="tabs" role="tablist">
           <button class=${"chip" + (left === "notes" ? " on" : "")} role="tab" aria-selected=${left === "notes"} onClick=${() => setLeft("notes")}>纪要</button>
           <button class=${"chip" + (left === "insights" ? " on" : "")} role="tab" aria-selected=${left === "insights"} onClick=${() => setLeft("insights")}>洞察${rec.insights.length ? html`<span class="count">${rec.insights.length}</span>` : ""}</button>
-          <button class=${"chip" + (left === "ask" ? " on" : "")} role="tab" aria-selected=${left === "ask"} onClick=${() => setLeft("ask")}>问问</button>
+          <button class=${"chip" + (left === "ask" ? " on" : "")} role="tab" aria-selected=${left === "ask"} onClick=${() => setLeft("ask")}>问答</button>
         </div>
         ${left === "notes" && html`<${NotesView} rec=${rec} seek=${seek} reload=${load} owner=${owner} />`}
         ${left === "insights" && html`<${Insights} rec=${rec} busy=${busyInsight} make=${makeInsight} reload=${load} />`}
@@ -528,7 +528,7 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
 
 function T({ t, seek, ghost, play }: { t?: number | null; seek: (t: number) => void; ghost?: boolean; play?: boolean }) {
   if (t == null) return null;
-  return html`<button type="button" class=${"t" + (ghost ? " ghost" : "") + (play ? " listen" : "")} title=${play ? "听当时怎么说的" : undefined}
+  return html`<button type="button" class=${"t" + (ghost ? " ghost" : "") + (play ? " listen" : "")} title=${play ? "播放原话" : undefined}
     onClick=${(e: MouseEvent) => { e.stopPropagation(); seek(t); }}>${play && html`<${Icon} of=${I.play} />`}${clock(t)}</button>`;
 }
 
@@ -537,7 +537,7 @@ async function dismissTodo(td: TodoRow, reload: () => void) {
   try {
     await Library.setTodo(td.id, "dismissed");
     reload();
-    toast("不算待办了", { action: { label: "撤销", fn: async () => { try { await Library.setTodo(td.id, td.status); reload(); } catch (e) { fail(e); } } } });
+    toast("已移出待办", { action: { label: "撤销", fn: async () => { try { await Library.setTodo(td.id, td.status); reload(); } catch (e) { fail(e); } } } });
   } catch (e) { fail(e); }
 }
 
@@ -545,16 +545,16 @@ function TodoLine({ td, owner, toggle, dismiss, time, open }: { td: TodoRow; own
   const done = td.status === "done";
   const due = dueLabel(td.due);
   const items: MenuItem[] = [
-    { label: done ? "标成没做完" : "标成做完了", icon: done ? I.open : I.done, run: () => toggle(td) },
-    ...(open ? [{ label: "听当时怎么说的", icon: I.play, run: open }] : []),
+    { label: done ? "标为未完成" : "标为已完成", icon: done ? I.open : I.done, run: () => toggle(td) },
+    ...(open ? [{ label: "播放原话", icon: I.play, run: open }] : []),
     { label: "复制", icon: I.copy, run: () => copyText(td.text) },
-    { label: "不是待办", icon: I.no, gap: true, run: () => dismiss(td) },
+    { label: "移出待办", icon: I.no, gap: true, run: () => dismiss(td) },
   ];
   return html`<div class=${"todo" + (done ? " done" : "")} onContextMenu=${(e: MouseEvent) => openContext(e, items)}>
     <button type="button" class=${"check" + (done ? " on" : "")} role="checkbox" aria-checked=${done ? "true" : "false"} aria-label=${td.text} onClick=${() => toggle(td)}>
       <${Icon} of=${done ? I.done : I.open} filled=${done} /></button>
     <div class="todo-main"><span class="txt selectable">${td.text.replace(/[。.]$/, "")}</span><span class="todo-meta">
-      ${td.owner && html`<span class=${"owner" + (td.owner === owner ? " me" : "")}><${Faces} names=${td.owner.split(/[、,，/]/).map((x) => x.trim()).filter((x) => x && x !== "未指定")} max=${3} />${td.owner}</span>`}${due.text && html`<span class="due" title=${due.said ? `会上说「${due.said}」` : ""}>${due.text}</span>`}${time}</span></div>
+      ${td.owner && html`<span class=${"owner" + (td.owner === owner ? " me" : "")}><${Faces} names=${td.owner.split(/[、,，/]/).map((x) => x.trim()).filter((x) => x && x !== "未指定")} max=${3} />${td.owner}</span>`}${due.text && html`<span class="due" title=${due.said ? `原话：「${due.said}」` : ""}>${due.text}</span>`}${time}</span></div>
   </div>`;
 }
 
@@ -564,10 +564,10 @@ function NotesView({ rec, seek, reload, owner }: { rec: Detail; seek: (t: number
   const llm = useLLM();
   if (!n) {
     if (rec.status === "queued" || rec.status === "processing") return html`<div class="empty sm"><${Icon} of=${I.loader} spin /></div>`;
-    if (rec.notes_status === "failed") return html`<div class="empty sm">纪要没写成</div>`;
+    if (rec.notes_status === "failed") return html`<div class="empty sm">纪要生成失败</div>`;
     if (!llm) return html`<${NoLLM} />`;
-    return html`<div class="empty sm"><span>还没有纪要</span>
-      ${rec.status === "ready" && html`<button class="btn" onClick=${async () => { try { await Library.reprocess(rec.id, "notes"); reload(); } catch (e) { fail(e); } }}>写纪要</button>`}</div>`;
+    return html`<div class="empty sm"><span>暂无纪要</span>
+      ${rec.status === "ready" && html`<button class="btn" onClick=${async () => { try { await Library.reprocess(rec.id, "notes"); reload(); } catch (e) { fail(e); } }}>生成纪要</button>`}</div>`;
   }
   const kind = baseKind(rec.kind) || n.kind || "meeting";
   const toggle = async (todo: TodoRow) => {
@@ -578,7 +578,7 @@ function NotesView({ rec, seek, reload, owner }: { rec: Detail; seek: (t: number
     let total = 0;
     try {
       for (const h of term.heard) total += (await Library.correct(rec.id, h, term.name, true)).lines;
-      toast(`改了 ${total} 处，已记进词表`);
+      toast(`已更正 ${total} 处，并加入词表`);
       reload();
     } catch (e) { fail(e); }
     setFixing("");
@@ -603,23 +603,23 @@ function NotesView({ rec, seek, reload, owner }: { rec: Detail; seek: (t: number
       <ul class="points">${n.questions.map((c) => html`<li>${c.text}<${T} t=${c.t} seek=${seek} ghost /></li>`)}</ul></section>`}
     ${n.terms?.length > 0 && html`<section class="sec"><h2 class="sec-h">术语和人名</h2><div class="terms">
       ${n.terms.map((tm) => html`<div class="term intent">
-        <b>${tm.name}</b>${tm.heard.length > 0 && html`<span class="term-heard">听成 ${tm.heard.join("、")}</span>`}${tm.note && html`<span class="dim">${tm.note}</span>`}
+        <b>${tm.name}</b>${tm.heard.length > 0 && html`<span class="term-heard">误识为 ${tm.heard.join("、")}</span>`}${tm.note && html`<span class="dim">${tm.note}</span>`}
         ${tm.heard.length > 0 && html`<button class=${"btn sm quiet reveal" + (fixing === tm.name ? " keep" : "")} disabled=${!!fixing} onClick=${() => fixTerm(tm)}>
-          ${fixing === tm.name && html`<${Icon} of=${I.loader} spin />`}改正原文</button>`}</div>`)}
+          ${fixing === tm.name && html`<${Icon} of=${I.loader} spin />`}更正原文</button>`}</div>`)}
     </div></section>`}
   </div>`;
 }
 
 function Insights({ rec, busy, make, reload }: { rec: Detail; busy: string; make: (k: string) => void; reload: () => void }) {
   const del = async (i: Insight) => {
-    if (!(await confirmBox(`删掉这条「${INSIGHT[i.kind] || i.kind}」？`, "删除", "", true))) return;
+    if (!(await confirmBox(`删除这条「${INSIGHT[i.kind] || i.kind}」？`, "删除", "", true))) return;
     try { await Library.deleteInsight(i.id); reload(); } catch (e) { fail(e); }
   };
   const copy = (i: Insight) => copyText(i.content.replace(/\[\[cite:[^\]]+\]\]/g, ""));
   // One of a kind is enough unless asked twice: a second click shows the one there is.
   const again = async (k: string, v: string) => {
     const had = rec.insights.find((i) => i.kind === k);
-    if (had && !(await confirmBox(`再写一份「${v}」？`, "再写", "已经有一份了"))) {
+    if (had && !(await confirmBox(`再生成一份「${v}」？`, "生成", "已有一份"))) {
       document.getElementById("insight-" + had.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
@@ -682,15 +682,15 @@ function AskOne({ rec }: { rec: Detail }) {
     setBusy(false);
   };
   const base = baseKind(rec.kind);
-  const sugg = base === "lecture" ? ["这节课最重要的三个概念是什么？", "老师布置了什么作业？", "哪些地方可能会考？"]
-    : base === "memo" ? ["我当时想做什么？", "帮我列出里面提到的点子"] : ["我答应了谁做什么？", "有哪些分歧没有结论？", "谁提出了最关键的意见？"];
+  const sugg = base === "lecture" ? ["本节课最重要的三个概念是什么？", "布置了哪些作业？", "哪些内容可能是考点？"]
+    : base === "memo" ? ["主要想法是什么？", "列出提到的所有想法"] : ["我承诺了哪些事项？", "哪些分歧尚无结论？", "最关键的意见由谁提出？"];
   if (!useLLM() && !msgs.length) return html`<${NoLLM} />`;
   return html`<div class="chat">
     ${!msgs.length && html`<div class="suggest">${sugg.map((s) => html`<button class="btn sm" onClick=${() => ask(s)}>${s}</button>`)}</div>`}
     ${msgs.map((m) => m.role === "user" ? html`<div class="msg-u selectable">${m.text}</div>`
       : html`<div class="msg-a"><div class="md selectable" dangerouslySetInnerHTML=${{ __html: md(m.text, m.refs, rec.id) }}></div></div>`)}
-    ${busy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在读录音</div>`}
-    <${Composer} value=${q} set=${setQ} busy=${busy} send=${() => ask()} placeholder="问这条录音" />
+    ${busy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在分析录音</div>`}
+    <${Composer} value=${q} set=${setQ} busy=${busy} send=${() => ask()} placeholder="针对此录音提问" />
   </div>`;
 }
 
@@ -835,12 +835,12 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
       const r = await Library.correct(rec.id, fix, word, learn);
       setFix(null);
       setSel(null);
-      toast(`改了 ${r.lines} 处${learn ? "，记进了词表" : ""}`, { action: { label: "撤销", fn: async () => { await Library.undo(rec.id, r.id); reload(); } } });
+      toast(`已更正 ${r.lines} 处${learn ? "，并加入词表" : ""}`, { action: { label: "撤销", fn: async () => { await Library.undo(rec.id, r.id); reload(); } } });
       reload();
     } catch (e) { fail(e); }
   };
   const addWord = async (text: string) => {
-    try { await Library.addVocab(text); toast(`「${trunc(text, 10)}」记进了词表`, { action: { label: "去词表", fn: () => nav("#/settings?tab=words") } }); } catch (e) { fail(e); }
+    try { await Library.addVocab(text); toast(`「${trunc(text, 10)}」已加入词表`, { action: { label: "查看词表", fn: () => nav("#/settings?tab=words") } }); } catch (e) { fail(e); }
   };
   // Voices that don't fit the row wait behind a "+N" chip: the row stays one
   // line, level with the tabs across from it.
@@ -877,12 +877,12 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
     const v = s.voice;
     const others = rec.speakers.filter((o) => o.speaker !== s.speaker);
     const items: MenuItem[] = [{ label: "改名…", icon: I.rename, run: () => openWho(s, el) }];
-    if (s.name !== owner) items.push({ label: "是我", icon: I.person, run: () => renameSpeaker(rec, s, owner, reload) });
-    if (v && !v.accepted && v.best && v.best !== v.rejected && v.best !== s.name) items.push({ label: `是 ${v.best}`, icon: I.yes, run: () => confirmVoice(rec, s, v.best, reload) });
+    if (s.name !== owner) items.push({ label: "设为我", icon: I.person, run: () => renameSpeaker(rec, s, owner, reload) });
+    if (v && !v.accepted && v.best && v.best !== v.rejected && v.best !== s.name) items.push({ label: `确认为 ${v.best}`, icon: I.yes, run: () => confirmVoice(rec, s, v.best, reload) });
     if (v?.accepted) items.push({ label: `不是 ${s.name}`, icon: I.no, run: () => rejectVoice(rec, s, reload) });
     if (s.named && !nobody(s.name)) {
-      items.push({ label: s.has_voiceprint ? "加到 TA 的声纹" : "记住声音", icon: I.newVoice, run: () => rememberVoice(rec, s, s.name, reload) });
-    } else items.push({ label: "记住声音…", icon: I.newVoice, run: () => setRemember(s) });
+      items.push({ label: s.has_voiceprint ? "添加到声纹" : "录入声纹", icon: I.newVoice, run: () => rememberVoice(rec, s, s.name, reload) });
+    } else items.push({ label: "录入声纹…", icon: I.newVoice, run: () => setRemember(s) });
     if (others.length) items.push({ label: "合并到", icon: I.merge, items: others.map((o) => ({ label: o.name, run: () => renameSpeaker(rec, s, o.name, reload) })) });
     if (s.named && !nobody(s.name)) items.push({ label: `${s.name} 的声纹页`, icon: I.voices, gap: true, run: () => nav(personHash(s.name)) });
     return items;
@@ -891,8 +891,8 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
     const text = selected();
     if (text) {
       const extra: MenuItem[] = [];
-      if (text.length <= 24 && !text.includes("\n")) extra.push({ label: "改错字…", icon: I.rename, run: () => setFix(text) });
-      if (text.length <= 40 && !text.includes("\n")) extra.push({ label: "加进词表", icon: I.words, run: () => addWord(text) });
+      if (text.length <= 24 && !text.includes("\n")) extra.push({ label: "更正文字…", icon: I.rename, run: () => setFix(text) });
+      if (text.length <= 40 && !text.includes("\n")) extra.push({ label: "添加到词表", icon: I.words, run: () => addWord(text) });
       openContext(e, selectionItems(text, extra));
       return;
     }
@@ -901,8 +901,8 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
     const line = ln ? rec.lines.find((l) => l.idx === +ln.dataset.idx!) : undefined;
     const block = blk ? blocks[+blk.dataset.b!] : undefined;
     const items: MenuItem[] = [];
-    if (line) items.push({ label: "从这里播放", icon: I.play, run: () => seek(line.start) }, { label: "复制这句", icon: I.copy, run: () => copyText(line.text) });
-    if (block) items.push({ label: "复制这段", icon: I.copy, run: () => copyText(block.lines.map((l) => l.text).join("")) });
+    if (line) items.push({ label: "从此处播放", icon: I.play, run: () => seek(line.start) }, { label: "复制本句", icon: I.copy, run: () => copyText(line.text) });
+    if (block) items.push({ label: "复制本段", icon: I.copy, run: () => copyText(block.lines.map((l) => l.text).join("")) });
     openContext(e, items);
   };
   return html`<section class="tr-col intent">
@@ -910,26 +910,26 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
       ${voices && html`<div class="whos" ref=${whos}>${rec.speakers.map((s) => html`<button class=${"chip who" + (who?.s.speaker === s.speaker ? " on" : "")} aria-haspopup="dialog"
           onClick=${(e: MouseEvent) => openWho(s, e.currentTarget as HTMLElement)}
           onContextMenu=${(e: MouseEvent) => openContext(e, speakerItems(s, e.currentTarget as HTMLElement))}
-          title=${`说了 ${minutes(s.seconds)}` + (s.voice?.accepted ? " · 按声纹认出" : "")}>
+          title=${`发言 ${minutes(s.seconds)}` + (s.voice?.accepted ? " · 由声纹识别" : "")}>
           <${Avatar} name=${s.name} size=${20} talk />${s.name}</button>`)}</div>
         ${hiddenWho > 0 && html`<button class=${"chip" + (moreWho ? " on" : "")} aria-haspopup="menu" aria-expanded=${moreWho ? "true" : "false"}
           title="其他说话人" onClick=${(e: MouseEvent) => setMoreWho(moreWho ? null : e.currentTarget as HTMLElement)}>+${hiddenWho}</button>`}
         ${moreWho && html`<${Menu} anchor=${moreWho} align="start" onClose=${() => setMoreWho(null)}
           items=${rec.speakers.slice(-hiddenWho).map((s): MenuItem => ({ label: s.name, note: minutes(s.seconds), run: () => openWho(s, moreWho) }))} />`}`}
       <div class=${"find reveal" + (find || near || finding ? " keep" : "") + (find || finding ? " open" : "")}>
-        <label class="find-box" title="在原文里找（⌘F）"><${Icon} of=${I.search} />
-          <input class="input" ref=${findInput} placeholder="在原文里找" aria-label="在原文里找" value=${find} onInput=${(e: Event) => setFind(value(e))}
+        <label class="find-box" title="在原文中查找（⌘F）"><${Icon} of=${I.search} />
+          <input class="input" ref=${findInput} placeholder="在原文中查找" aria-label="在原文中查找" value=${find} onInput=${(e: Event) => setFind(value(e))}
             onFocus=${() => setFinding(true)} onBlur=${() => setFinding(false)}
             onKeyDown=${(e: KeyboardEvent) => { if (e.key === "Enter") step(e.shiftKey ? -1 : 1); if (e.key === "Escape") { setFind(""); (e.target as HTMLInputElement).blur(); } }} /></label>
         ${hits && html`<span class="count">${hits.length ? `${hitAt + 1}/${hits.length}` : "0"}</span>
           <button class="ibtn" aria-label="上一处" onClick=${() => step(-1)}><${Icon} of=${I.up} /></button>
           <button class="ibtn" aria-label="下一处" onClick=${() => step(1)}><${Icon} of=${I.down} /></button>`}
-        ${find && html`<button class="ibtn" aria-label="不找了" title="不找了（esc）" onClick=${() => { setFind(""); setFinding(false); }}><${Icon} of=${I.close} /></button>`}
+        ${find && html`<button class="ibtn" aria-label="关闭查找" title="关闭查找（esc）" onClick=${() => { setFind(""); setFinding(false); }}><${Icon} of=${I.close} /></button>`}
       </div>
       ${who && html`<${SpeakerPop} rec=${rec} who=${who} owner=${owner} close=${() => setWho(null)} reload=${reload} remember=${() => { setRemember(who.s); setWho(null); }} seek=${seek} />`}
     </div>
     <div class="tr selectable" ref=${box} onMouseUp=${onMouseUp} onWheel=${onWheel} onContextMenu=${onContext}>
-      ${!rec.lines.length && html`<div class="empty sm">${rec.status === "ready" ? "没有原文" : html`<${Icon} of=${I.loader} spin />`}</div>`}
+      ${!rec.lines.length && html`<div class="empty sm">${rec.status === "ready" ? "暂无原文" : html`<${Icon} of=${I.loader} spin />`}</div>`}
       ${blocks.map((b, bi) => html`<div class="blk" data-b=${bi}>
         <div class="blk-h">${voices && b.speaker >= 0 && html`<${Avatar} name=${b.who} size=${24} />`}${voices && html`<span class="blk-who">${b.who || "未识别"}</span>`}<span class="tt">${clock(b.start)}</span></div>
         <p class="blk-p">${b.lines.map((l) => {
@@ -940,7 +940,7 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
         })}</p>
       </div>`)}
       ${sel && html`<div class="selfix" style=${`left:${Math.max(0, sel.x)}px;top:${sel.y}px`}>
-        <button class="btn sm" onMouseDown=${(e: MouseEvent) => e.preventDefault()} onClick=${() => setFix(sel.text)}>改错字</button></div>`}
+        <button class="btn sm" onMouseDown=${(e: MouseEvent) => e.preventDefault()} onClick=${() => setFix(sel.text)}>更正文字</button></div>`}
     </div>
     ${fix && html`<${FixModal} heard=${fix} close=${() => { setFix(null); setSel(null); }} apply=${doFix} />`}
     ${remember && html`<${NameVoice} s=${remember} close=${() => setRemember(null)} apply=${(name: string) => { setRemember(null); rememberVoice(rec, remember, name, reload); }} />`}
@@ -950,10 +950,10 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
 function FixModal({ heard, close, apply }: { heard: string; close: () => void; apply: (w: string, learn: boolean) => void }) {
   const [word, setWord] = useState("");
   const [learn, setLearn] = useState(true);
-  return html`<${Modal} title=${`把「${trunc(heard, 12)}」改成`} onClose=${close}>
+  return html`<${Modal} title=${`将「${trunc(heard, 12)}」更正为`} onClose=${close}>
     <input class="input" autofocus value=${word} aria-label="正确写法" onInput=${(e: Event) => setWord(value(e))} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && word.trim() && apply(word.trim(), learn)} />
-    <label class="toggle-row" title="以后自动改"><input type="checkbox" class="toggle" checked=${learn} onChange=${(e: Event) => setLearn((e.target as HTMLInputElement).checked)} />记进词表</label>
-    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!word.trim()} onClick=${() => apply(word.trim(), learn)}>全部改正</button></div>
+    <label class="toggle-row" title="今后自动更正"><input type="checkbox" class="toggle" checked=${learn} onChange=${(e: Event) => setLearn((e.target as HTMLInputElement).checked)} />加入词表</label>
+    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!word.trim()} onClick=${() => apply(word.trim(), learn)}>全部更正</button></div>
   </${Modal}>`;
 }
 
@@ -961,18 +961,18 @@ function FixModal({ heard, close, apply }: { heard: string; close: () => void; a
 function NameVoice({ s, close, apply }: { s: SpeakerInfo; close: () => void; apply: (name: string) => void }) {
   const all = usePeople();
   const [name, setName] = useState("");
-  return html`<${Modal} title=${`${s.name} 是谁`} onClose=${close}>
+  return html`<${Modal} title=${`为「${s.name}」录入声纹`} onClose=${close}>
     <input class="input" autofocus placeholder="名字" aria-label="名字" list="voice-names" value=${name} onInput=${(e: Event) => setName(value(e))}
       onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && !e.isComposing && name.trim() && apply(name.trim())} />
     <datalist id="voice-names">${[...all.keys()].map((n) => html`<option value=${n} />`)}</datalist>
-    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!name.trim()} onClick=${() => apply(name.trim())}>记住声音</button></div>
+    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!name.trim()} onClick=${() => apply(name.trim())}>录入声纹</button></div>
   </${Modal}>`;
 }
 
 async function renameSpeaker(rec: Detail, s: SpeakerInfo, name: string, reload: () => void) {
   try {
     const r = await Library.renameSpeaker(rec.id, s.speaker, name);
-    toast(!r.merged ? `改成了「${name}」` : nobody(name) && !nobody(s.name) ? `「${name}」并进了「${s.name}」` : `已合并到「${name}」`);
+    toast(!r.merged ? `已改为「${name}」` : nobody(name) && !nobody(s.name) ? `「${name}」已合并到「${s.name}」` : `已合并到「${name}」`);
     reload();
     loadPeople();
   } catch (e) { fail(e); }
@@ -980,17 +980,17 @@ async function renameSpeaker(rec: Detail, s: SpeakerInfo, name: string, reload: 
 async function confirmVoice(rec: Detail, s: SpeakerInfo, name: string, reload: () => void) {
   try {
     const r = await Library.confirmVoice(rec.id, s.speaker, name);
-    toast(r.voice ? `改成了「${name}」，声纹也加上了` : `改成了「${name}」`);
+    toast(r.voice ? `已改为「${name}」，并更新声纹` : `已改为「${name}」`);
     reload();
   } catch (e) { fail(e); }
 }
 async function rejectVoice(rec: Detail, s: SpeakerInfo, reload: () => void) {
-  try { await Library.rejectVoice(rec.id, s.speaker); toast(`这段不再算作「${s.name}」`); reload(); } catch (e) { fail(e); }
+  try { await Library.rejectVoice(rec.id, s.speaker); toast(`已取消识别为「${s.name}」`); reload(); } catch (e) { fail(e); }
 }
 async function rememberVoice(rec: Detail, s: SpeakerInfo, name: string, reload: () => void) {
   try {
     const r = await Library.rememberVoice(rec.id, s.speaker, name);
-    if (r.voice) { toast(r.created ? `记住了「${name}」的声音` : `给「${name}」加了 ${seconds(r.seconds)}声音`); reload(); }
+    if (r.voice) { toast(r.created ? `已录入「${name}」的声纹` : `已为「${name}」添加 ${seconds(r.seconds)}声音样本`); reload(); }
   } catch (e) { fail(e); }
 }
 
@@ -1014,28 +1014,28 @@ function SpeakerPop({ rec, who, owner, close, reload, remember, seek }: {
   const sample = useMemo(() => rec.lines.filter((l) => l.speaker === s.speaker).sort((a, b) => (b.end - b.start) - (a.end - a.start))[0], [rec.lines, s.speaker]);
   const merge = (o: SpeakerInfo) => run("merge", () => renameSpeaker(rec, s, o.name, reload));
   return html`<div class="pop" ref=${pop} role="dialog" aria-label=${s.name} style=${`left:${who.x}px;top:${who.y}px`}>
-    <div class="pop-h"><${Avatar} name=${s.name} size=${40} talk /><span class="grow"><b>${s.name}</b><span class="dim">说了 ${minutes(s.seconds)}</span></span>
-      ${sample && rec.has_audio && html`<button class="ibtn" aria-label="听一听" title="听一听" onClick=${() => seek(sample.start, true, Math.min(sample.end, sample.start + 12))}><${Icon} of=${I.play} /></button>`}
+    <div class="pop-h"><${Avatar} name=${s.name} size=${40} talk /><span class="grow"><b>${s.name}</b><span class="dim">发言 ${minutes(s.seconds)}</span></span>
+      ${sample && rec.has_audio && html`<button class="ibtn" aria-label="试听" title="试听" onClick=${() => seek(sample.start, true, Math.min(sample.end, sample.start + 12))}><${Icon} of=${I.play} /></button>`}
       <button class="ibtn" aria-label="关闭" onClick=${close}><${Icon} of=${I.close} /></button></div>
-    ${v?.accepted && html`<div class="pop-row"><span class="grow dim" title=${`相似度 ${score(v.score)}`}>按声纹认出</span>
-      <button class="btn sm quiet" disabled=${!!busy} onClick=${() => run("no", () => rejectVoice(rec, s, reload))}><${Icon} of=${I.no} />不是 TA</button></div>`}
+    ${v?.accepted && html`<div class="pop-row"><span class="grow dim" title=${`相似度 ${score(v.score)}`}>由声纹识别</span>
+      <button class="btn sm quiet" disabled=${!!busy} onClick=${() => run("no", () => rejectVoice(rec, s, reload))}><${Icon} of=${I.no} />识别有误</button></div>`}
     ${suggest && html`<div class="pop-row"><${Avatar} name=${suggest.best} size=${24} /><span class="grow" title=${`相似度 ${score(suggest.score)}`}>可能是 <b>${suggest.best}</b></span>
       <button class="btn sm" disabled=${!!busy} onClick=${() => run("yes", () => confirmVoice(rec, s, suggest.best, reload))}>
-        ${busy === "yes" ? html`<${Icon} of=${I.loader} spin />` : html`<${Icon} of=${I.yes} />`}是 TA</button></div>`}
+        ${busy === "yes" ? html`<${Icon} of=${I.loader} spin />` : html`<${Icon} of=${I.yes} />`}确认</button></div>`}
     <input class="input" list="ppl" placeholder="名字" aria-label="名字" value=${name} onInput=${(e: Event) => setName(value(e))}
       onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && name.trim() && run("rename", () => renameSpeaker(rec, s, name.trim(), reload))} />
     <datalist id="ppl">${[...new Set([owner, ...people])].map((p) => html`<option value=${p} />`)}</datalist>
     <div class="row wrap">
-      <button class="btn sm primary" disabled=${!!busy || !name.trim() || name.trim() === s.name} onClick=${() => run("rename", () => renameSpeaker(rec, s, name.trim(), reload))}>${named ? "改名" : "起名"}</button>
-      ${s.name !== owner && html`<button class="btn sm" disabled=${!!busy} onClick=${() => run("me", () => renameSpeaker(rec, s, owner, reload))}>是我</button>`}
-      ${named && html`<button class="btn sm" disabled=${!!busy} title=${s.has_voiceprint ? "以后认得更准" : "以后能认出 TA"}
+      <button class="btn sm primary" disabled=${!!busy || !name.trim() || name.trim() === s.name} onClick=${() => run("rename", () => renameSpeaker(rec, s, name.trim(), reload))}>${named ? "改名" : "命名"}</button>
+      ${s.name !== owner && html`<button class="btn sm" disabled=${!!busy} onClick=${() => run("me", () => renameSpeaker(rec, s, owner, reload))}>设为我</button>`}
+      ${named && html`<button class="btn sm" disabled=${!!busy} title=${s.has_voiceprint ? "提高识别准确率" : "今后自动识别此人"}
         onClick=${() => run("voice", () => rememberVoice(rec, s, s.name, reload))}>
-        ${busy === "voice" ? html`<${Icon} of=${I.loader} spin />` : html`<${Icon} of=${I.newVoice} />`}${s.has_voiceprint ? "再加一段声音" : "记住声音"}</button>`}
-      ${!named && html`<button class="btn sm" disabled=${!!busy} onClick=${remember}><${Icon} of=${I.newVoice} />记住声音…</button>`}
+        ${busy === "voice" ? html`<${Icon} of=${I.loader} spin />` : html`<${Icon} of=${I.newVoice} />`}${s.has_voiceprint ? "添加声音样本" : "录入声纹"}</button>`}
+      ${!named && html`<button class="btn sm" disabled=${!!busy} onClick=${remember}><${Icon} of=${I.newVoice} />录入声纹…</button>`}
     </div>
-    ${others.length === 1 && html`<div class="row wrap"><button class="btn sm quiet" disabled=${!!busy} onClick=${() => merge(others[0]!)}>和 ${others[0]!.name} 是同一个人</button></div>`}
+    ${others.length === 1 && html`<div class="row wrap"><button class="btn sm quiet" disabled=${!!busy} onClick=${() => merge(others[0]!)}>合并到 ${others[0]!.name}</button></div>`}
     ${others.length > 1 && html`<div class="row wrap"><button class="btn sm quiet" disabled=${!!busy} aria-haspopup="menu" aria-expanded=${mergeAt ? "true" : "false"}
-      onClick=${(e: MouseEvent) => setMergeAt(mergeAt ? null : e.currentTarget as HTMLElement)}>和谁是同一个人<${Icon} of=${I.down} /></button></div>
+      onClick=${(e: MouseEvent) => setMergeAt(mergeAt ? null : e.currentTarget as HTMLElement)}>合并到其他说话人<${Icon} of=${I.down} /></button></div>
       ${mergeAt && html`<${Menu} anchor=${mergeAt} align="start" onClose=${() => setMergeAt(null)} items=${others.map((o): MenuItem => ({ label: o.name, note: minutes(o.seconds), run: () => merge(o) }))} />`}`}
     ${named && html`<button class="pop-link" onClick=${() => { close(); nav(personHash(s.name)); }}>${s.name} 的声纹页<${Icon} of=${I.sub} /></button>`}
   </div>`;
@@ -1154,11 +1154,11 @@ function SearchPage({ q }: { q: string }) {
   return html`<div class="page narrow">
     <button class="back" onClick=${back}><${Icon} of=${I.back} />${backLabel("录音")}</button>
     <${SearchBox} initial=${q} />
-    ${nothing && html`<div class="empty">没找到「${trunc(q, 20)}」</div>`}
+    ${nothing && html`<div class="empty">未找到「${trunc(q, 20)}」</div>`}
     ${(aiBusy || (!!aiRes && (aiFound > 0 || found > 0))) && html`<section class="sec">
-      <h2 class="sec-h">AI 找到${aiRes && html`<span class="n">${aiFound}</span>`}</h2>
-      ${aiBusy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在找</div>`}
-      ${aiRes && !aiFound && html`<p class="dim">没有别的了</p>`}
+      <h2 class="sec-h">AI 结果${aiRes && html`<span class="n">${aiFound}</span>`}</h2>
+      ${aiBusy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在查找</div>`}
+      ${aiRes && !aiFound && html`<p class="dim">无其他结果</p>`}
       ${aiRes?.recordings.map((r) => html`<div class="hit-rec">
         <div class="hit-head">${title(r.id, r.title)}<span class="dim">${longDate(r.recorded_at)}</span></div>
         ${r.why && html`<p class="hit-why">${r.why}</p>`}
@@ -1167,7 +1167,7 @@ function SearchPage({ q }: { q: string }) {
     </section>`}
     ${res === null ? (q ? html`<div class="empty"><${Icon} of=${I.loader} spin /></div>` : "") : found > 0 && html`<section class="sec">
       <div class="sec-row"><h2 class="sec-h">含「${trunc(q, 12)}」<span class="n">${found} 条录音</span></h2>
-        ${llm && !aiRes && !aiBusy && html`<button class="btn sm" onClick=${runAI}><${Icon} of=${I.ai} />让 AI 找</button>`}</div>
+        ${llm && !aiRes && !aiBusy && html`<button class="btn sm" onClick=${runAI}><${Icon} of=${I.ai} />AI 查找</button>`}</div>
       ${res.recordings.map((r) => html`<div class="hit-rec">
         <div class="hit-head">${title(r.id, r.title)}<span class="dim">${shortDate(r.recorded_at)} · ${r.total} 处</span></div>
         ${r.notes.slice(0, 3).map((nh) => html`<${HitRow} to=${`#/r/${r.id}${nh.t != null ? "@" + Math.floor(nh.t) : ""}`} lead=${html`<${Icon} of=${I.note} label="纪要" />`} text=${marked(nh.text, nh.spans, soundClass(nh.match))} />`)}
@@ -1194,13 +1194,13 @@ let askLibrary: Msg[] = [];
 function askIdeas(recs: Brief[], owner: string): string[] {
   const ready = recs.filter((r) => r.status === "ready").sort((a, b) => (b.recorded_at || "").localeCompare(a.recorded_at || ""));
   if (!ready.length) return [];
-  const out = ["最近一周我答应了别人什么？"];
-  if (ready[0]!.title) out.push(`「${trunc(ready[0]!.title, 14)}」定了什么？`);
+  const out = ["最近一周我承诺了哪些事项？"];
+  if (ready[0]!.title) out.push(`「${trunc(ready[0]!.title, 14)}」有哪些结论？`);
   const seen = new Map<string, number>();
   for (const r of ready) for (const p of r.people) if (p !== owner) seen.set(p, (seen.get(p) || 0) + 1);
   const top = [...seen].sort((a, b) => b[1] - a[1])[0]?.[0];
-  if (top) out.push(`${top}${/[A-Za-z0-9]$/.test(top) ? " " : ""}最近在忙什么？`);
-  if (ready.length >= 3) out.push("哪些问题讨论了好几次还没解决？");
+  if (top) out.push(`${top}${/[A-Za-z0-9]$/.test(top) ? " " : ""}近期负责哪些事项？`);
+  if (ready.length >= 3) out.push("哪些问题多次讨论仍未解决？");
   return out;
 }
 
@@ -1226,19 +1226,19 @@ function AskPage() {
   const [recs, setRecs] = useState<Brief[] | null>(null);
   useEffect(() => { Library.recordings("", "", "").then(setRecs).catch(() => setRecs([])); }, []);
   const sugg = useMemo(() => askIdeas(recs || [], status?.owner || ""), [recs, status?.owner]);
-  if (!useLLM() && !msgs.length) return html`<div class="page narrow"><header class="head"><h1>问问</h1></header><${NoLLM} /></div>`;
+  if (!useLLM() && !msgs.length) return html`<div class="page narrow"><header class="head"><h1>问答</h1></header><${NoLLM} /></div>`;
   return html`<div class="page narrow">
-    <header class="head"><h1>问问</h1>${msgs.length > 0 && html`<button class="btn sm quiet" onClick=${() => setMsgs(() => [])}>新的对话</button>`}</header>
+    <header class="head"><h1>问答</h1>${msgs.length > 0 && html`<button class="btn sm quiet" onClick=${() => setMsgs(() => [])}>新对话</button>`}</header>
     <div class="chat">
       ${!msgs.length && recs !== null && (sugg.length ? html`<div class="suggest">${sugg.map((s) => html`<button class="btn sm" onClick=${() => ask(s)}>${s}</button>`)}</div>`
-        : html`<div class="empty"><b class="empty-h">还没有录音</b><span>导入以后就能问</span></div>`)}
+        : html`<div class="empty"><b class="empty-h">暂无录音</b><span>导入录音后即可提问</span></div>`)}
       ${msgs.map((m) => m.role === "user" ? html`<div class="msg-u selectable">${m.text}</div>` : html`<div class="msg-a">
         <div class="md selectable" dangerouslySetInnerHTML=${{ __html: md(m.text, m.refs) }}></div>
         ${(m.recs?.length || 0) > 0 && html`<${Sources} recs=${m.recs!} />`}
       </div>`)}
-      ${busy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在找</div>`}
+      ${busy && html`<div class="busy"><${Icon} of=${I.loader} spin />正在查找</div>`}
     </div>
-    <div class="dock"><${Composer} value=${q} set=${setQ} busy=${busy} send=${() => ask()} placeholder="问整个录音库" /></div>
+    <div class="dock"><${Composer} value=${q} set=${setQ} busy=${busy} send=${() => ask()} placeholder="向录音库提问" /></div>
   </div>`;
 }
 
@@ -1288,12 +1288,12 @@ function TodosPage() {
         ${ownerMenu && html`<${Menu} anchor=${ownerMenu} align="start" items=${ownerItems} onClose=${() => setOwnerMenu(null)} />`}`}
     </div>
     ${rows === null ? html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`
-      : !shown.length ? html`<div class="empty">${status && !status.todos_all ? "还没有待办" : tab === "open" ? "都做完了" : tab === "done" ? "还没有做完的" : "没有待办"}</div>`
+      : !shown.length ? html`<div class="empty">${status && !status.todos_all ? "暂无待办" : tab === "open" ? "全部已完成" : tab === "done" ? "暂无已完成事项" : "暂无待办"}</div>`
       : groups.map((g) => html`<section class="todo-group">
         <div class="group-h"><button class="group-title" onClick=${() => nav("#/r/" + g.rec_id)}>${g.title}</button><span class="dim">${shortDate(g.recorded_at)}</span></div>
         ${g.items.map((t) => html`<${TodoLine} td=${t} owner=${owner} toggle=${toggle} dismiss=${(x: TodoRow) => dismissTodo(x, load)}
           open=${t.t != null ? () => nav(`#/r/${t.rec_id}@${Math.floor(t.t!)}`) : undefined}
-          time=${t.t != null && html`<span class="t ghost listen" role="link" tabIndex=${0} title="听当时怎么说的" data-go=${`#/r/${t.rec_id}@${Math.floor(t.t)}`}><${Icon} of=${I.play} />${clock(t.t)}</span>`} />`)}
+          time=${t.t != null && html`<span class="t ghost listen" role="link" tabIndex=${0} title="播放原话" data-go=${`#/r/${t.rec_id}@${Math.floor(t.t)}`}><${Icon} of=${I.play} />${clock(t.t)}</span>`} />`)}
       </section>`)}
   </div>`;
 }

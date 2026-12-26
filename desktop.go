@@ -228,12 +228,12 @@ func notifyReady(rec *core.Recording) {
 	if rec == nil || !mygo.NotificationsSupported() {
 		return
 	}
-	title, body := "纪要写好了", rec.Title
+	title, body := "纪要已生成", rec.Title
 	switch rec.NotesStatus {
 	case "failed":
-		title, body = "纪要没写成", rec.Title+"："+rec.Error
+		title, body = "纪要生成失败", rec.Title+"："+rec.Error
 	case "none":
-		title = "转写好了"
+		title = "转写完成"
 	}
 	if rec.Status == "failed" {
 		title, body = "处理失败", rec.Title+"："+rec.Error
@@ -292,7 +292,7 @@ func buildMenu() *mygo.Menu {
 		{Role: mygo.RoleEditMenu},
 		{Label: "前往", Submenu: []*mygo.MenuItem{
 			{Label: "录音", Accelerator: "CmdOrCtrl+1", Click: go_("#/")},
-			{Label: "问问", Accelerator: "CmdOrCtrl+2", Click: go_("#/ask")},
+			{Label: "问答", Accelerator: "CmdOrCtrl+2", Click: go_("#/ask")},
 			{Label: "待办", Accelerator: "CmdOrCtrl+3", Click: go_("#/todos")},
 			{Label: "声纹", Accelerator: "CmdOrCtrl+4", Click: go_("#/voices")},
 			mygo.Separator(),

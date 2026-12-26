@@ -156,7 +156,7 @@ func PersonInfo(name string) (PersonDetail, error) {
 		}
 	}
 	if me == nil {
-		return PersonDetail{}, fmt.Errorf("没有「%s」这个人", name)
+		return PersonDetail{}, fmt.Errorf("未找到「%s」", name)
 	}
 	out := PersonDetail{Person: *me, Recs: []PersonRec{}}
 	owner := LoadSettings().OwnerName
@@ -192,10 +192,10 @@ func PersonInfo(name string) (PersonDetail, error) {
 func SetAvatar(name, avatar string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return errors.New("要有名字")
+		return errors.New("请填写名字")
 	}
 	if avatar != "" && !json.Valid([]byte(avatar)) {
-		return errors.New("头像的格式不对")
+		return errors.New("头像格式无效")
 	}
 	old := ""
 	if row, _ := DB.Q1("SELECT avatar FROM people WHERE name=?", name); row != nil {
@@ -239,7 +239,7 @@ func SaveAvatarPhoto(src string) (string, error) {
 	out, err := exec.Command("sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "512", src,
 		"--out", filepath.Join(AvatarsDir(), name)).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("读不了这张图：%s", truncate(string(out), 200))
+		return "", fmt.Errorf("无法读取图片：%s", truncate(string(out), 200))
 	}
 	return name, nil
 }

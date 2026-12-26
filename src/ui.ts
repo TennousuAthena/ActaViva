@@ -83,7 +83,7 @@ export function overall(stage: string, progress: number) {
 export const value = (e: Event) => (e.target as HTMLInputElement).value;
 export const score = (x: number) => (x || 0).toFixed(2);
 /** How alike two voices are, in words; the number itself goes in tooltips. */
-export const likeness = (x: number) => (x >= 0.7 ? "很像" : x >= 0.5 ? "有点像" : "不太像");
+export const likeness = (x: number) => (x >= 0.7 ? "高度相似" : x >= 0.5 ? "较为相似" : "相似度较低");
 
 export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number) {
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -139,7 +139,7 @@ export function marked(text: string, spans: number[][] | undefined, cls = "") {
   let at = 0;
   for (const [a, b] of spans as [number, number][]) {
     if (a > at) out.push(text.slice(at, a));
-    out.push(html`<mark class=${cls} title=${cls.includes("sound") ? "同音或听错的写法" : undefined}>${text.slice(a, b)}</mark>`);
+    out.push(html`<mark class=${cls} title=${cls.includes("sound") ? "同音或误识写法" : undefined}>${text.slice(a, b)}</mark>`);
     at = b;
   }
   if (at < text.length) out.push(text.slice(at));
@@ -271,7 +271,7 @@ export function back() {
 /** The scroll to put back after back(), once. */
 export function takeRestore() { const r = restore; restore = null; return r; }
 
-const pageNames: Record<string, string> = { library: "录音", search: "搜索", ask: "问问", todos: "待办", voices: "声纹", settings: "设置", rec: "返回" };
+const pageNames: Record<string, string> = { library: "录音", search: "搜索", ask: "问答", todos: "待办", voices: "声纹", settings: "设置", rec: "返回" };
 /** The name of where back() goes. */
 export function backLabel(fallback = "录音") {
   const prev = stack[stack.length - 1];
@@ -311,14 +311,14 @@ export function ContextHost() {
   return html`<${Menu} key=${c.x + ":" + c.y} at=${{ x: c.x, y: c.y }} items=${c.items} onClose=${() => ctx.set(null)} />`;
 }
 
-export const copyText = (text: string, done = "复制好了") =>
+export const copyText = (text: string, done = "已复制") =>
   navigator.clipboard.writeText(text).then(() => toast(done), fail);
 
 /** What a right-click on selected text offers. */
 export function selectionItems(text: string, extra: MenuItem[] = []): MenuItem[] {
   return [
     { label: "复制", icon: I.copy, run: () => copyText(text) },
-    { label: `在录音库里搜「${trunc(text, 8)}」`, icon: I.search, run: () => nav(`#/search?q=${encodeURIComponent(text)}`) },
+    { label: `在录音库中搜索「${trunc(text, 8)}」`, icon: I.search, run: () => nav(`#/search?q=${encodeURIComponent(text)}`) },
     ...extra,
   ];
 }
@@ -344,4 +344,4 @@ export const kindName = (id: string) => kindList().find((k) => k.id === id)?.nam
 export const baseKind = (id: string) => kindList().find((k) => k.id === id)?.base || "";
 export const BASES: [string, string][] = [["meeting", "会议"], ["lecture", "课堂"], ["memo", "速记"], ["call", "通话"], ["interview", "访谈"], ["media", "视频/播客"], ["other", "其他"]];
 /** How a kind's notes are written, as a choice reads: 按会议写 … 通用写法. */
-export const baseLabel = (b: string) => (b === "other" ? "通用写法" : b === "media" ? "按视频写" : `按${BASES.find(([x]) => x === b)?.[1] || "会议"}写`);
+export const baseLabel = (b: string) => (b === "other" ? "通用格式" : b === "media" ? "视频格式" : `${BASES.find(([x]) => x === b)?.[1] || "会议"}格式`);

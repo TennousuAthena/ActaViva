@@ -88,7 +88,7 @@ func RenameSpeaker(id string, speaker int, name string) (RenameResult, error) {
 	}
 	rec := GetRec(id)
 	if rec == nil {
-		return RenameResult{}, fmt.Errorf("没有这条录音")
+		return RenameResult{}, fmt.Errorf("录音不存在")
 	}
 	owner := LoadSettings().OwnerName
 	speakers := map[string]string{}
@@ -163,11 +163,11 @@ func Correct(id, heard, word string, learn bool) (CorrectResult, error) {
 func correct(id, heard, word, source string) (CorrectResult, error) {
 	heard, word = strings.TrimSpace(heard), strings.TrimSpace(word)
 	if heard == "" || word == "" || heard == word {
-		return CorrectResult{}, fmt.Errorf("两个词不能空，也不能一样")
+		return CorrectResult{}, fmt.Errorf("两个词不能为空或相同")
 	}
 	rec := GetRec(id)
 	if rec == nil {
-		return CorrectResult{}, fmt.Errorf("没有这条录音")
+		return CorrectResult{}, fmt.Errorf("录音不存在")
 	}
 	changes := [][2]any{}
 	for _, l := range GetLines(id) {
@@ -211,7 +211,7 @@ func Undo(id string, correctionID int64) (int, error) {
 		return 0, err
 	}
 	if row == nil {
-		return 0, fmt.Errorf("没有可以撤销的修改")
+		return 0, fmt.Errorf("没有可撤销的修改")
 	}
 	var c correction
 	if err := json.Unmarshal([]byte(row.S("changes")), &c); err != nil {

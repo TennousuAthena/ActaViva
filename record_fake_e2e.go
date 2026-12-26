@@ -132,7 +132,7 @@ func (f *fakeRecorder) State() recorder.State {
 			// The files loop; 255 is their loud speech, about -24 dB.
 			level = float64(l[int(t*25)%len(l)]) / 255 * 0.06
 		}
-		device := "电脑声音"
+		device := "系统音频"
 		if name == "mic" {
 			device = "测试麦克风"
 		}

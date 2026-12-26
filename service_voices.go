@@ -58,8 +58,8 @@ func (Library) MergePeople(from, into string) (core.MergeResult, error) {
 
 // consent asks before a new voice joins the shared voiceprint library.
 func consent(ctx context.Context, name string) (bool, error) {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: mygo.CallerWindow(ctx), Message: "记住「" + name + "」的声音？",
-		Detail: "以后自动认出 TA。请先征得对方同意。", Buttons: []string{"取消", "记住"}})
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: mygo.CallerWindow(ctx), Message: "录入「" + name + "」的声纹？",
+		Detail: "录入后将自动识别此人，请先征得对方同意。", Buttons: []string{"取消", "录入"}})
 	return err == nil && res.Button == 1, err
 }
 
@@ -119,8 +119,8 @@ func (Library) RememberVoice(ctx context.Context, recID string, speaker int, nam
 // RememberVoiceFile remembers name's voice from an audio file of them alone,
 // which the user picks; nothing when they cancel.
 func (Library) RememberVoiceFile(ctx context.Context, name string) (core.VoiceResult, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "选一段只有「" + name + "」在说话的录音",
-		ButtonLabel: "选好了", Filters: []mygo.FileFilter{{Name: "录音和视频", MIMETypes: []string{"audio/*", "video/*"}}}})
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "选择仅有「" + name + "」发言的录音",
+		ButtonLabel: "选择", Filters: []mygo.FileFilter{{Name: "录音和视频", MIMETypes: []string{"audio/*", "video/*"}}}})
 	if err != nil || len(paths) == 0 {
 		return core.VoiceResult{}, err
 	}
@@ -145,7 +145,7 @@ func (Library) RemoveSample(id string) (float64, error) {
 func (Library) DeleteVoice(name string) (string, error) {
 	vid := core.VoiceOf(name)
 	if vid == "" {
-		return "", errors.New("「" + name + "」没有声纹")
+		return "", errors.New("「" + name + "」尚未录入声纹")
 	}
 	token, err := core.DeleteVoice(vid)
 	peopleChanged()
@@ -163,7 +163,7 @@ func (Library) RestoreVoice(token string) error {
 func (Library) CheckVoice(name string) (core.VoiceCheck, error) {
 	vid := core.VoiceOf(name)
 	if vid == "" {
-		return core.VoiceCheck{}, errors.New("「" + name + "」没有声纹")
+		return core.VoiceCheck{}, errors.New("「" + name + "」尚未录入声纹")
 	}
 	return core.CheckVoice(vid)
 }
@@ -213,7 +213,7 @@ func (Library) SetAvatar(name, avatar string) error {
 // ChooseAvatarPhoto asks for a picture and keeps it for an avatar; it
 // returns the photo's file name, "" when canceled.
 func (Library) ChooseAvatarPhoto(ctx context.Context) (string, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "选一张头像", ButtonLabel: "选好了",
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "选择头像", ButtonLabel: "选择",
 		Filters: []mygo.FileFilter{{Name: "图片", MIMETypes: []string{"image/*"}}}})
 	if err != nil || len(paths) == 0 {
 		return "", err
@@ -228,7 +228,7 @@ var mediaID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // base64: the page moves the speaker's mouth by it.
 func (Library) Loudness(kind, id string) (string, error) {
 	if !mediaID.MatchString(id) {
-		return "", errors.New("没有这段声音")
+		return "", errors.New("声音样本不存在")
 	}
 	var src, cache string
 	switch kind {
@@ -239,7 +239,7 @@ func (Library) Loudness(kind, id string) (string, error) {
 	case "voice":
 		src = filepath.Join(core.VoiceprintDir, id+".wav")
 	default:
-		return "", errors.New("没有这段声音")
+		return "", errors.New("声音样本不存在")
 	}
 	levels, err := core.Loudness(src, cache)
 	if err != nil {

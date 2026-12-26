@@ -77,7 +77,7 @@ There is nothing else to install. A short guide walks through a sample recording
    | Built-in model | Download | |
    |---|---|---|
    | 标准, standard (Qwen3-ASR 0.6B) | 713 MB | the default, good for everyday use |
-   | 更准, more accurate (Qwen3-ASR 1.7B) | 2.2 GB | slightly fewer errors, more memory |
+   | 高精度, high accuracy (Qwen3-ASR 1.7B) | 2.2 GB | slightly fewer errors, more memory |
 
    The models that tell speakers apart and recognize them, about 50 MB, download when first needed. Models come from Hugging Face, or from the mirror hf-mirror.com when it can't be reached; the settings can fix either.
 2. **The AI service that writes the minutes**: a local one (oMLX, Ollama, llama.cpp, LM Studio, Claude Code) or a cloud one (OpenAI, Claude, DeepSeek…, with its API key). Recording and transcribing work without one, and the missing minutes are written once you pick it.

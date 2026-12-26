@@ -88,7 +88,7 @@ func main() {
 	mygo.App.WhenReady(func() {
 		setupLogging()
 		if err := core.Open(); err != nil {
-			mygo.Dialog.Error("打不开录音库", err.Error())
+			mygo.Dialog.Error("无法打开录音库", err.Error())
 			mygo.App.Quit()
 			return
 		}

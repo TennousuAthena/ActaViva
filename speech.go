@@ -119,15 +119,15 @@ func speechError(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, speech.ErrUnreadable):
-		return errors.New("读不了这段音频")
+		return errors.New("无法读取此音频")
 	case errors.Is(err, speech.ErrTooShort):
-		return errors.New("声音太短")
+		return errors.New("音频过短")
 	case errors.Is(err, speech.ErrUnknownModel):
-		return errors.New("没有这个模型")
+		return errors.New("模型不存在")
 	case errors.Is(err, speech.ErrDownload):
-		return errors.New("模型没下载下来")
+		return errors.New("模型下载失败")
 	case errors.Is(err, speech.ErrModel):
-		return errors.New("模型出错了")
+		return errors.New("模型运行出错")
 	}
 	return err
 }

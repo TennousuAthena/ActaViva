@@ -26,7 +26,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
     aria-selected=${tab === k} onClick=${() => nav(k === "general" ? "#/settings" : `#/settings?tab=${k}`, { replace: true })}><${Icon} of=${icon} />${l}</button>`)}</div>`;
   if (!s) return html`<div class="page narrow"><header class="head"><h1>设置</h1></header>${tabs}<div class="empty"><${Icon} of=${I.loader} spin /></div></div>`;
   // Every change here is kept as it's made: no save buttons.
-  const save = async (patch: Partial<Form>, done = "存好了") => {
+  const save = async (patch: Partial<Form>, done = "已保存") => {
     const f = { ...s, ...patch };
     try {
       const p = await Library.saveSettings({
@@ -46,10 +46,10 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
   });
   const addWatch = async () => {
     const f = await Library.chooseFolder("自动导入").catch(fail);
-    if (f && !s.watch_folders.includes(f)) save({ watch_folders: [...s.watch_folders, f] }, "加好了");
+    if (f && !s.watch_folders.includes(f)) save({ watch_folders: [...s.watch_folders, f] }, "已添加");
   };
   const pickExport = async () => {
-    const f = await Library.chooseFolder("存到这里").catch(fail);
+    const f = await Library.chooseFolder("导出 Markdown").catch(fail);
     if (f) save({ export_folder: f });
   };
   const setAutofix = async (on: boolean) => {
@@ -58,7 +58,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
   const folderRow = (path: string, label: string, tip: string, remove?: () => void) => html`<div class="folder-row intent" key=${path}>
     <${Icon} of=${label ? I.inbox : I.folder} /><span class="grow" title=${tip}>${label && html`<b>${label}</b>`}<span class="path">${homeShort(path)}</span></span>
     <button class="btn sm quiet reveal" onClick=${() => Library.openFolder(path).catch(fail)}>在访达中显示</button>
-    ${remove && html`<button class="ibtn reveal" aria-label="不再自动导入" title="不再自动导入" onClick=${remove}><${Icon} of=${I.close} /></button>`}
+    ${remove && html`<button class="ibtn reveal" aria-label="停止自动导入" title="停止自动导入" onClick=${remove}><${Icon} of=${I.close} /></button>`}
   </div>`;
   return html`<div class="page narrow">
     <header class="head"><h1>设置</h1></header>
@@ -68,32 +68,32 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         <${Head} icon=${I.user}>我<//>
         <div class="form">
           <label class="lbl" for="me-name">名字</label><input id="me-name" class="input" value=${s.owner_name} key=${"n" + s.owner_name} ...${keepOnLeave("owner_name", s.owner_name)} />
-          <label class="lbl" for="me-alias">别名</label><input id="me-alias" class="input" placeholder="小名、英文名" value=${s.aliases_text} key=${"a" + s.aliases_text} ...${keepOnLeave("aliases_text", s.aliases_text)} />
+          <label class="lbl" for="me-alias">别名</label><input id="me-alias" class="input" placeholder="昵称、英文名" value=${s.aliases_text} key=${"a" + s.aliases_text} ...${keepOnLeave("aliases_text", s.aliases_text)} />
         </div>
       </section>
       <section class="set">
         <${Head} icon=${I.inbox}>自动导入<//>
         <div class="folders">
-          ${folderRow(s.inbox, "收件箱", "放进来的会移进录音库")}
-          ${s.watch_folders.map((f) => folderRow(f, "", "新放进去的会导入，原文件不动", () => save({ watch_folders: s.watch_folders.filter((x) => x !== f) }, "不再导入")))}
+          ${folderRow(s.inbox, "收件箱", "放入的文件会移到录音库")}
+          ${s.watch_folders.map((f) => folderRow(f, "", "自动导入新文件，原文件保留", () => save({ watch_folders: s.watch_folders.filter((x) => x !== f) }, "已停止自动导入")))}
         </div>
         <div class="row"><button class="btn" onClick=${addWatch}><${Icon} of=${I.add} />文件夹…</button></div>
       </section>
       <section class="set">
-        <${Head} icon=${I.export}>自动存成 Markdown<//>
-        ${s.export_folder ? html`<div class="folders">${folderRow(s.export_folder, "", "每条写好、改过的纪要都会存到这里")}</div>
-          <div class="row"><button class="btn" onClick=${pickExport}>换文件夹…</button>
-            <button class="btn" onClick=${async () => { try { const n = await Library.exportAll(s.export_folder); toast(`存了 ${n} 条`); } catch (e) { fail(e); } }}><${Icon} of=${I.export} />现在全部存一遍</button>
-            <button class="btn quiet" onClick=${() => save({ export_folder: "" }, "不存了")}>不存了</button></div>`
-          : html`<div class="row"><button class="btn" title="每条写好、改过的纪要都会存到这里" onClick=${pickExport}><${Icon} of=${I.folder} />选文件夹…</button></div>`}
+        <${Head} icon=${I.export}>自动导出 Markdown<//>
+        ${s.export_folder ? html`<div class="folders">${folderRow(s.export_folder, "", "纪要生成或修改后自动导出")}</div>
+          <div class="row"><button class="btn" onClick=${pickExport}>更改文件夹…</button>
+            <button class="btn" onClick=${async () => { try { const n = await Library.exportAll(s.export_folder); toast(`已导出 ${n} 条`); } catch (e) { fail(e); } }}><${Icon} of=${I.export} />立即全部导出</button>
+            <button class="btn quiet" onClick=${() => save({ export_folder: "" }, "已停止导出")}>停止导出</button></div>`
+          : html`<div class="row"><button class="btn" title="纪要生成或修改后自动导出" onClick=${pickExport}><${Icon} of=${I.folder} />选择文件夹…</button></div>`}
       </section>
       <section class="set">
-        <${Head} icon=${I.local}>这台 Mac<//>
+        <${Head} icon=${I.local}>本机<//>
         <div class="form">
           <label class="lbl" for="mac-login">登录时打开</label>
-          <div><input id="mac-login" type="checkbox" class="toggle" checked=${s.open_at_login} title="开机后自动处理新录音"
+          <div><input id="mac-login" type="checkbox" class="toggle" checked=${s.open_at_login} title="登录后自动处理新录音"
             onChange=${async (e: Event) => { const on = (e.target as HTMLInputElement).checked; try { await Library.setOpenAtLogin(on); setS({ ...s, open_at_login: on }); } catch (x) { fail(x); load(); } }} /></div>
-          ${st && !st.speech && html`<span class="lbl">区分说话人</span><span class="warn" title=${NO_ENGINE}><${Icon} of=${I.alert} />分不了说话人</span>`}
+          ${st && !st.speech && html`<span class="lbl">区分说话人</span><span class="warn" title=${NO_ENGINE}><${Icon} of=${I.alert} />不可用</span>`}
           <span class="lbl">录音库</span><div class="row"><span class="path grow">${homeShort(s.home)}</span>
             <button class="btn sm quiet" onClick=${() => Library.openLibraryFolder().catch(fail)}><${Icon} of=${I.folder} />在访达中显示</button></div>
         </div>

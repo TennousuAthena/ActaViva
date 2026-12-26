@@ -24,13 +24,13 @@ export function watchLive() {
     const was = live.get();
     live.set(s);
     if (was.saving && !s.saving) {
-      if (s.saved) toast("录好了 · 正在转写", { action: { label: "打开", fn: () => nav("#/r/" + s.saved) } });
+      if (s.saved) toast("录音已保存 · 正在转写", { action: { label: "打开", fn: () => nav("#/r/" + s.saved) } });
       else if (s.error) toast(s.error, { bad: true });
     }
   });
 }
 
-const SOURCES: [string, string][] = [["both", "麦克风和电脑声音"], ["mic", "只录麦克风"], ["system", "只录电脑声音"]];
+const SOURCES: [string, string][] = [["both", "麦克风和系统音频"], ["mic", "仅麦克风"], ["system", "仅系统音频"]];
 
 /** Starts recording with a choice; the system asks for the microphone the first time. */
 async function start(opts: RecordOptions) {
@@ -38,8 +38,8 @@ async function start(opts: RecordOptions) {
     live.set(await Library.startRecording(opts));
   } catch (e) {
     const msg = errText(e);
-    if (msg.includes("麦克风没开权限")) {
-      toast(msg, { bad: true, action: { label: "去设置", fn: () => { Library.openPrivacy("microphone").catch(fail); } } });
+    if (msg.includes("未获得麦克风权限")) {
+      toast(msg, { bad: true, action: { label: "打开设置", fn: () => { Library.openPrivacy("microphone").catch(fail); } } });
     } else fail(e);
   }
 }
@@ -78,7 +78,7 @@ export function RecordButton() {
   return html`<div class="rec-btn">
     <button class="btn primary rec-go" disabled=${busy} title=${SOURCES.find(([k]) => k === choice.sources)?.[1]} onClick=${() => go()}>
       <${Icon} of=${busy ? I.loader : I.record} spin=${busy} filled=${!busy} />录音</button>
-    <button class="btn primary rec-more" aria-label="录哪些" aria-haspopup="menu" aria-expanded=${menuAt ? "true" : "false"}
+    <button class="btn primary rec-more" aria-label="录制来源" aria-haspopup="menu" aria-expanded=${menuAt ? "true" : "false"}
       onClick=${(e: MouseEvent) => openMenu(e.currentTarget as HTMLElement)}><${Icon} of=${I.down} /></button>
     ${menuAt && html`<${Menu} anchor=${menuAt} items=${items} onClose=${() => setMenuAt(null)} />`}
   </div>`;
@@ -89,13 +89,13 @@ const fill = (level: number) => Math.max(0, Math.min(1, (20 * Math.log10(Math.ma
 
 function Meter({ src, icon, name, what }: { src: LiveSource; icon: IconType; name: string; what: "microphone" | "system" }) {
   if (!src.on) return null;
-  const problem = src.problem === "denied" ? "没开权限" : src.problem === "silent" ? "没声音" : src.problem === "failed" ? "没录上" : "";
-  const tip = what === "microphone" && src.on && !src.echo_cancel && !problem ? `${name} · 没开回声消除` : name;
+  const problem = src.problem === "denied" ? "未授权" : src.problem === "silent" ? "无声音" : src.problem === "failed" ? "录制失败" : "";
+  const tip = what === "microphone" && src.on && !src.echo_cancel && !problem ? `${name} · 未启用回声消除` : name;
   return html`<div class=${"meter" + (problem ? " bad" : "")} title=${tip}>
     <${Icon} of=${problem ? I.alert : icon} />
     <span class="meter-name">${name}</span>
     ${problem ? html`<span class="meter-note">${problem}</span>${src.problem === "denied" && html`<button class="btn sm quiet"
-        onClick=${() => Library.openPrivacy(what).catch(fail)}>去设置</button>`}`
+        onClick=${() => Library.openPrivacy(what).catch(fail)}>打开设置</button>`}`
       : html`<span class="meter-bar"><i style=${`width:${Math.round(fill(src.level) * 100)}%`}></i></span>`}
   </div>`;
 }
@@ -106,7 +106,7 @@ export function LiveCard() {
   const [stopping, setStopping] = useState(false);
   if (!s.recording && !s.saving) return null;
   if (s.saving) {
-    return html`<section class="live-card saving"><${Icon} of=${I.loader} spin /><span class="live-title">保存录音</span></section>`;
+    return html`<section class="live-card saving"><${Icon} of=${I.loader} spin /><span class="live-title">正在保存录音</span></section>`;
   }
   const stop = async () => {
     setStopping(true);
@@ -126,11 +126,11 @@ export function LiveCard() {
     </div>
     <div class="live-meters">
       <${Meter} src=${s.microphone} icon=${I.library} name=${s.microphone.device || "麦克风"} what="microphone" />
-      <${Meter} src=${s.system} icon=${I.speaker} name="电脑声音" what="system" />
+      <${Meter} src=${s.system} icon=${I.speaker} name="系统音频" what="system" />
     </div>
     ${e && html`<div class="live-end">
-      <span class="grow">${e.reason === "app" ? `${e.app || "会议"}结束了` : "10 分钟没人说话"} · ${e.seconds} 秒后停止</span>
-      <button class="btn sm" onClick=${async () => { try { live.set(await Library.keepRecording()); } catch (x) { fail(x); } }}>继续录</button>
+      <span class="grow">${e.reason === "app" ? `${e.app || "会议"}已结束` : "10 分钟无人发言"} · ${e.seconds} 秒后停止</span>
+      <button class="btn sm" onClick=${async () => { try { live.set(await Library.keepRecording()); } catch (x) { fail(x); } }}>继续录音</button>
     </div>`}
   </section>`;
 }
@@ -138,9 +138,9 @@ export function LiveCard() {
 /** The sidebar's line while recording: wherever the window is, it says so. */
 export function SideLive({ onLibrary }: { onLibrary: boolean }) {
   const s = live.use();
-  if (s.saving) return html`<div class="side-note"><${Icon} of=${I.loader} spin />保存录音</div>`;
+  if (s.saving) return html`<div class="side-note"><${Icon} of=${I.loader} spin />正在保存录音</div>`;
   if (!s.recording) return null;
-  return html`<button class=${"side-live" + (s.paused ? " paused" : "")} title=${onLibrary ? "" : "回到录音"} onClick=${() => nav("#/", { root: true })}>
+  return html`<button class=${"side-live" + (s.paused ? " paused" : "")} title=${onLibrary ? "" : "返回录音"} onClick=${() => nav("#/", { root: true })}>
     <span class="live-dot" aria-hidden="true"></span><span class="grow">${s.paused ? "已暂停" : "录音中"}</span><b>${clock(s.seconds)}</b>
   </button>`;
 }

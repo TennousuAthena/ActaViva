@@ -687,7 +687,7 @@ const notesInstruction = "Write the notes now. Return JSON only, in Simplified C
 func noteOne(ctx context.Context, ls LLMSettings, rec *Recording, lines []Line, start, end int, part [2]int,
 	owner string, terms []string, times []float64, effort string) (*Notes, map[string]any, error) {
 	p := notesPrompt(rec, lines, start, end, part, owner, terms)
-	last := "大模型没写出纪要"
+	last := "大模型未能生成纪要"
 	for attempt := 0; attempt < 2; attempt++ {
 		raw, err := Chat(ctx, ls, p+"\n\n"+SystemTail, notesInstruction, ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
 		if err != nil {
@@ -702,7 +702,7 @@ func noteOne(ctx context.Context, ls LLMSettings, rec *Recording, lines []Line, 
 			continue
 		}
 		if !writtenInChinese(n) {
-			last = "大模型没用中文写"
+			last = "大模型未使用中文"
 			continue
 		}
 		return n, data, nil
@@ -715,7 +715,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 	rec := GetRec(id)
 	lines := GetLines(id)
 	if rec == nil || len(lines) == 0 {
-		return nil, fmt.Errorf("这条录音还没有原文")
+		return nil, fmt.Errorf("此录音暂无原文")
 	}
 	s := LoadSettings()
 	ls := s.LLM

@@ -489,7 +489,7 @@ func AskRecording(ctx context.Context, id, question string, history []Turn) (Ans
 	rec := GetRec(id)
 	lines := GetLines(id)
 	if rec == nil || len(lines) == 0 {
-		return Answer{}, fmt.Errorf("这条录音还没有原文")
+		return Answer{}, fmt.Errorf("此录音暂无原文")
 	}
 	system := fmt.Sprintf("You answer the user's questions about one of their recordings. Answer in Simplified Chinese, concisely, "+
 		"in Markdown. Use only this recording; when it doesn't say, say so plainly. After each claim cite the "+
@@ -583,7 +583,7 @@ func AskLibrary(ctx context.Context, question string, history []Turn) (Answer, e
 	}
 	ls := LoadSettings().LLM
 	if len(parts) == 0 {
-		return Answer{Answer: "库里没找到和这个问题相关的录音。", Refs: map[string]Ref{}, Recordings: []Recalled{}, Keywords: r.Keywords, Model: LLMLabel(ls)}, nil
+		return Answer{Answer: "录音库中未找到与此问题相关的录音。", Refs: map[string]Ref{}, Recordings: []Recalled{}, Keywords: r.Keywords, Model: LLMLabel(ls)}, nil
 	}
 	system := fmt.Sprintf("You answer the user's questions from their own recordings. Today is %s. %s. "+
 		"Answer in Simplified Chinese, concisely, in Markdown. Use only the material below; when it doesn't say, "+
@@ -601,15 +601,15 @@ func AskLibrary(ctx context.Context, question string, history []Turn) (Answer, e
 
 var insightRules = map[string]string{
 	"sprout": `Grow this recording into new ideas, the way a thoughtful friend who has heard all of the user's recordings would. Write Markdown with these sections:
-## 和以前的联系
+## 与以往录音的关联
 2-4 bullets: how this recording connects to the earlier ones [R#]: what came up again, what changed, what is still unresolved. Skip the section when no earlier recording is related.
-## 冒出来的新想法
+## 延伸的新想法
 3-5 ideas this recording suggests that nobody said outright, each with one line on why, citing the lines it grows from [L#].
-## 可以接着做的
+## 后续行动
 2-4 concrete next steps.
 Mark anything that is your inference rather than what was said with（推测）.`,
 	"critique": `Review this recording as a sharp, fair advisor would. Write Markdown with these sections:
-## 做得好的
+## 优点
 2-3 bullets.
 ## 不足与风险
 3-5 bullets: gaps in reasoning, unclear decisions, missing owners or dates, risks nobody raised.
@@ -617,7 +617,7 @@ Mark anything that is your inference rather than what was said with（推测）.
 3-5 concrete suggestions.
 Cite the lines each point is about [L#].`,
 	"interrogate": `Ask the hardest questions about this recording, like a demanding reviewer, investor or advisor would: challenge its assumptions, claims, plans and logic. Write Markdown: 6-8 numbered questions; each is one bold question, then one line on why it matters, citing the claim it targets [L#]. End with:
-## 最该先回答的
+## 首要问题
 the one question to answer first, and why.`,
 }
 
@@ -647,7 +647,7 @@ func MakeInsight(ctx context.Context, id, kind string) (Insight, error) {
 	rec := GetRec(id)
 	lines := GetLines(id)
 	if rec == nil || len(lines) == 0 {
-		return Insight{}, fmt.Errorf("这条录音还没有原文")
+		return Insight{}, fmt.Errorf("此录音暂无原文")
 	}
 	rule := insightRules[kind]
 	if kind == "polish" {

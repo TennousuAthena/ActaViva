@@ -37,7 +37,7 @@ import (
 var Stages = []string{"prepare", "transcribe", "diarize", "identify", "merge", "notes", "index"}
 
 var StageLabel = map[string]string{"prepare": "准备音频", "transcribe": "转写", "diarize": "区分说话人",
-	"identify": "认说话人", "merge": "整理原文", "notes": "写纪要", "index": "准备搜索"}
+	"identify": "识别说话人", "merge": "整理原文", "notes": "生成纪要", "index": "建立索引"}
 
 var mediaStage = map[string]bool{"prepare": true, "transcribe": true, "diarize": true, "identify": true, "merge": true}
 
@@ -258,7 +258,7 @@ func wav16k(ctx context.Context, rec *Recording) (string, error) {
 		src = filepath.Join(RecDir(rec.ID), "audio.m4a")
 	}
 	if !isFile(src) {
-		return "", &stageError{"找不到这条录音的音频"}
+		return "", &stageError{"找不到此录音的音频"}
 	}
 	if err := toWAV(ctx, src, wav, 16000, 0, 0); err != nil {
 		return "", err
@@ -304,7 +304,7 @@ func ensureOMLX(ctx context.Context) error {
 			}
 		}
 	}
-	return &waiting{"oMLX 没开，开了就继续"}
+	return &waiting{"oMLX 未运行，启动后自动继续"}
 }
 
 // failedTranscript is an error when every chunk of a transcription failed:
@@ -312,7 +312,7 @@ func ensureOMLX(ctx context.Context) error {
 func failedTranscript(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return &stageError{"转写没有产出结果"}
+		return &stageError{"转写未产生结果"}
 	}
 	var t struct {
 		Segments []struct {
@@ -332,7 +332,7 @@ func failedTranscript(path string) error {
 	if i := strings.Index(msg, ": "); strings.HasPrefix(msg, "chunk ") && i > 0 {
 		msg = msg[i+2:]
 	}
-	return &stageError{"转写没成：" + msg}
+	return &stageError{"转写失败：" + msg}
 }
 
 // TestASR transcribes a short spoken clip with the given settings: the whole
@@ -348,7 +348,7 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 		return exec.CommandContext(ctx, "say", append([]string{"-o", wav, "--data-format=LEI16@16000"}, args...)...).Run()
 	}
 	if say("-v", "Tingting", "你好，这是记得的转写测试。") != nil && say("Hello, this is a transcription test.") != nil {
-		return 0, "", fmt.Errorf("没法生成测试录音")
+		return 0, "", fmt.Errorf("无法生成测试录音")
 	}
 	start := time.Now()
 	if a.Provider == "builtin" {
@@ -524,7 +524,7 @@ func stageMerge(ctx context.Context, rec *Recording, progress func(float64)) (st
 		}
 	}
 	if len(lines) == 0 {
-		return "", &stageError{"录音里没有识别到说话"}
+		return "", &stageError{"录音中未识别到语音"}
 	}
 	if err := ReplaceLines(rec.ID, lines); err != nil {
 		return "", err
@@ -564,7 +564,7 @@ func stageNotes(ctx context.Context, rec *Recording, progress func(float64)) (st
 		if ctx.Err() != nil {
 			return "", err
 		}
-		_ = UpdateRec(rec.ID, F{"notes_status": "failed", "error": "纪要没写成：" + err.Error()})
+		_ = UpdateRec(rec.ID, F{"notes_status": "failed", "error": "纪要生成失败：" + err.Error()})
 		return "skipped", nil
 	}
 	return "done", ApplyNotes(rec.ID, n)
@@ -766,7 +766,7 @@ func (p *Pipeline) Start() error {
 	}
 	if err := tryLock(f); err != nil {
 		f.Close()
-		return errors.New("另一个「记得」在处理录音")
+		return errors.New("另一个「记得」正在处理录音")
 	}
 	p.lockFile = f
 	p.started = true
@@ -910,8 +910,8 @@ func (p *Pipeline) process(id string, media bool) {
 
 // stageTrouble is what a step that failed says when its error is a program's
 // (an exit status, a stack of output); the details are in the log.
-var stageTrouble = map[string]string{"prepare": "读不出这个文件的声音", "transcribe": "转写没成", "diarize": "分不出说话人",
-	"identify": "没认出说话人", "merge": "原文没整理好", "notes": "纪要没写成", "index": "搜索没准备好"}
+var stageTrouble = map[string]string{"prepare": "无法读取此文件的音频", "transcribe": "转写失败", "diarize": "无法区分说话人",
+	"identify": "说话人识别失败", "merge": "原文整理失败", "notes": "纪要生成失败", "index": "索引建立失败"}
 
 var hanRe = regexp.MustCompile(`\p{Han}`)
 
@@ -923,12 +923,12 @@ func failureText(st string, err error) string {
 	plain := errors.As(err, &le) || (utf8.RuneCountInString(msg) <= 40 && hanRe.MatchString(msg) &&
 		!strings.ContainsAny(msg, "/\\{}<>") && !strings.Contains(strings.ToLower(msg), "exit status") && !strings.Contains(strings.ToLower(msg), "error"))
 	if !plain {
-		return cmp.Or(stageTrouble[st], StageLabel[st]+"没成")
+		return cmp.Or(stageTrouble[st], StageLabel[st]+"失败")
 	}
 	if strings.HasPrefix(msg, StageLabel[st]) {
 		return msg
 	}
-	return StageLabel[st] + "没成：" + msg
+	return StageLabel[st] + "失败：" + msg
 }
 
 func (p *Pipeline) watch() {
@@ -994,10 +994,10 @@ func (p *Pipeline) watch() {
 func Requeue(id, from string) error {
 	rec := GetRec(id)
 	if rec == nil {
-		return fmt.Errorf("没有这条录音")
+		return fmt.Errorf("录音不存在")
 	}
 	if mediaStage[from] && rec.Stages[from] == "imported" {
-		return fmt.Errorf("导入的原文没有音频，转不了")
+		return fmt.Errorf("导入的原文没有音频，无法转写")
 	}
 	keep := true
 	for _, s := range Stages {

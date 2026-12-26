@@ -364,9 +364,9 @@ func adoptVoice(vid string) error {
 	if have > 0 && row != nil && row.S("built") == sig {
 		return nil
 	}
-	label := "早先记下的"
+	label := "早期样本"
 	if have > 0 {
-		label = "外部更新的"
+		label = "外部更新"
 	}
 	st, _ := os.Stat(wav)
 	at := NowISO()
@@ -397,7 +397,7 @@ func markBuilt(vid string) error {
 func rebuildVoice(vid string) (float64, error) {
 	clips := Samples(vid)
 	if len(clips) == 0 {
-		return 0, errors.New("这个声纹没有声音了")
+		return 0, errors.New("此声纹没有声音样本")
 	}
 	tmp, err := os.MkdirTemp("", "actaviva-voice")
 	if err != nil {
@@ -417,14 +417,14 @@ func rebuildVoice(vid string) (float64, error) {
 		}
 		piece, err := wavSamples(context.Background(), p, take)
 		if err != nil {
-			return 0, fmt.Errorf("拼接声音失败：%w", err)
+			return 0, fmt.Errorf("音频拼接失败：%w", err)
 		}
 		joined = append(joined, piece...)
 	}
 	joined = joined[:min(len(joined), 2*16000*int(maxVoiceSeconds))]
 	wav := filepath.Join(tmp, vid+".wav")
 	if err := saveWAV(wav, joined); err != nil {
-		return 0, fmt.Errorf("拼接声音失败：%w", err)
+		return 0, fmt.Errorf("音频拼接失败：%w", err)
 	}
 	embs := map[string][]float64{}
 	for _, e := range VoiceEngines() {
@@ -520,11 +520,11 @@ func cutTurns(audio string, turns []turn, clip string) error {
 	for i, t := range turns {
 		p := filepath.Join(tmp, fmt.Sprintf("p%d.wav", i))
 		if err := toWAV(context.Background(), audio, p, 16000, t.a, t.b-t.a); err != nil {
-			return fmt.Errorf("切出声音失败：%s", truncate(err.Error(), 200))
+			return fmt.Errorf("音频剪切失败：%s", truncate(err.Error(), 200))
 		}
 		piece, err := wavSamples(context.Background(), p, 0)
 		if err != nil {
-			return fmt.Errorf("切出声音失败：%w", err)
+			return fmt.Errorf("音频剪切失败：%w", err)
 		}
 		joined = append(joined, piece...)
 	}
@@ -577,15 +577,15 @@ func addClip(name string, fill func(clip string) (Sample, error)) (VoiceResult, 
 func AddVoiceFromSpeaker(name, recID string, speaker int) (VoiceResult, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return VoiceResult{}, errors.New("先给这个声音起个名字")
+		return VoiceResult{}, errors.New("请先填写名字")
 	}
 	rec := GetRec(recID)
 	if rec == nil {
-		return VoiceResult{}, errors.New("没有这条录音")
+		return VoiceResult{}, errors.New("录音不存在")
 	}
 	audio := recordingAudio(rec)
 	if audio == "" {
-		return VoiceResult{}, errors.New("没有音频，取不了声纹")
+		return VoiceResult{}, errors.New("此录音没有音频，无法录入声纹")
 	}
 	turns := cleanTurns(recID, speaker)
 	total := 0.0
@@ -593,7 +593,7 @@ func AddVoiceFromSpeaker(name, recID string, speaker int) (VoiceResult, error) {
 		total += t.b - t.a
 	}
 	if total < minSampleSeconds {
-		return VoiceResult{}, fmt.Errorf("清楚的声音只有 %.0f 秒，要 %.0f 秒", total, minSampleSeconds)
+		return VoiceResult{}, fmt.Errorf("清晰语音仅 %.0f 秒，至少需要 %.0f 秒", total, minSampleSeconds)
 	}
 	voiceMu.Lock()
 	res, err := addClip(name, func(clip string) (Sample, error) {
@@ -619,10 +619,10 @@ func AddVoiceFromSpeaker(name, recID string, speaker int) (VoiceResult, error) {
 func AddVoiceFromFile(name, path string) (VoiceResult, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return VoiceResult{}, errors.New("先给这个声音起个名字")
+		return VoiceResult{}, errors.New("请先填写名字")
 	}
 	if !isFile(path) {
-		return VoiceResult{}, errors.New("找不到这个文件")
+		return VoiceResult{}, errors.New("找不到此文件")
 	}
 	voiceMu.Lock()
 	defer voiceMu.Unlock()
@@ -631,11 +631,11 @@ func AddVoiceFromFile(name, path string) (VoiceResult, error) {
 			if errors.Is(err, ErrNeedsFFmpeg) || Media != nil && !HasFFmpeg() {
 				return Sample{}, CheckMedia(context.Background(), path)
 			}
-			return Sample{}, fmt.Errorf("读不了这个文件：%s", truncate(err.Error(), 200))
+			return Sample{}, fmt.Errorf("无法读取此文件：%s", truncate(err.Error(), 200))
 		}
 		secs := wavSeconds(clip)
 		if secs < minFileSeconds {
-			return Sample{}, fmt.Errorf("这段声音只有 %.0f 秒，至少要 %.0f 秒", secs, minFileSeconds)
+			return Sample{}, fmt.Errorf("音频仅 %.0f 秒，至少需要 %.0f 秒", secs, minFileSeconds)
 		}
 		return Sample{Source: "file", Speaker: -1, Label: filepath.Base(path), Seconds: math.Round(secs*10) / 10}, nil
 	})
@@ -647,14 +647,14 @@ func RemoveSample(sid string) (float64, error) {
 	defer voiceMu.Unlock()
 	row, _ := DB.Q1("SELECT voice FROM voice_samples WHERE id=?", sid)
 	if row == nil {
-		return 0, errors.New("没有这段声音")
+		return 0, errors.New("声音样本不存在")
 	}
 	vid := row.S("voice")
 	if err := adoptVoice(vid); err != nil {
 		return 0, err
 	}
 	if len(Samples(vid)) <= 1 {
-		return 0, errors.New("这是最后一段，要删就删整个声纹")
+		return 0, errors.New("这是最后一个样本，如需删除，请删除整个声纹")
 	}
 	old := clipPath(vid, sid)
 	keep := filepath.Join(os.TempDir(), "actaviva-"+sid+".wav")
@@ -690,7 +690,7 @@ func DeleteVoice(vid string) (string, error) {
 	voiceMu.Lock()
 	defer voiceMu.Unlock()
 	if !isFile(voiceWav(vid)) {
-		return "", errors.New("声纹库里没有这个声音")
+		return "", errors.New("声纹库中没有此声纹")
 	}
 	_ = adoptVoice(vid)
 	token := time.Now().Format("20060102-150405") + "-" + vid
@@ -725,21 +725,21 @@ func DeleteVoice(vid string) (string, error) {
 // RestoreVoice puts back a deleted voiceprint.
 func RestoreVoice(token string) error {
 	if strings.ContainsAny(token, `/\`) || strings.HasPrefix(token, ".") {
-		return errors.New("找不到删掉的声纹")
+		return errors.New("找不到已删除的声纹")
 	}
 	voiceMu.Lock()
 	defer voiceMu.Unlock()
 	dir := filepath.Join(TrashDir(), "voices", token)
 	raw, err := os.ReadFile(filepath.Join(dir, "voice.json"))
 	if err != nil {
-		return errors.New("找不到删掉的声纹")
+		return errors.New("找不到已删除的声纹")
 	}
 	var t voiceTrash
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return err
 	}
 	if isFile(voiceWav(t.Voice)) {
-		return fmt.Errorf("「%s」已经又有声纹了", cmp.Or(t.Name, VoiceName(t.Voice)))
+		return fmt.Errorf("「%s」已有新的声纹", cmp.Or(t.Name, VoiceName(t.Voice)))
 	}
 	for _, f := range t.Files {
 		if err := moveFile(filepath.Join(dir, "files", f), filepath.Join(VoiceprintDir, f)); err != nil {
@@ -775,7 +775,7 @@ type MergeResult struct {
 func MergePeople(from, into string) (MergeResult, error) {
 	from, into = strings.TrimSpace(from), strings.TrimSpace(into)
 	if from == "" || into == "" || from == into {
-		return MergeResult{}, errors.New("要选另一个人")
+		return MergeResult{}, errors.New("请选择其他人")
 	}
 	res := MergeResult{Into: into}
 	voiceMu.Lock()
@@ -862,7 +862,7 @@ func CheckVoice(vid string) (VoiceCheck, error) {
 	wav := voiceWav(vid)
 	secs := wavSeconds(wav)
 	if secs < 20 {
-		return VoiceCheck{}, errors.New("声音太短，查不了")
+		return VoiceCheck{}, errors.New("音频过短，无法检查")
 	}
 	tmp, err := os.MkdirTemp("", "actaviva-check")
 	if err != nil {
@@ -871,12 +871,12 @@ func CheckVoice(vid string) (VoiceCheck, error) {
 	defer os.RemoveAll(tmp)
 	all, err := wavSamples(context.Background(), wav, 0)
 	if err != nil {
-		return VoiceCheck{}, fmt.Errorf("切分声音失败：%w", err)
+		return VoiceCheck{}, fmt.Errorf("音频切分失败：%w", err)
 	}
 	a, b := filepath.Join(tmp, "a.wav"), filepath.Join(tmp, "b.wav")
 	half := len(all) / 4 * 2
 	if err := errors.Join(saveWAV(a, all[:half]), saveWAV(b, all[half:])); err != nil {
-		return VoiceCheck{}, fmt.Errorf("切分声音失败：%w", err)
+		return VoiceCheck{}, fmt.Errorf("音频切分失败：%w", err)
 	}
 	ea, err := EmbedSpeaker(context.Background(), a, "coreml")
 	if err != nil {
@@ -921,7 +921,7 @@ func Voice(vid string, embs map[string][]float64) *VoiceDetail {
 		if st != nil {
 			at = st.ModTime().Format("2006-01-02T15:04:05-07:00")
 		}
-		d.Samples = []Sample{{ID: "", Voice: vid, Source: "legacy", Speaker: -1, Label: "早先记下的", Seconds: d.Seconds, CreatedAt: at}}
+		d.Samples = []Sample{{ID: "", Voice: vid, Source: "legacy", Speaker: -1, Label: "早期样本", Seconds: d.Seconds, CreatedAt: at}}
 	}
 	return d
 }
@@ -933,5 +933,5 @@ func isDir(p string) bool {
 
 // sampleLabel reads the names older libraries gave clips the way they're named now.
 func sampleLabel(l string) string {
-	return strings.NewReplacer("最初的声音", "早先记下的", "在别处更新的声音", "外部更新的").Replace(l)
+	return strings.NewReplacer("最初的声音", "早期样本", "早先记下的", "早期样本", "在别处更新的声音", "外部更新", "外部更新的", "外部更新").Replace(l)
 }
