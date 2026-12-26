@@ -19,12 +19,14 @@
 ## 功能
 
 - **录音**：同时录麦克风和系统音频（会议软件里其他人的发言）。麦克风开了回声消除，用扬声器外放也不会把对方录两遍；边录边存，应用崩溃或者断电也不丢；会议软件挂断后自己停。
+- **修改原文**：双击任意一段直接改。两个人的话识别成了一个人的，在换人处按回车切开，应用按声音认出每一段是谁说的；也可以让它自己找换人的地方，看过再保存。时间、纪要的出处都跟着走，随时能撤销。
 - **转写和认人**：转写（Qwen3-ASR）、区分说话人、按声纹认人都在应用里跑，装好就能用；本机开着 oMLX 就直接用它转写。改名、合并一次改遍整个录音库。
 - **有出处的纪要**：摘要、议题、结论、待办、待定问题，每条都标着原文的位置，点一下就从那句话播放。
 - **找得回来**：按原话、同音字（「家辉」也能找到「嘉慧」），或者「上个月和嘉慧讨论服务器的那次」。
 - **问答**：就一条录音或整个录音库提问，回答带引用；还能发芽、点评、拷问、润色。
 - **待办**：会上的承诺、负责人和截止日子汇总在一处，默认只看你自己的。
-- **给 agent 用**：命令行和 MCP 服务，Claude Code 这类 agent 能直接查你的录音库。
+- **文件夹**：一个项目、一门课一个文件夹，拖过去就归好；和类型、标签一起用。
+- **给 Agent 用**：MCP 服务和命令行，Claude Code、Codex 这类 Agent 能查阅原文和纪要，也能整理录音、修改原文；权限在设置里定，Agent 不能删除录音。
 - **隐私**：音频默认不离开这台 Mac；写纪要只把文字发给你选的那一家 AI 服务。
 
 <table>
@@ -51,6 +53,8 @@
 | 导入 | 拖进窗口、⌘O 选文件、访达里「打开方式 › 记得」、拖到 Dock 图标，或放进收件箱文件夹；设置里可以再加自动导入的文件夹 |
 | 录音页 | 左边纪要（摘要、议题、要点、鱼骨图、结论、待办、待定问题/复习题、术语），右边按说话人分段、带头像的原文，底部播放条标出各议题、显示正在说话的人；点任何时间就从那句话播放，播放时原文跟着高亮；「导出」里能直接复制纪要（Markdown） |
 | 改正 | 点按说话人可以试听，再命名、合并、录入声纹或添加声音样本；识别错了点「识别有误」，以后不再这样识别；在原文中选中文字可以更正整条录音，可撤销，加入词表后新录音自动更正 |
+| 修改原文 | 双击一段就地编辑，⌘回车保存；回车从光标处切开，段首退格并回上一段，每段单独选说话人，切开后按声音自动填上最像的人；「按声音拆分」自动找换人的地方，确认后才保存。点段首的名字换这一段的说话人。原文改过后可以重新生成纪要 |
+| 文件夹 | 侧栏的「文件夹」，每条录音放在一个文件夹里；拖过去、右键、录音页标题下都能放，打开文件夹后可以一次添加多条，在里面录音和导入的直接归进来。删除文件夹不删录音 |
 | AI | 就一条录音或整个录音库提问、按描述查找录音；发芽、点评、拷问、润色 |
 | 待办 | 全部录音里的承诺和分工。默认只看你自己的（侧栏的数字也只数你的），可以换成所有人或某个人；截止写成具体日子，会上的原话在悬停里；AI 提取有误的，右键「移出待办」 |
 | 声纹 | 每个人的声纹、头像和参与过的录音。从录音中选择说话人或者用音频文件录入声纹；合并、改名、删除（可以撤销）；名字相近或声音相似的会提示「可能为同一人」；「识别旧录音」用现有声纹重新识别旧录音。首次录入一个人的声纹前会弹窗确认，提醒先征得对方同意 |
@@ -109,10 +113,28 @@ m4a、mp3、wav、aac、flac、aiff、mp4、mov 由系统解码，直接能导�
 
 - **录音**：右上角「录音」或 ⌘R；旁边的小箭头选择录制来源和麦克风。第一次录音时系统会问麦克风权限（有的系统版本还会再问「录制系统音频」）。
 - **导入**：把录音或视频拖进窗口。
-- **查看和改正**：录音页左边是纪要，右边是原文；点按说话人命名，选中文字更正。
+- **查看和改正**：录音页左边是纪要，右边是原文；点按说话人命名，双击一段直接修改，选中文字更正整条录音。
 - **查找和提问**：⌘K 搜索；在「问答」里向整个录音库提问。
 
-### 命令行和 MCP
+### 让 Agent 使用录音库
+
+「设置 › Agent」里有连接命令，复制到终端执行一次即可：
+
+```bash
+claude mcp add --scope user actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp   # Claude Code
+codex mcp add actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp                  # Codex
+```
+
+| | 工具（都以 `actaviva_` 开头） |
+|---|---|
+| 查阅 | `overview` 概况、`list` 列表、`search` 搜索、`find` 按描述找、`get` 纪要、`transcript` 原文（带行号，分页）、`ask` 提问、`todos` 待办、`vocab` 词表 |
+| 管理 | `import` 导入、`update` 改标题/类型/标签/文件夹（可以一次多条）、`folder` 管理文件夹、`edit_transcript` 修改原文和说话人、`correct` 更正一个词、`rename_speaker` 命名说话人、`undo` 撤销、`set_todo` 更新待办、`reprocess` 重新生成纪要、`add_word` 加词表 |
+
+- 权限在同一页：查阅和管理（默认）、仅查阅、停用，改了立即生效。没有删除录音的工具。
+- 服务走标准输入输出（stdio），不开网络端口，只有本机的 Agent 能用。Agent 读到的原文和纪要会发给它自己用的模型。
+- 改原文前要先读，带上读到的版本号（`rev`）；期间原文变过就会被拒绝，不会盖掉别人的修改。
+
+### 命令行
 
 同一个程序带子命令时就是命令行。在 macOS 上把它放进 PATH：
 
@@ -122,18 +144,19 @@ chmod +x ~/.local/bin/actaviva
 ```
 
 ```bash
-actaviva list | search 关键词 | find "上个月和嘉慧讨论服务器的那次"
+actaviva list [--folder 摄影课] | search 关键词 | find "上个月和嘉慧讨论服务器的那次"
 actaviva show <id> [--transcript]
 actaviva ask "周会上上线时间最后怎么定的？" [--rec <id>]
 actaviva todos [--all]
-actaviva import 录音.m4a [--kind meeting] [--speakers 3]
+actaviva import 录音.m4a [--kind meeting] [--speakers 3] [--folder 摄影课]
 actaviva import-transcripts ~/Downloads/transcripts
 actaviva reprocess <id> --from notes|transcribe
+actaviva call                              # 列出 MCP 的全部工具
+actaviva call transcript '{"id": "<id>"}'  # 在命令行里调用其中一个
 actaviva mcp                               # stdio MCP 服务
-claude mcp add actaviva -- actaviva mcp    # 接进 Claude Code
 ```
 
-MCP 工具：`actaviva_search`、`actaviva_find`、`actaviva_list`、`actaviva_get`、`actaviva_ask`、`actaviva_todos`、`actaviva_import`。不用 MCP 的 agent 读 [`skills/actaviva/SKILL.md`](skills/actaviva/SKILL.md)。
+不用 MCP 的 Agent 读 [`skills/actaviva/SKILL.md`](skills/actaviva/SKILL.md)。
 
 ## 数据和隐私
 

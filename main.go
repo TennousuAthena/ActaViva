@@ -96,6 +96,7 @@ func main() {
 		startSpeech()
 		firstRun()
 		core.OnChange = recordingChanged
+		core.OnLibraryChange = func() { recordingChanged("") }
 		core.OnReady = notifyReady
 		core.OnVoiceJob = func(j core.VoiceJob) {
 			_ = VoiceJobChanged.Broadcast(j)
@@ -110,6 +111,7 @@ func main() {
 			processing = true
 		}
 		go flushChanges()
+		go watchTouched()
 		go recoverLive()
 		updateBadge()
 		openMainWindow()

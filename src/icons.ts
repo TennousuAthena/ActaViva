@@ -28,6 +28,8 @@ import Download from "reicon-preact/icons/Download";
 import Edit2 from "reicon-preact/icons/Edit2";
 import FaceSmile from "reicon-preact/icons/FaceSmile";
 import Folder from "reicon-preact/icons/Folder";
+import FolderAdd from "reicon-preact/icons/FolderAdd";
+import FolderMinus from "reicon-preact/icons/FolderMinus";
 import Forward15Seconds from "reicon-preact/icons/Forward15Seconds";
 import Gallery from "reicon-preact/icons/Gallery";
 import InboxIn from "reicon-preact/icons/InboxIn";
@@ -42,10 +44,12 @@ import Palette2 from "reicon-preact/icons/Palette2";
 import Pause from "reicon-preact/icons/Pause";
 import PenSparkle from "reicon-preact/icons/PenSparkle";
 import Play from "reicon-preact/icons/Play";
+import Plug from "reicon-preact/icons/Plug";
 import Radar from "reicon-preact/icons/Radar";
 import Record from "reicon-preact/icons/Record";
 import Restart from "reicon-preact/icons/Restart";
 import Scan from "reicon-preact/icons/Scan";
+import Scissors from "reicon-preact/icons/Scissors";
 import Search from "reicon-preact/icons/Search";
 import Settings2 from "reicon-preact/icons/Settings2";
 import Shuffle from "reicon-preact/icons/Shuffle";
@@ -77,7 +81,7 @@ export const I = {
   search: Search, more: More, back: ChevronLeft, sub: ChevronRight, down: ChevronDown, up: ChevronUp,
   play: Play, pause: Pause, back15: Backward15Seconds, ahead15: Forward15Seconds,
   record: Record, stop: Stop, speaker: VolumeHigh,
-  add: Add, rename: Edit2, redo: Restart, export: Upload, folder: Folder, inbox: InboxIn,
+  add: Add, rename: Edit2, redo: Restart, export: Upload, folder: Folder, newFolder: FolderAdd, unfile: FolderMinus, inbox: InboxIn, split: Scissors, agent: Plug,
   copy: Copy, trash: Trash2, close: X, send: ArrowUp, ai: Sparkles, note: DocumentText,
   sprout: Bulb, critique: MessageText2, interrogate: MessageQuestion, polish: PenSparkle,
   open: Record, done: CheckCircle, check: Check, alert: AlertCircle, loader: Loader,

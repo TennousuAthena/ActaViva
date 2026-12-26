@@ -277,7 +277,7 @@ export function backLabel(fallback = "录音") {
   const prev = stack[stack.length - 1];
   if (!prev) return fallback;
   const r = parseHash(prev.hash);
-  return r.page === "person" ? r.name || "返回" : pageNames[r.page] || "返回";
+  return r.page === "person" ? r.name || "返回" : (r.page === "library" && r.params.folder) || pageNames[r.page] || "返回";
 }
 
 export function useRoute() {

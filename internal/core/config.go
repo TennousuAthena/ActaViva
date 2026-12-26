@@ -198,6 +198,9 @@ type Settings struct {
 	// Guide is the first-run guide's state: "new" until it was seen or
 	// skipped, then "done"; "" in a library from before it.
 	Guide string `json:"guide,omitempty"`
+	// Agent is what agents may do through MCP: "" reads and manages, "read"
+	// only reads, "off" neither.
+	Agent string `json:"agent,omitempty"`
 }
 
 // RecordSettings say what a recording from this Mac records.

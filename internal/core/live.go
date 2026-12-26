@@ -23,6 +23,8 @@ type LiveMeta struct {
 	Started    string `json:"started"`
 	Microphone bool   `json:"microphone"`
 	System     bool   `json:"system"`
+	// Folder is the library's folder it goes into.
+	Folder string `json:"folder,omitempty"`
 	// Recording is the recording of the library made from the folder: once
 	// set, the folder is only left to remove.
 	Recording string `json:"recording,omitempty"`
@@ -129,6 +131,7 @@ func FinishLive(ctx context.Context, dir string, heard map[string]bool) (string,
 	if err := UpdateRec(id, F{"recorded_at": localISO(started)}); err != nil {
 		return id, err
 	}
+	FileNew([]string{id}, meta.Folder)
 	logf("live %s: recording %s from %d track(s), %.0f s", filepath.Base(dir), id, len(tracks), ProbeDuration(filepath.Join(RecDir(id), "source.m4a")))
 	_ = os.RemoveAll(dir)
 	Queue.Kick()

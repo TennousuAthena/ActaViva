@@ -50,6 +50,10 @@ var schema = []string{
   speaker INTEGER NOT NULL DEFAULT -1, label TEXT NOT NULL DEFAULT '', seconds REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS voices(
   id TEXT PRIMARY KEY, built TEXT NOT NULL DEFAULT '', checked TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS folders(name TEXT PRIMARY KEY, created_at TEXT NOT NULL)`,
+	// Recordings another process changed (an agent through MCP, the command
+	// line), for the open window to show; "" is something else of the library.
+	`CREATE TABLE IF NOT EXISTS touched(rec_id TEXT PRIMARY KEY)`,
 	`CREATE INDEX IF NOT EXISTS idx_samples_voice ON voice_samples(voice)`,
 	`CREATE INDEX IF NOT EXISTS idx_todos_status ON todos(status)`,
 	`CREATE INDEX IF NOT EXISTS idx_insights_rec ON insights(rec_id)`,
@@ -57,14 +61,17 @@ var schema = []string{
 
 // schemaVersion 2: pinyin keys come from this program, so the index and the
 // queries agree on every character's reading. 3: avatars, when a word of the
-// word list was last used, who made a correction, and voiceprint clips.
-const schemaVersion = 3
+// word list was last used, who made a correction, and voiceprint clips. 4:
+// folders, and when a transcript was last edited.
+const schemaVersion = 4
 
-// newColumns came with schema 3, for libraries made before.
+// newColumns came after schema 2, for libraries made before.
 var newColumns = [][3]string{
 	{"people", "avatar", "TEXT NOT NULL DEFAULT ''"},
 	{"vocab", "used_at", "TEXT NOT NULL DEFAULT ''"},
 	{"corrections", "source", "TEXT NOT NULL DEFAULT ''"},
+	{"recordings", "folder", "TEXT NOT NULL DEFAULT ''"},
+	{"recordings", "edited_at", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // Row is one result row by column name.
@@ -341,6 +348,10 @@ type Recording struct {
 	NotesAt     string            `json:"notes_at"`
 	Tags        []string          `json:"tags"`
 	Summary     string            `json:"summary"`
+	// Folder is the folder it is in, "" for none.
+	Folder string `json:"folder"`
+	// EditedAt is when its transcript was last edited by hand.
+	EditedAt string `json:"edited_at"`
 }
 
 func decodeRec(r Row) *Recording {
@@ -351,7 +362,7 @@ func decodeRec(r Row) *Recording {
 		Duration: r.F("duration"), Language: r.S("language"), NumSpeakers: int(r.I("num_speakers")),
 		RecordedAt: r.S("recorded_at"), CreatedAt: r.S("created_at"), UpdatedAt: r.S("updated_at"),
 		NotesStatus: r.S("notes_status"), NotesModel: r.S("notes_model"), NotesAt: r.S("notes_at"),
-		Summary:  r.S("summary"),
+		Summary: r.S("summary"), Folder: r.S("folder"), EditedAt: r.S("edited_at"),
 		Speakers: map[string]string{}, Voices: map[string]any{}, Stages: map[string]string{}, Tags: []string{},
 	}
 	_ = json.Unmarshal([]byte(r.S("speakers")), &rec.Speakers)
@@ -533,25 +544,27 @@ func GetLines(id string) []Line {
 
 // ReplaceLines writes a whole transcript and its search index.
 func ReplaceLines(id string, lines []Line) error {
-	return DB.Tx(func(tx *sqlite.Tx) error {
-		if _, err := tx.Execute("DELETE FROM lines WHERE rec_id=?", id); err != nil {
+	return DB.Tx(func(tx *sqlite.Tx) error { return replaceLines(tx, id, lines) })
+}
+
+func replaceLines(tx *sqlite.Tx, id string, lines []Line) error {
+	if _, err := tx.Execute("DELETE FROM lines WHERE rec_id=?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Execute("DELETE FROM lines_fts WHERE rec_id=?", id); err != nil {
+		return err
+	}
+	for i, l := range lines {
+		if _, err := tx.Execute("INSERT INTO lines(rec_id, idx, start, end, speaker, conf, text) VALUES(?,?,?,?,?,?,?)",
+			id, i, l.Start, l.End, l.Speaker, l.Conf, l.Text); err != nil {
 			return err
 		}
-		if _, err := tx.Execute("DELETE FROM lines_fts WHERE rec_id=?", id); err != nil {
+		if _, err := tx.Execute("INSERT INTO lines_fts(text, py, rec_id, idx) VALUES(?,?,?,?)",
+			l.Text, PinyinKey(l.Text), id, i); err != nil {
 			return err
 		}
-		for i, l := range lines {
-			if _, err := tx.Execute("INSERT INTO lines(rec_id, idx, start, end, speaker, conf, text) VALUES(?,?,?,?,?,?,?)",
-				id, i, l.Start, l.End, l.Speaker, l.Conf, l.Text); err != nil {
-				return err
-			}
-			if _, err := tx.Execute("INSERT INTO lines_fts(text, py, rec_id, idx) VALUES(?,?,?,?)",
-				l.Text, PinyinKey(l.Text), id, i); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // SetLineText changes one line and its index entry.

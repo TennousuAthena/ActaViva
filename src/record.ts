@@ -45,9 +45,9 @@ async function start(opts: RecordOptions) {
 }
 
 /** The library's 录音 button: a click records what was chosen last, the arrow chooses. */
-export function RecordButton() {
+export function RecordButton({ folder = "" }: { folder?: string }) {
   const s = live.use();
-  const [choice, setChoice] = useState<RecordOptions>({ sources: "both", microphone: "" });
+  const [choice, setChoice] = useState<RecordOptions>({ sources: "both", microphone: "", folder: "" });
   const [mics, setMics] = useState<MicInfo[]>([]);
   const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,7 +56,7 @@ export function RecordButton() {
   const go = async (opts = choice) => {
     setBusy(true);
     setChoice(opts);
-    await start(opts);
+    await start({ ...opts, folder });
     setBusy(false);
   };
   const openMenu = async (el: HTMLElement) => {

@@ -3,9 +3,11 @@ package core
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -96,6 +98,28 @@ func AllTodos(status string) []TodoRow {
 	return out
 }
 
+// SetTodo ticks a to-do off ("done"), opens it again ("open") or says it
+// isn't one ("dismissed").
+func SetTodo(id int64, status string) error {
+	if status != "open" && status != "done" && status != "dismissed" {
+		return errors.New("未知的状态")
+	}
+	row, _ := DB.Q1("SELECT rec_id FROM todos WHERE id=?", id)
+	if row == nil {
+		return errors.New("待办不存在")
+	}
+	done := ""
+	if status != "open" {
+		done = NowISO()
+	}
+	if _, err := DB.X("UPDATE todos SET status=?, done_at=? WHERE id=?", status, done, id); err != nil {
+		return err
+	}
+	_, _ = WriteFolder(row.S("rec_id"))
+	changed(row.S("rec_id"))
+	return nil
+}
+
 func tclock(t *float64) string {
 	if t == nil {
 		return ""
@@ -134,6 +158,9 @@ func Markdown(id string, transcript bool) string {
 		fmt.Sprintf("minutes: %d", minutes), "kind: " + q(cmp.Or(kind, "other")), "people: [" + strings.Join(quoted, ", ") + "]",
 		"notes: " + q(notesState), "tags: [" + strings.Join(tags, ", ") + "]", "link: " + q(DeepLink(id, -1)), "---", "",
 		"# " + rec.Title, ""}
+	if rec.Folder != "" {
+		out = slices.Insert(out, slices.Index(out, "kind: "+q(cmp.Or(kind, "other")))+1, "folder: "+q(rec.Folder))
+	}
 	meta := []string{}
 	if t, ok := ParseTime(rec.RecordedAt); ok {
 		meta = append(meta, t.Format("2006-01-02 15:04"))

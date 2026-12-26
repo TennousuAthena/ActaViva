@@ -213,6 +213,13 @@ func Undo(id string, correctionID int64) (int, error) {
 	if row == nil {
 		return 0, fmt.Errorf("没有可撤销的修改")
 	}
+	if row.S("source") == "edit" {
+		rec := GetRec(id)
+		if rec == nil {
+			return 0, errNoRec
+		}
+		return undoEdit(rec, correctionID, row.S("changes"), row.S("created_at"))
+	}
 	var c correction
 	if err := json.Unmarshal([]byte(row.S("changes")), &c); err != nil {
 		return 0, err
@@ -224,17 +231,16 @@ func Undo(id string, correctionID int64) (int, error) {
 			return 0, err
 		}
 	}
-	f := F{"notes": c.Notes}
-	if c.Notes != nil {
-		f["summary"] = c.Notes.Summary
-	} else {
-		f["summary"] = ""
-	}
-	if c.Title != "" {
-		f["title"] = c.Title
-	}
-	if err := UpdateRec(id, f); err != nil {
-		return 0, err
+	// Notes written after the fix stay, and so does the title they gave: a fix
+	// the word list makes in a new transcript comes before there are any.
+	if rec := GetRec(id); c.Notes != nil && rec != nil && rec.NotesAt <= row.S("created_at") {
+		f := F{"notes": c.Notes, "summary": c.Notes.Summary}
+		if c.Title != "" {
+			f["title"] = c.Title
+		}
+		if err := UpdateRec(id, f); err != nil {
+			return 0, err
+		}
 	}
 	_, _ = DB.X("UPDATE corrections SET undone=1 WHERE id=?", correctionID)
 	// A fix the user kept in the word list is unlearned with it; fixes the

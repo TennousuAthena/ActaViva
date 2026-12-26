@@ -529,6 +529,9 @@ func stageMerge(ctx context.Context, rec *Recording, progress func(float64)) (st
 	if err := ReplaceLines(rec.ID, lines); err != nil {
 		return "", err
 	}
+	// What was edited before is of a transcript that is gone.
+	_, _ = DB.X("UPDATE corrections SET undone=1 WHERE rec_id=?", rec.ID)
+	_ = UpdateRec(rec.ID, F{"edited_at": ""})
 	if n := AutoFix(rec.ID); n > 0 {
 		logf("%s: the word list fixed %d lines", rec.ID, n)
 	}

@@ -1,14 +1,15 @@
-// 设置: 通用, 模型, 词表 and 分类, one tab each.
+// 设置: 通用, 模型, 词表, 分类 and Agent, one tab each.
 import { html } from "htm/preact";
 import { useEffect, useState } from "preact/hooks";
 import { Library, type PublicSettings } from "./mygo";
 import { I, Icon, type IconType } from "./icons";
 import { ModelsPanel, NO_ENGINE } from "./models";
+import { AgentPanel } from "./agent";
 import { fail, loadPeople, loadStatus, nav, status as statusStore, toast, value } from "./ui";
 import { KindsPanel, TagsPanel, VocabPanel } from "./words";
 
 type Form = PublicSettings & { aliases_text: string };
-const TABS: [string, string, IconType][] = [["general", "通用", I.settings], ["models", "模型", I.models], ["words", "词表", I.words], ["kinds", "分类", I.kinds]];
+const TABS: [string, string, IconType][] = [["general", "通用", I.settings], ["models", "模型", I.models], ["words", "词表", I.words], ["kinds", "分类", I.kinds], ["agent", "Agent", I.agent]];
 
 const Head = ({ icon, children }: { icon: IconType; children: unknown }) => html`<h2 class="sec-h"><${Icon} of=${icon} />${children}</h2>`;
 
@@ -101,5 +102,6 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
     ${tab === "models" && html`<${ModelsPanel} s=${s} saved=${(p: PublicSettings) => setS(fromPublic(p))} />`}
     ${tab === "words" && html`<${VocabPanel} autofix=${s.vocab_autofix} setAutofix=${setAutofix} />`}
     ${tab === "kinds" && html`<${KindsPanel} /><${TagsPanel} />`}
+    ${tab === "agent" && html`<${AgentPanel} mode=${s.agent} saved=${(agent: string) => setS({ ...s, agent })} />`}
   </div>`;
 }

@@ -83,6 +83,8 @@ type RecordOptions struct {
 	Sources string `json:"sources"`
 	// Microphone is a microphone's UID; "" follows the system's.
 	Microphone string `json:"microphone"`
+	// Folder is the library's folder the recording goes into, "" for none.
+	Folder string `json:"folder"`
 }
 
 // RecordAccess says what the app may record: "granted", "denied" or
@@ -288,7 +290,7 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 	if !mic && !wantSystem {
 		return idleState(), errMicDenied
 	}
-	dir, err := core.NewLive(core.LiveMeta{Microphone: mic, System: wantSystem})
+	dir, err := core.NewLive(core.LiveMeta{Microphone: mic, System: wantSystem, Folder: opts.Folder})
 	if err != nil {
 		return idleState(), err
 	}

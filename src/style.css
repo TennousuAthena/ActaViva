@@ -178,6 +178,7 @@ select.input { appearance: none; padding-right: 40px; background-repeat: no-repe
 
 /* MARK: menus and popovers */
 .menu-layer { position: absolute; width: 0; height: 0; outline: none; }
+.menu-layer:focus-visible { box-shadow: none; }
 .menu { position: fixed; z-index: 70; left: 0; top: 0; min-width: 220px; max-width: 320px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 8px; border-radius: 16px; background: var(--bg); box-shadow: var(--float); visibility: hidden; }
 .menu-item { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); text-align: left; white-space: nowrap; cursor: default; }
 .menu-item .icon { color: var(--ink-2); }
@@ -694,3 +695,63 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .mark-ring { position: fixed; z-index: 40; pointer-events: none; box-shadow: 0 0 0 2px var(--accent); }
 @keyframes mark-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .mark { animation: none; } }
+
+/* MARK: 修改原文 — the paragraph as text, its parts and their speakers
+   (DESIGN.md › 修改原文) */
+.blk.more { margin-top: 12px; }
+.blk.more .tt { margin-left: 0; }
+button.blk-who { display: inline-flex; align-items: center; gap: 8px; height: 24px; margin: 0 -8px 0 0; padding: 0 8px 0 0; border: 0; border-radius: 12px 8px 8px 12px; background: none; transition: background .12s; }
+button.blk-who > span:last-child:first-child { padding-left: 4px; }
+button.blk-who:hover:not(:disabled) { background: var(--fill); }
+.tr { margin-left: -16px; padding-left: 16px; }
+.editing { margin-left: -16px; margin-right: 4px; padding: 16px; border-radius: 16px; background: var(--fill); }
+.editing, .editing * { -webkit-user-select: none; user-select: none; }
+.editing textarea { -webkit-user-select: text; user-select: text; }
+.ed-part + .ed-part { margin-top: 12px; }
+.ed-h { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.ed-h .chip, .ed-h .ibtn { background: transparent; }
+.ed-h .chip { color: var(--ink); margin-left: -4px; }
+.ed-h .chip:hover, .ed-h .chip.on, .ed-h .ibtn:hover { background: var(--fill-2); }
+.ed-h .chip > .icon:last-child { margin-left: -4px; color: var(--ink-2); }
+.ed-text { display: block; width: 100%; margin: 0; padding: 4px 12px; border: 0; border-radius: 12px; outline: none; resize: none; overflow: hidden; background: var(--bg); font: 400 16px/28px var(--font); transition: box-shadow .12s; }
+.ed-text:focus { box-shadow: 0 0 0 2px var(--accent); }
+.ed-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 12px; }
+.ed-acts .btn.quiet:hover { background: var(--fill-2); }
+.ed-acts .btn.primary { margin-left: 4px; }
+
+/* MARK: 文件夹 — the sidebar's list, which takes recordings dragged onto it */
+.folds { display: flex; flex: 1; flex-direction: column; min-height: 72px; margin-top: 20px; }
+.folds-h { display: flex; align-items: center; height: 32px; padding: 0 4px 0 12px; color: var(--ink-2); font-weight: 500; }
+.folds-h .ibtn:hover { background: var(--fill-2); }
+.folds-l { flex: 1; min-height: 0; margin: 0 -8px; padding: 2px 8px; overflow-y: auto; }
+.folds-l::-webkit-scrollbar { width: 8px; }
+.folds-l::-webkit-scrollbar-thumb { border-width: 2px; }
+.fold { height: 36px; }
+.fold.over { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.fold .count { flex: none; }
+.trim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item { -webkit-user-drag: element; }
+.drag-chip { position: fixed; top: -100px; left: 0; padding: 4px 12px; border-radius: 8px; background: var(--ink); color: #FFFFFF; font: 500 14px/24px var(--font); white-space: nowrap; }
+.in-folder { display: inline-flex; align-items: center; gap: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.in-folder .icon { margin-left: -4px; }
+.badge.folder { background: var(--fill); color: var(--ink); }
+button.badge.folder:hover { background: var(--fill-2); box-shadow: none; }
+.search.sm { margin: 0; }
+.search.sm .input { height: 40px; padding-left: 44px; border-radius: 12px; font-size: 14px; }
+.search.sm > .icon { left: 12px; top: 8px; }
+.add-list { display: flex; flex-direction: column; min-height: 160px; max-height: clamp(160px, calc(100vh - 332px), 400px); margin: 16px -12px 0; overflow-y: auto; }
+.add-row { display: flex; align-items: center; gap: 12px; flex: none; width: 100%; min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: none; text-align: left; }
+.add-row:hover { background: var(--fill); }
+.add-row > .icon { color: var(--ink-2); }
+.add-row.on > .icon { color: var(--accent); }
+.add-row .dim { flex: none; font-variant-numeric: tabular-nums; }
+
+.head.in-fold { flex-wrap: wrap; gap: 12px 24px; }
+.head.in-fold h1 { flex: 1 0 180px; }
+
+/* MARK: 设置 › Agent */
+.agent-note { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--ink-2); }
+.agent-note.first { margin: 0 0 16px; }
+.cmd + .cmd { margin-top: 16px; }
+.cmd-h { display: flex; align-items: center; min-height: 32px; }
+.cmd pre { margin: 4px 0 0; padding: 12px 16px; border-radius: 12px; background: var(--fill); font: 400 14px/20px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

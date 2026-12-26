@@ -40,6 +40,7 @@ type Brief struct {
 	TodosOpen   int      `json:"todos_open"`
 	HasAudio    bool     `json:"has_audio"`
 	Tags        []string `json:"tags"`
+	Folder      string   `json:"folder"`
 	SourceName  string   `json:"source_name"`
 }
 
@@ -56,7 +57,7 @@ func brief(rec *core.Recording, todos map[string]int) Brief {
 		Progress: rec.Progress, Error: rec.Error, Duration: rec.Duration, RecordedAt: rec.RecordedAt, CreatedAt: rec.CreatedAt,
 		Summary: core.UnquoteMeIn(rec.Summary), People: core.Names(rec), NotesStatus: rec.NotesStatus, TodosOpen: todos[rec.ID],
 		HasAudio: rec.AudioFile != "" && fileExists(filepath.Join(core.RecDir(rec.ID), "audio.m4a")), Tags: rec.Tags,
-		SourceName: rec.SourceName}
+		Folder: rec.Folder, SourceName: rec.SourceName}
 }
 
 func fileExists(p string) bool {
@@ -154,8 +155,8 @@ func (Library) Status() Status {
 }
 
 // Recordings lists the library, newest first, optionally of one kind, with
-// one person or with one tag.
-func (Library) Recordings(kind, person, tag string) []Brief {
+// one person, with one tag or in one folder.
+func (Library) Recordings(kind, person, tag, folder string) []Brief {
 	todos := openTodoCounts()
 	out := []Brief{}
 	for _, r := range core.AllRecs("ORDER BY recorded_at DESC, created_at DESC") {
@@ -165,7 +166,7 @@ func (Library) Recordings(kind, person, tag string) []Brief {
 		if person != "" && !containsStr(core.Names(r), person) {
 			continue
 		}
-		if tag != "" && !containsStr(r.Tags, tag) {
+		if tag != "" && !containsStr(r.Tags, tag) || folder != "" && r.Folder != folder {
 			continue
 		}
 		out = append(out, brief(r, todos))
@@ -245,6 +246,7 @@ type Detail struct {
 	NotesModel  string            `json:"notes_model"`
 	NotesAt     string            `json:"notes_at"`
 	Tags        []string          `json:"tags"`
+	Folder      string            `json:"folder"`
 	Summary     string            `json:"summary"`
 	SourceName  string            `json:"source_name"`
 	SourcePath  string            `json:"source_path"`
@@ -260,6 +262,14 @@ type Detail struct {
 	// AutoFixed lines the word list fixed by itself, AutoFixes undoes them.
 	AutoFixed int     `json:"auto_fixed"`
 	AutoFixes []int64 `json:"auto_fixes"`
+	// NotesStale says the transcript was edited after the notes were written.
+	NotesStale bool `json:"notes_stale"`
+	// Undoable is the transcript's last change by hand, for Undo; 0 for none.
+	Undoable int64 `json:"undoable"`
+	// Guesses says parts of the transcript can be told by voice here.
+	Guesses bool `json:"guesses"`
+	// GuessReady says that takes no download first.
+	GuessReady bool `json:"guess_ready"`
 }
 
 // Recording is one recording with its transcript, notes, to-dos and insights.
@@ -304,7 +314,7 @@ func (Library) Recording(id string) (Detail, error) {
 		out.Speakers = append(out.Speakers, *s)
 	}
 	sort.SliceStable(out.Speakers, func(i, j int) bool { return out.Speakers[i].Seconds > out.Speakers[j].Seconds })
-	rows, _ := core.DB.Q("SELECT id, heard, word, created_at FROM corrections WHERE rec_id=? AND undone=0 ORDER BY id DESC LIMIT 5", id)
+	rows, _ := core.DB.Q("SELECT id, heard, word, created_at FROM corrections WHERE rec_id=? AND undone=0 AND source!='edit' ORDER BY id DESC LIMIT 5", id)
 	for _, r := range rows {
 		out.Corrections = append(out.Corrections, CorrectionInfo{ID: r.I("id"), Heard: r.S("heard"), Word: r.S("word"), CreatedAt: r.S("created_at")})
 	}
@@ -313,6 +323,11 @@ func (Library) Recording(id string) (Detail, error) {
 		out.AudioURL = mediaBase + id + "/audio.m4a"
 	}
 	out.AutoFixed, out.AutoFixes = core.AutoFixes(id)
+	out.Folder = rec.Folder
+	out.Undoable = core.LastEdit(id)
+	out.NotesStale = rec.Notes != nil && rec.EditedAt > rec.NotesAt
+	out.Guesses = out.HasAudio && core.Speech != nil
+	out.GuessReady = out.Guesses && voicesReady()
 	return out, nil
 }
 
@@ -396,9 +411,16 @@ type Imported struct {
 	Refused int `json:"refused"`
 }
 
-// Import queues audio and video files, and the media inside folders.
-func (Library) Import(paths []string) (Imported, error) {
-	return importPaths(paths)
+// Import queues audio and video files, and the media inside folders; folder
+// is the library's folder to put them in, "" for none.
+func (Library) Import(paths []string, folder string) (Imported, error) {
+	return importInto(paths, folder)
+}
+
+func importInto(paths []string, folder string) (Imported, error) {
+	in, err := importPaths(paths)
+	core.FileNew(in.IDs, folder)
+	return in, err
 }
 
 func importPaths(paths []string) (Imported, error) {
@@ -446,13 +468,14 @@ func importPaths(paths []string) (Imported, error) {
 	return Imported{IDs: ids, New: added, Refused: refused}, nil
 }
 
-// ChooseAndImport opens the system's file dialog and queues what was chosen.
-func (Library) ChooseAndImport(ctx context.Context) (Imported, error) {
+// ChooseAndImport opens the system's file dialog and queues what was chosen,
+// into one of the library's folders when given.
+func (Library) ChooseAndImport(ctx context.Context, folder string) (Imported, error) {
 	paths, err := chooseMedia(mygo.CallerWindow(ctx))
 	if err != nil || len(paths) == 0 {
 		return Imported{IDs: []string{}}, err
 	}
-	return importPaths(paths)
+	return importInto(paths, folder)
 }
 
 func chooseMedia(parent *mygo.Window) ([]string, error) {
@@ -476,13 +499,20 @@ func (Library) Undo(id string, correction int64) (int, error) {
 	return core.Undo(id, correction)
 }
 
-// EditLine changes the text of one line.
-func (Library) EditLine(id string, idx int, text string) error {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return errors.New("内容不能为空")
-	}
-	return core.SetLineText(id, idx, text)
+// EditLines gives count lines from line from new words and voices; was is
+// the text they had when the edit began. Undo takes it back.
+func (Library) EditLines(id string, from, count int, was string, parts []core.EditPart) (core.EditResult, error) {
+	return core.EditLines(id, from, count, was, parts)
+}
+
+// GuessVoices says whose voice each part of an edit sounds like.
+func (Library) GuessVoices(ctx context.Context, id string, from, count int, parts []core.EditPart) ([]core.VoiceGuess, error) {
+	return core.GuessVoices(ctx, id, from, count, parts)
+}
+
+// SplitByVoice cuts an edited stretch where another voice takes over.
+func (Library) SplitByVoice(ctx context.Context, id string, from, count int, parts []core.EditPart) ([]core.EditPart, error) {
+	return core.SplitByVoice(ctx, id, from, count, parts)
 }
 
 // FindIn is every line of a recording that matches a query.
@@ -525,23 +555,7 @@ func (Library) DeleteInsight(id int64) error {
 func (Library) Todos(status string) []core.TodoRow { return core.AllTodos(status) }
 
 // SetTodo ticks a to-do off ("done") or opens it again ("open").
-func (Library) SetTodo(id int64, status string) error {
-	if status != "open" && status != "done" && status != "dismissed" {
-		return errors.New("未知的状态")
-	}
-	done := ""
-	if status != "open" {
-		done = core.NowISO()
-	}
-	if _, err := core.DB.X("UPDATE todos SET status=?, done_at=? WHERE id=?", status, done, id); err != nil {
-		return err
-	}
-	if row, _ := core.DB.Q1("SELECT rec_id FROM todos WHERE id=?", id); row != nil {
-		_, _ = core.WriteFolder(row.S("rec_id"))
-		recordingChanged(row.S("rec_id"))
-	}
-	return nil
-}
+func (Library) SetTodo(id int64, status string) error { return core.SetTodo(id, status) }
 
 // PublicLLM are the AI settings without the key.
 type PublicLLM struct {
@@ -583,6 +597,8 @@ type PublicSettings struct {
 	// ModelHub is where the built-in transcription's models download from:
 	// "" (automatic), "huggingface" or "mirror".
 	ModelHub string `json:"model_hub"`
+	// Agent is what agents may do: "" reads and manages, "read" or "off".
+	Agent string `json:"agent"`
 }
 
 // SettingsInput is the general settings form.
@@ -612,7 +628,7 @@ func publicSettings() PublicSettings {
 		ASR: PublicASR{Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
 			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR)},
 		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),
-		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix(), ModelHub: s.ModelHub}
+		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix(), ModelHub: s.ModelHub, Agent: s.Agent}
 }
 
 // Settings are the current settings.

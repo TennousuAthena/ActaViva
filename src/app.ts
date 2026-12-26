@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { onFileDrop } from "mygo-runtime";
 import {
   Library, events,
-  type Brief, type Detail, type DetailLine, type HitLine, type Insight, type KindInfo, type Notes, type Ref,
+  type Brief, type Detail, type DetailLine, type HitLine, type Insight, type Notes, type Ref,
   type SearchResult, type FindResult, type SpeakerInfo, type TodoRow, type Turn, type Topic,
 } from "./mygo";
 import { I, Icon, type IconType } from "./icons";
@@ -20,6 +20,8 @@ import { PersonPage, reidentify, VoicesPage, watchVoiceJob } from "./voices";
 import { SettingsPage } from "./settings";
 import { NewKindModal } from "./words";
 import { Faces, KindBadge, kindIconOf, kindInk, kindOf, loadTags, Tag, tagNames, useTags } from "./looks";
+import { AskName, type Editing, ParagraphEditor, saveLines, textOf, type Who, whoItems } from "./edit";
+import { AddToFolder, folderItems, folderHash, FolderList, loadFolders, NewFolder, openFolder, useFolders } from "./folders";
 import { loudness, speakerAt, talkWith } from "./talk";
 import { LiveCard, RecordButton, SideLive, watchLive } from "./record";
 import { Guide, NoLLM, watchGuide } from "./guide";
@@ -51,8 +53,10 @@ function App() {
     loadStatus();
     loadPeople();
     loadTags();
-    const later = debounce(loadStatus, 600);
+    loadFolders();
+    const later = debounce(() => { loadStatus(); loadFolders(); }, 600);
     const off = events.recordingChanged.on(later);
+    const offLibrary = events.libraryChanged.on(debounce(() => { loadFolders(); loadTags(); }, 100));
     const offPeople = events.peopleChanged.on(debounce(loadPeople, 200));
     const offJob = watchVoiceJob();
     const offLive = watchLive();
@@ -86,7 +90,7 @@ function App() {
     document.addEventListener("click", click);
     document.addEventListener("keydown", key);
     return () => {
-      off(); offPeople(); offJob(); offLive(); offGuide(); offNav(); clearInterval(iv);
+      off(); offLibrary(); offPeople(); offJob(); offLive(); offGuide(); offNav(); clearInterval(iv);
       document.removeEventListener("contextmenu", ctx);
       document.removeEventListener("click", click);
       document.removeEventListener("keydown", key);
@@ -104,7 +108,7 @@ function App() {
       depth = 0;
       setDrag(false);
       if (!paths.length) return;
-      try { afterImport(await Library.import(paths), true); } catch (e) { fail(e); }
+      try { afterImport(await Library.import(paths, openFolder()), true); } catch (e) { fail(e); }
     });
     return () => { off(); removeEventListener("dragenter", enter); removeEventListener("dragleave", leave); removeEventListener("dragover", over); removeEventListener("drop", drop); };
   }, []);
@@ -169,13 +173,14 @@ function Side({ route }: { route: Route }) {
     ["library", "#/", I.library, "录音", 0], ["ask", "#/ask", I.ask, "问答", 0], ["todos", "#/todos", I.todos, "待办", status?.todos_mine || 0],
     ["voices", "#/voices", I.voices, "声纹", 0], ["settings", "#/settings", I.settings, "设置", 0],
   ];
+  const folder = route.page === "library" ? route.params.folder || "" : "";
   const meOn = route.page === "person" && route.name === owner;
   return html`<aside class="side">
     <nav class="navs">
-      ${items.map(([page, href, icon, label, badge]) => html`<button class=${"nav" + (active === page && !meOn ? " on" : "")} aria-current=${active === page ? "page" : undefined}
+      ${items.map(([page, href, icon, label, badge]) => html`<button class=${"nav" + (active === page && !meOn && !(folder && page === "library") ? " on" : "")} aria-current=${active === page ? "page" : undefined}
         onClick=${() => nav(href, { root: true })}><${Icon} of=${icon} /><span class="grow">${label}</span>${badge ? html`<span class="count">${badge}</span>` : ""}</button>`)}
     </nav>
-    <div class="side-gap"></div>
+    <${FolderList} on=${folder} />
     <div class="side-foot">
       <${SideLive} onLibrary=${active === "library"} />
       ${running.slice(0, 2).map((r) => html`<button class="side-job" onClick=${() => nav("#/r/" + r.id)}>
@@ -204,18 +209,11 @@ function SearchBox({ initial = "" }: { initial?: string }) {
 }
 
 /** What can be done to a recording, from its ⋯ and its right-click menus. */
-function recordingItems(r: { id: string; kind: string; status: string; imported?: boolean; tags: string[] }, act: {
-  open?: () => void; rename: () => void; setKind: (k: string) => void; newKind: () => void; newTag: () => void; reload?: () => void;
+function recordingItems(r: { id: string; kind: string; status: string; imported?: boolean; tags: string[]; folder: string }, act: {
+  open?: () => void; rename: () => void; setKind: (k: string) => void; newKind: () => void; newTag: () => void; newFolder: () => void; reload?: () => void;
 }): MenuItem[] {
   const busy = r.status === "queued" || r.status === "processing";
-  // Both throw away what's there, so they ask first and say what goes.
-  const reprocess = async (from: "notes" | "transcribe") => {
-    const ok = from === "notes"
-      ? await confirmBox("重新生成纪要？", "重新生成", "将替换现有纪要，已完成的待办不受影响")
-      : await confirmBox("重新转写？", "重新转写", "将重新生成原文和纪要；已更正的文字、未录入声纹的名字会丢失", true);
-    if (!ok) return;
-    try { await Library.reprocess(r.id, from); toast(from === "notes" ? "正在重新生成纪要" : "正在重新转写"); act.reload?.(); } catch (e) { fail(e); }
-  };
+  const again = (from: "notes" | "transcribe") => reprocess(r.id, from, act.reload);
   const items: MenuItem[] = [];
   if (act.open) items.push({ label: "打开", icon: I.note, run: act.open });
   items.push(
@@ -228,9 +226,10 @@ function recordingItems(r: { id: string; kind: string; status: string; imported?
       ...allTags().map((t) => ({ label: t, checked: r.tags.includes(t), run: () => setTagsOf(r.id, r.tags.includes(t) ? r.tags.filter((x) => x !== t) : [...r.tags, t], act.reload) })),
       { label: "新标签…", icon: I.add, gap: allTags().length > 0, run: act.newTag },
     ] },
+    { label: "文件夹", icon: I.folder, items: folderItems([r.id], r.folder, act.newFolder, act.reload) },
     { label: "重新处理", icon: I.redo, disabled: busy, items: [
-      { label: "重新生成纪要", run: () => reprocess("notes") },
-      ...(r.imported ? [] : [{ label: "重新转写", run: () => reprocess("transcribe") }]),
+      { label: "重新生成纪要", run: () => again("notes") },
+      ...(r.imported ? [] : [{ label: "重新转写", run: () => again("transcribe") }]),
       { label: "重新识别说话人", icon: I.scan, run: () => reidentify([r.id]) },
     ] },
     { label: "导出", icon: I.export, disabled: busy, items: [
@@ -243,6 +242,22 @@ function recordingItems(r: { id: string; kind: string; status: string; imported?
     } },
   );
   return items;
+}
+
+/** Takes back a transcript's last change by hand. */
+async function undoEdit(rec: Detail, reload: () => void) {
+  try { await Library.undo(rec.id, rec.undoable); toast("已撤销"); } catch (e) { fail(e); }
+  reload();
+}
+
+/** Processes a recording again from its notes or its sound. Both throw away
+ * what's there, so they ask first and say what goes. */
+async function reprocess(id: string, from: "notes" | "transcribe", reload?: () => void) {
+  const ok = from === "notes"
+    ? await confirmBox("重新生成纪要？", "重新生成", "将替换现有纪要，已完成的待办不受影响")
+    : await confirmBox("重新转写？", "重新转写", "将重新生成原文和纪要；已修改的文字、未录入声纹的名字会丢失", true);
+  if (!ok) return;
+  try { await Library.reprocess(id, from); toast(from === "notes" ? "正在重新生成纪要" : "正在重新转写"); reload?.(); } catch (e) { fail(e); }
 }
 
 const allTags = tagNames;
@@ -262,6 +277,19 @@ function NewTag({ tags, close, done }: { tags: string[]; close: () => void; done
   </${Modal}>`;
 }
 
+/** Drags a recording to a folder in the sidebar, under a small label. */
+function dragRec(e: DragEvent, r: Brief) {
+  if (!e.dataTransfer) return;
+  e.dataTransfer.setData("text/x-actaviva-rec", r.id);
+  e.dataTransfer.effectAllowed = "move";
+  const chip = document.createElement("div");
+  chip.className = "drag-chip";
+  chip.textContent = trunc(r.title || r.source_name, 20);
+  document.body.append(chip);
+  e.dataTransfer.setDragImage(chip, 12, 16);
+  setTimeout(() => chip.remove());
+}
+
 async function setKindOf(id: string, k: string, reload?: () => void) {
   try {
     await Library.setKind(id, k);
@@ -272,30 +300,30 @@ async function setKindOf(id: string, k: string, reload?: () => void) {
 
 function LibraryPage({ route }: { route: Route }) {
   const status = statusStore.use();
-  const [recs, setRecs] = useState<Brief[] | null>(null);
-  const [kinds, setKinds] = useState<KindInfo[]>([]);
+  const [all, setAll] = useState<Brief[] | null>(null);
   const [renaming, setRenaming] = useState<Brief | null>(null);
   const [kindFor, setKindFor] = useState<string | null>(null);
   const [tagFor, setTagFor] = useState<Brief | null>(null);
+  const [folderFor, setFolderFor] = useState<string[] | null>(null);
+  const [adding, setAdding] = useState(false);
   const [tagMenu, setTagMenu] = useState<HTMLElement | null>(null);
   const tags = useTags();
   const kind = route.params.kind || "";
   const person = route.params.person || "";
   const tag = route.params.tag || "";
-  const load = useCallback(() => {
-    Library.recordings(kind, person, tag).then(setRecs).catch(fail);
-    Library.kinds().then(setKinds).catch(() => {});
-  }, [kind, person, tag]);
+  const folder = route.params.folder || "";
+  const load = useCallback(() => { Library.recordings("", person, tag, folder).then(setAll).catch(fail); }, [person, tag, folder]);
+  const recs = useMemo(() => all && (kind ? all.filter((r) => r.kind === kind) : all), [all, kind]);
   useEffect(() => { load(); }, [load, status?.kind_list?.length]);
   useEffect(() => {
     const later = debounce(load, 400);
     return events.recordingChanged.on((c) => {
-      setRecs((rs) => rs && rs.map((r) => (r.id === c.id && !c.deleted ? { ...r, status: c.status, stage: c.stage, stage_label: c.stage_label, progress: c.progress, title: c.title || r.title } : r)));
+      setAll((rs) => rs && rs.map((r) => (r.id === c.id && !c.deleted ? { ...r, status: c.status, stage: c.stage, stage_label: c.stage_label, progress: c.progress, title: c.title || r.title } : r)));
       later();
     });
   }, [load]);
   const importFiles = async () => {
-    try { afterImport(await Library.chooseAndImport(), false); } catch (e) { fail(e); }
+    try { afterImport(await Library.chooseAndImport(folder), false); } catch (e) { fail(e); }
   };
   const setFilter = (k: string, v: string) => {
     const p = new URLSearchParams(route.params);
@@ -315,17 +343,18 @@ function LibraryPage({ route }: { route: Route }) {
     return g;
   }, [recs]);
   const filtered = !!(kind || person || tag);
-  // Only kinds some recording has, and the one picked.
-  const chips = kinds.filter((k) => k.count > 0 || k.id === kind);
+  // Only kinds some recording here has, and the one picked.
+  const chips = kindList().filter((k) => k.id === kind || all?.some((r) => r.kind === k.id));
   const menu = (r: Brief) => recordingItems(r, {
     open: () => nav("#/r/" + r.id), rename: () => setRenaming(r), setKind: (k) => setKindOf(r.id, k, load), newKind: () => setKindFor(r.id),
-    newTag: () => setTagFor(r), reload: load,
+    newTag: () => setTagFor(r), newFolder: () => setFolderFor([r.id]), reload: load,
   });
   // An empty library has nothing to search or filter: it says how to bring recordings in.
   const first = recs !== null && !recs.length && !filtered;
   return html`<div class="page">
-    <header class="head"><h1>录音</h1><div class="row">
-      <button class="btn" onClick=${importFiles}><${Icon} of=${I.add} />导入</button><${RecordButton} /></div></header>
+    <header class=${"head" + (folder ? " in-fold" : "")}><h1 class="trim">${folder || "录音"}</h1><div class="row">
+      ${folder && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} of=${I.newFolder} />添加录音</button>`}
+      <button class="btn" onClick=${importFiles}><${Icon} of=${I.add} />导入</button><${RecordButton} folder=${folder} /></div></header>
     <${LiveCard} />
     ${!first && html`<${SearchBox} />`}
     ${!first && html`<div class="filters">
@@ -342,11 +371,14 @@ function LibraryPage({ route }: { route: Route }) {
     </div>`}
     ${recs === null ? html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`
       : !recs.length ? html`<div class="empty">${filtered ? html`<span>无符合条件的录音</span>`
+          : folder ? html`<b class="empty-h">暂无录音</b><span>点按「添加录音」，或将录音拖到侧栏的文件夹</span>`
           : html`<b class="empty-h">暂无录音</b><span>点按「录音」，或将文件拖入窗口</span>`}</div>`
-      : groups.map((g) => html`<section class="group"><h2 class="month">${g.label}</h2>${g.items.map((r) => html`<${RecItem} r=${r} key=${r.id} menu=${menu} />`)}</section>`)}
+      : groups.map((g) => html`<section class="group"><h2 class="month">${g.label}</h2>${g.items.map((r) => html`<${RecItem} r=${r} key=${r.id} menu=${menu} inFolder=${!!folder} />`)}</section>`)}
     ${renaming && html`<${RenameRec} title=${renaming.title || renaming.source_name} close=${() => setRenaming(null)}
       apply=${async (t: string) => { try { await Library.rename(renaming.id, t); toast("已重命名"); setRenaming(null); load(); } catch (e) { fail(e); } }} />`}
     ${kindFor && html`<${NewKindModal} close=${() => setKindFor(null)} done=${(k: string) => setKindOf(kindFor, k, load)} />`}
+    ${folderFor && html`<${NewFolder} ids=${folderFor} close=${() => setFolderFor(null)} done=${load} />`}
+    ${adding && html`<${AddToFolder} folder=${folder} close=${() => setAdding(false)} done=${load} />`}
     ${tagFor && html`<${NewTag} tags=${tagFor.tags} close=${() => setTagFor(null)} done=${(t: string[]) => setTagsOf(tagFor.id, t, load)} />`}
   </div>`;
 }
@@ -359,16 +391,17 @@ function RenameRec({ title, close, apply }: { title: string; close: () => void; 
   </${Modal}>`;
 }
 
-function RecItem({ r, menu }: { r: Brief; menu: (r: Brief) => MenuItem[] }) {
+function RecItem({ r, menu, inFolder }: { r: Brief; menu: (r: Brief) => MenuItem[]; inFolder: boolean }) {
   const d = parseDate(r.recorded_at);
   const busy = r.status === "queued" || r.status === "processing";
   const open = () => nav("#/r/" + r.id);
-  return html`<div class="item" data-rec=${r.id} role="link" tabIndex=${0} onClick=${open} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && open()}
+  return html`<div class="item" data-rec=${r.id} role="link" tabIndex=${0} draggable onDragStart=${(e: DragEvent) => dragRec(e, r)} onClick=${open} onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && open()}
       onContextMenu=${(e: MouseEvent) => openContext(e, menu(r))}>
     <div class="day">${d ? html`<b>${d.getDate()}</b><span>周${WD[d.getDay()]}</span>` : html`<b>—</b>`}</div>
     <div>
       <div class="item-title">${r.title || r.source_name}</div>
-      <div class="item-meta"><${KindBadge} id=${r.kind} />${r.tags.map((t) => html`<${Tag} name=${t} key=${t} />`)}<span>${minutes(r.duration)}</span>
+      <div class="item-meta"><${KindBadge} id=${r.kind} />${r.tags.map((t) => html`<${Tag} name=${t} key=${t} />`)}
+        ${r.folder && !inFolder && html`<span class="in-folder"><${Icon} of=${I.folder} />${r.folder}</span>`}<span>${minutes(r.duration)}</span>
         ${r.people.length > 0 && html`<span class="people-line"><${Faces} names=${r.people} max=${4} named /><span class="names">${r.people.join("、")}</span></span>`}</div>
       ${r.summary && html`<div class="item-sum">${r.summary}</div>`}
     </div>
@@ -395,9 +428,13 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
   const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
   const [newKind, setNewKind] = useState(false);
   const [newTag, setNewTag] = useState(false);
+  const [newFolder, setNewFolder] = useState(false);
+  const [folderAt, setFolderAt] = useState<HTMLElement | null>(null);
+  const folders = useFolders();
   const [kindAt, setKindAt] = useState<HTMLElement | null>(null);
   const [tagAt, setTagAt] = useState<HTMLElement | null>(null);
   const allTagsNow = useTags();
+  const llm = useLLM();
   const audioRef = useRef<HTMLAudioElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const handle = useRef<Handle>({});
@@ -410,7 +447,7 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
     if (c.deleted) { back(); return; }
     setRec((r) => {
       if (!r) return r;
-      if (r.status !== c.status || r.stage !== c.stage || r.notes_status !== c.notes_status || r.title !== c.title) { load(); return r; }
+      if (c.outside || r.status !== c.status || r.stage !== c.stage || r.notes_status !== c.notes_status || r.title !== c.title) { load(); return r; }
       return { ...r, progress: c.progress, error: c.error };
     });
   }), [id, load]);
@@ -459,9 +496,9 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
   const busy = rec.status === "queued" || rec.status === "processing";
   const imported = rec.stages?.transcribe === "imported";
   const topics = rec.notes?.topics || [];
-  const menu = recordingItems({ id, kind: rec.kind, status: rec.status, imported, tags: rec.tags }, {
+  const menu = recordingItems({ id, kind: rec.kind, status: rec.status, imported, tags: rec.tags, folder: rec.folder }, {
     rename: () => { titleRef.current?.focus(); titleRef.current?.select(); }, setKind: (k) => setKindOf(id, k, load), newKind: () => setNewKind(true),
-    newTag: () => setNewTag(true), reload: load,
+    newTag: () => setNewTag(true), newFolder: () => setNewFolder(true), reload: load,
   });
   const meta = [longDate(rec.recorded_at), minutes(rec.duration), rec.has_audio ? "" : "无音频"].filter(Boolean).join(" · ");
   const kindItems: MenuItem[] = [
@@ -491,6 +528,13 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
           : html`<button class="badge add" onClick=${(e: MouseEvent) => setKindAt(kindAt ? null : (e.currentTarget as HTMLElement))}><${Icon} of=${I.add} />类型</button>`}
         ${rec.tags.map((t) => html`<${Tag} name=${t} key=${t} remove=${() => setTagsOf(id, rec.tags.filter((x) => x !== t), load)} />`)}
         <button class="badge add" aria-haspopup="menu" onClick=${addTag}><${Icon} of=${I.add} />标签</button>
+        <button class=${"badge " + (rec.folder ? "pick folder" : "add")} title=${rec.folder ? "移动到其他文件夹" : ""} aria-haspopup="menu"
+          onClick=${(e: MouseEvent) => { if (folders.length) setFolderAt(folderAt ? null : (e.currentTarget as HTMLElement)); else setNewFolder(true); }}>
+          ${rec.folder ? html`<${Icon} of=${I.folder} />${rec.folder}<${Icon} of=${I.down} />` : html`<${Icon} of=${I.add} />文件夹`}</button>
+        ${folderAt && html`<${Menu} anchor=${folderAt} align="start" onClose=${() => setFolderAt(null)} items=${[
+          ...(rec.folder ? [{ label: `打开「${trunc(rec.folder, 12)}」`, icon: I.folder, run: () => nav(folderHash(rec.folder)) }] : []),
+          ...folderItems([id], rec.folder, () => setNewFolder(true), load).map((x, i) => (rec.folder && !i ? { ...x, gap: true } : x)),
+        ]} />`}
         ${rec.people.length > 0 && html`<span class="facets-gap"></span>${rec.people.map((n) => html`<button class="who-chip" key=${n} title=${`${n} 的声纹页`} onClick=${() => nav(personHash(n))}>
           <${Avatar} name=${n} size=${20} talk />${n}</button>`)}`}
         ${kindAt && html`<${Menu} anchor=${kindAt} align="start" items=${kindItems} onClose=${() => setKindAt(null)} />`}
@@ -501,6 +545,9 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
       </div>
       ${rec.auto_fixed > 0 && html`<div class="fixed intent"><span>已按词表更正 ${rec.auto_fixed} 处</span>
         <button class="btn sm quiet reveal" onClick=${undoFixes}><${Icon} of=${I.undo} />撤销</button></div>`}
+      ${rec.notes_stale && !busy && html`<div class="fixed intent"><span>原文已修改</span>
+        ${llm && html`<button class="btn sm quiet" onClick=${() => reprocess(id, "notes", load)}><${Icon} of=${I.redo} />重新生成纪要</button>`}
+        ${rec.undoable > 0 && html`<button class="btn sm quiet reveal" onClick=${() => undoEdit(rec, load)}><${Icon} of=${I.undo} />撤销上次修改</button>`}</div>`}
       ${busy && html`<div class="status"><${Icon} of=${I.loader} spin />
         <span>${rec.status === "queued" ? (rec.error || "排队") : rec.stage_label || "处理中"}</span>${rec.status === "processing" && html`<b>${pct(overall(rec.stage, rec.progress))}%</b>`}</div>`}
       ${rec.status === "failed" && html`<div class="status bad"><${Icon} of=${I.alert} /><span class="grow">${rec.error}</span><button class="btn sm" onClick=${async () => { try { await Library.reprocess(id, rec.stage || "prepare"); load(); } catch (e) { fail(e); } }}>重试</button></div>`}
@@ -522,6 +569,7 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
     ${rec.has_audio && html`<${Player} src=${rec.audio_url} duration=${rec.duration} topics=${topics} audioRef=${audioRef} onTick=${(x: number) => handle.current.tick?.(x)}
       recId=${id} lines=${rec.speakers.length ? rec.lines : []} />`}
     ${newKind && html`<${NewKindModal} close=${() => setNewKind(false)} done=${(k: string) => setKindOf(id, k, load)} />`}
+    ${newFolder && html`<${NewFolder} ids=${[id]} close=${() => setNewFolder(false)} done=${load} />`}
     ${newTag && html`<${NewTag} tags=${rec.tags} close=${() => setNewTag(false)} done=${(t: string[]) => setTagsOf(id, t, load)} />`}
   </div>`;
 }
@@ -694,24 +742,33 @@ function AskOne({ rec }: { rec: Detail }) {
   </div>`;
 }
 
-type Block = { speaker: number; who: string; start: number; lines: DetailLine[] };
+type Block = { speaker: number; who: string; start: number; lines: DetailLine[]; /** Goes on from the paragraph before, by the same speaker. */ more: boolean };
+/** A paragraph of one voice ends after this many characters, at a sentence's end. */
+const LONG = 240;
 function blocksOf(lines: DetailLine[]) {
   const voices = lines.some((l) => l.speaker >= 0);
   const out: Block[] = [];
+  let size = 0;
   for (const l of lines) {
     const last = out[out.length - 1];
     const prev = last && last.lines[last.lines.length - 1];
-    const brk = !last || !prev || (voices ? l.speaker !== last.speaker : last.lines.length >= 6 || l.start - prev.end > 4);
-    if (brk) out.push({ speaker: l.speaker, who: l.who, start: l.start, lines: [l] });
-    else last!.lines.push(l);
+    const turn = !last || (voices && l.speaker !== last.speaker);
+    const long = voices ? !!prev && size >= LONG && /[。？！.?!…]["”』」）)]?$/.test(prev.text) : !!last && last.lines.length >= 6;
+    if (turn || !prev || long || l.start - prev.end > 4) {
+      out.push({ speaker: l.speaker, who: l.who, start: l.start, lines: [l], more: !turn && voices });
+      size = 0;
+    } else last!.lines.push(l);
+    size += l.text.length;
   }
   return { blocks: out, voices };
 }
 
+const within = (b: Block, idx: number) => b.lines[0]!.idx <= idx && b.lines[b.lines.length - 1]!.idx >= idx;
+
 // Space kept clear under the transcript: the player (64) and its 24 margins.
 const UNDER_TRANSCRIPT = 112;
 
-function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (t: number, play?: boolean, until?: number) => void; reload: () => void; handle: { current: Handle }; owner: string }) {
+function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (t: number, play?: boolean, until?: number) => void; reload: () => Promise<unknown>; handle: { current: Handle }; owner: string }) {
   const box = useRef<HTMLDivElement>(null);
   const els = useRef<Record<number, HTMLElement>>({});
   const cur = useRef(-1);
@@ -726,6 +783,11 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
   const [sel, setSel] = useState<{ text: string; x: number; y: number } | null>(null);
   const [fix, setFix] = useState<string | null>(null);
   const [remember, setRemember] = useState<SpeakerInfo | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [whoseAt, setWhoseAt] = useState<{ el: HTMLElement; b: Block } | null>(null);
+  const [naming, setNaming] = useState<Block | null>(null);
+  const saveEdit = useRef<(() => Promise<boolean>) | null>(null);
+  const people = [...usePeople().keys()];
   const { blocks, voices } = useMemo(() => blocksOf(rec.lines), [rec.lines]);
   const starts = useMemo(() => rec.lines.map((l) => l.start), [rec.lines]);
   const hitMap = useMemo(() => Object.fromEntries((hits || []).map((h) => [h.idx, h])) as Record<number, HitLine>, [hits]);
@@ -753,9 +815,11 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (starts[mid]! <= t + 0.05) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
     return ans;
   };
+  const editRef = useRef(editing);
+  editRef.current = editing;
   const scrollTo = (el?: HTMLElement) => {
     const b = box.current;
-    if (!b || !el) return;
+    if (!b || !el?.isConnected || editRef.current) return;
     const r = el.getBoundingClientRect(), br = b.getBoundingClientRect();
     if (b.scrollHeight > b.clientHeight + 4) {
       if (r.top < br.top + 40 || r.bottom > br.bottom - 40) b.scrollTo({ top: b.scrollTop + r.top - br.top - b.clientHeight / 3, behavior: "smooth" });
@@ -822,13 +886,63 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
     if (!s || !text || !box.current || !s.rangeCount || !box.current.contains(s.getRangeAt(0).commonAncestorContainer)) return "";
     return text;
   };
-  const onMouseUp = () => {
+  const onMouseUp = (e: MouseEvent) => {
+    if ((e.target as HTMLElement).closest(".editing")) return;
     const text = selected();
     if (!text || text.length > 24 || text.includes("\n") || !box.current) { setSel(null); return; }
     const r = getSelection()!.getRangeAt(0).getBoundingClientRect();
     const br = box.current.getBoundingClientRect();
     setSel({ text, x: r.left - br.left + box.current.scrollLeft, y: r.bottom - br.top + box.current.scrollTop + 8 });
   };
+  // A click plays from a sentence, a double click edits its paragraph: the
+  // first waits to see whether a second comes.
+  const clicked = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(clicked.current), []);
+  const onLine = (e: MouseEvent, l: DetailLine) => {
+    clearTimeout(clicked.current);
+    if (e.detail > 1 || getSelection()?.toString()) return;
+    clicked.current = setTimeout(() => seek(l.start), 260);
+  };
+  const busy = rec.status === "processing";
+  const startEdit = async (b: Block, caret = 0) => {
+    clearTimeout(clicked.current);
+    if (busy) { toast("正在处理，完成后可修改原文"); return; }
+    getSelection()?.removeAllRanges();
+    setSel(null);
+    const first = b.lines[0]!, open = editRef.current;
+    if (!open) { setEditing({ from: first.idx, lines: b.lines, caret }); return; }
+    // The paragraph open now is saved first, which can move this one's lines.
+    if (saveEdit.current && !(await saveEdit.current())) return;
+    pendingEdit.current = { start: first.start, text: textOf(b.lines), caret };
+    setAgain((n) => n + 1);
+  };
+  const pendingEdit = useRef<{ start: number; text: string; caret: number } | null>(null);
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    const p = pendingEdit.current;
+    if (!p) return;
+    pendingEdit.current = null;
+    const b = blocks.find((x) => x.lines[0]!.start === p.start && textOf(x.lines) === p.text);
+    if (b) setEditing({ from: b.lines[0]!.idx, lines: b.lines, caret: p.caret });
+  }, [again]);
+  const onDouble = (e: MouseEvent, b: Block) => {
+    if (!(e.target as HTMLElement).closest(".blk-p")) return;
+    startEdit(b, caretAt(e, b));
+  };
+  /** Where in a paragraph's text the pointer is. */
+  const caretAt = (e: MouseEvent, b: Block) => {
+    const r = document.caretRangeFromPoint(e.clientX, e.clientY);
+    const ln = (r?.startContainer.parentElement as HTMLElement | null)?.closest<HTMLElement>(".ln");
+    const i = ln ? b.lines.findIndex((l) => l.idx === +ln.dataset.idx!) : -1;
+    if (!r || !ln || i < 0) return textOf(b.lines).length;
+    const upTo = document.createRange();
+    upTo.selectNodeContents(ln);
+    upTo.setEnd(r.startContainer, r.startOffset);
+    return textOf(b.lines.slice(0, i)).length + upTo.toString().length;
+  };
+  // Gives a paragraph to another voice, as it stands.
+  const giveTo = (b: Block, w: Who, name: string) => saveLines(rec, b.lines[0]!.idx, b.lines, [{ ...w, text: textOf(b.lines) }], reload, `已改为「${name}」`);
+  const whose = (b: Block) => whoItems(rec, people, { speaker: b.speaker, name: "" }, (w) => giveTo(b, w, w.name || rec.speakers.find((s) => s.speaker === w.speaker)?.name || ""), () => setNaming(b));
   const doFix = async (word: string, learn: boolean) => {
     if (!fix) return;
     try {
@@ -901,8 +1015,15 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
     const line = ln ? rec.lines.find((l) => l.idx === +ln.dataset.idx!) : undefined;
     const block = blk ? blocks[+blk.dataset.b!] : undefined;
     const items: MenuItem[] = [];
+    if ((e.target as HTMLElement).closest(".editing")) return;
     if (line) items.push({ label: "从此处播放", icon: I.play, run: () => seek(line.start) }, { label: "复制本句", icon: I.copy, run: () => copyText(line.text) });
-    if (block) items.push({ label: "复制本段", icon: I.copy, run: () => copyText(block.lines.map((l) => l.text).join("")) });
+    if (block) {
+      const caret = line ? caretAt(e, block) : 0;
+      items.push({ label: "复制本段", icon: I.copy, run: () => copyText(textOf(block.lines)) },
+        { label: "修改本段", icon: I.rename, gap: true, disabled: busy, run: () => startEdit(block, caret) });
+      if (voices) items.push({ label: "更改说话人", icon: I.person, disabled: busy, items: whose(block) });
+    }
+    if (rec.undoable > 0) items.push({ label: "撤销上次修改", icon: I.undo, gap: true, disabled: busy, run: () => undoEdit(rec, reload) });
     openContext(e, items);
   };
   return html`<section class="tr-col intent">
@@ -928,20 +1049,26 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
       </div>
       ${who && html`<${SpeakerPop} rec=${rec} who=${who} owner=${owner} close=${() => setWho(null)} reload=${reload} remember=${() => { setRemember(who.s); setWho(null); }} seek=${seek} />`}
     </div>
-    <div class="tr selectable" ref=${box} onMouseUp=${onMouseUp} onWheel=${onWheel} onContextMenu=${onContext}>
+    <div class="tr selectable" ref=${box} onMouseUp=${onMouseUp} onWheel=${onWheel} onContextMenu=${onContext}
+      onMouseDown=${(e: MouseEvent) => { if (e.detail > 1 && (e.target as HTMLElement).closest(".blk-p")) e.preventDefault(); }}>
       ${!rec.lines.length && html`<div class="empty sm">${rec.status === "ready" ? "暂无原文" : html`<${Icon} of=${I.loader} spin />`}</div>`}
-      ${blocks.map((b, bi) => html`<div class="blk" data-b=${bi}>
-        <div class="blk-h">${voices && b.speaker >= 0 && html`<${Avatar} name=${b.who} size=${24} />`}${voices && html`<span class="blk-who">${b.who || "未识别"}</span>`}<span class="tt">${clock(b.start)}</span></div>
+      ${blocks.map((b, bi) => editing && b.lines[0]!.idx > editing.from && b.lines[0]!.idx < editing.from + editing.lines.length ? "" : editing && within(b, editing.from) ? html`<${ParagraphEditor} key=${"edit" + editing.from}
+        rec=${rec} at=${editing} voices=${voices} close=${() => setEditing(null)} reload=${reload} play=${(a: number, z: number) => seek(a, true, z)} ask=${saveEdit} />` : html`<div class=${"blk" + (b.more ? " more" : "")} data-b=${bi} key=${b.lines[0]!.idx} onDblClick=${(e: MouseEvent) => onDouble(e, b)}>
+        <div class="blk-h">${voices && !b.more && html`<button class="blk-who" title="更改本段说话人" aria-haspopup="menu" disabled=${busy}
+            onClick=${(e: MouseEvent) => setWhoseAt(whoseAt ? null : { el: e.currentTarget as HTMLElement, b })}>
+            ${b.speaker >= 0 && html`<${Avatar} name=${b.who} size=${24} />`}<span>${b.who || "未识别"}</span></button>`}<span class="tt">${clock(b.start)}</span></div>
         <p class="blk-p">${b.lines.map((l) => {
           const h = hitMap[l.idx];
           const isCur = hits && hits[hitAt] && hits[hitAt]!.idx === l.idx;
           return html`<span class="ln" data-idx=${l.idx} ref=${(el: HTMLElement | null) => { if (el) els.current[l.idx] = el; }} title=${clock(l.start)}
-            onClick=${() => { if (!getSelection()?.toString()) seek(l.start); }}>${h ? marked(l.text, h.spans, soundClass(h.match) + (isCur ? " cur" : "")) : l.text}</span>`;
+            onClick=${(e: MouseEvent) => onLine(e, l)}>${h ? marked(l.text, h.spans, soundClass(h.match) + (isCur ? " cur" : "")) : l.text}</span>`;
         })}</p>
       </div>`)}
       ${sel && html`<div class="selfix" style=${`left:${Math.max(0, sel.x)}px;top:${sel.y}px`}>
         <button class="btn sm" onMouseDown=${(e: MouseEvent) => e.preventDefault()} onClick=${() => setFix(sel.text)}>更正文字</button></div>`}
     </div>
+    ${whoseAt && html`<${Menu} anchor=${whoseAt.el} align="start" items=${whose(whoseAt.b)} onClose=${() => setWhoseAt(null)} />`}
+    ${naming && html`<${AskName} close=${() => setNaming(null)} done=${(name: string) => giveTo(naming, { speaker: -1, name }, name)} />`}
     ${fix && html`<${FixModal} heard=${fix} close=${() => { setFix(null); setSel(null); }} apply=${doFix} />`}
     ${remember && html`<${NameVoice} s=${remember} close=${() => setRemember(null)} apply=${(name: string) => { setRemember(null); rememberVoice(rec, remember, name, reload); }} />`}
   </section>`;
@@ -1224,7 +1351,7 @@ function AskPage() {
   };
   const status = statusStore.use();
   const [recs, setRecs] = useState<Brief[] | null>(null);
-  useEffect(() => { Library.recordings("", "", "").then(setRecs).catch(() => setRecs([])); }, []);
+  useEffect(() => { Library.recordings("", "", "", "").then(setRecs).catch(() => setRecs([])); }, []);
   const sugg = useMemo(() => askIdeas(recs || [], status?.owner || ""), [recs, status?.owner]);
   if (!useLLM() && !msgs.length) return html`<div class="page narrow"><header class="head"><h1>问答</h1></header><${NoLLM} /></div>`;
   return html`<div class="page narrow">

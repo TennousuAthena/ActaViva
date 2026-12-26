@@ -18,22 +18,24 @@ const usage = `记得：本机 AI 录音纪要库
 
 用法：actaviva <命令> [参数]
 
-  list [--limit N]                    最近的录音
+  list [--limit N] [--folder 名称] [--tag 标签]
+                                      最近的录音
   search <关键词> [--json]             搜索原话、误识写法和同音字
   find <描述>                          按描述查找录音（AI）
   show <id> [--transcript] [--json]    查看录音的纪要（和原文）
   ask <问题> [--rec <id>]              向录音库或某条录音提问
   todos [--all]                       待办
-  import <文件或文件夹…> [--kind K] [--speakers N]
+  import <文件或文件夹…> [--kind K] [--speakers N] [--folder 名称]
   import-transcripts <文件夹>          导入 mlx-audio-transcription 已有的转写
   reprocess <id> [--from notes|transcribe|…]
   process                             在终端中处理队列（「记得」未运行时使用）
-  mcp                                 给 agent 用的 MCP 服务（stdio）
+  mcp                                 供 Agent 使用的 MCP 服务（stdio）
+  call [工具] [参数 JSON]              调用 MCP 工具；不带参数时列出全部工具
 
 不带命令运行时打开桌面窗口。录音库：` + "%s\n"
 
 var cliCommands = map[string]bool{"list": true, "search": true, "find": true, "show": true, "ask": true, "todos": true,
-	"import": true, "import-transcripts": true, "reprocess": true, "process": true, "mcp": true, "help": true,
+	"import": true, "import-transcripts": true, "reprocess": true, "process": true, "mcp": true, "call": true, "help": true,
 	"-h": true, "--help": true, "version": true}
 
 // runCLI runs a command when args start with one; otherwise the app opens.
@@ -47,7 +49,7 @@ func runCLI(args []string) (bool, int) {
 		return true, 0
 	}
 	if cmd == "version" {
-		fmt.Println("actaviva 0.2.0")
+		fmt.Println("actaviva " + core.Version)
 		return true, 0
 	}
 	pos, flags := splitArgs(args[1:])
@@ -56,8 +58,11 @@ func runCLI(args []string) (bool, int) {
 		return true, 1
 	}
 	defer core.Close()
+	// The app, when it is open, shows what is changed here.
+	core.OnChange = core.Touch
+	core.OnLibraryChange = func() { core.Touch("") }
 	switch args[0] {
-	case "import", "mcp":
+	case "import", "mcp", "call":
 		startMedia()
 	case "process", "reprocess":
 		startMedia()
@@ -81,13 +86,40 @@ func runCLI(args []string) (bool, int) {
 		if err := core.ServeMCP(ctx, os.Stdin, os.Stdout); err != nil {
 			return fail(err)
 		}
+	case "call":
+		if len(pos) == 0 {
+			for _, t := range core.ToolList() {
+				fmt.Printf("%s  %s\n    %s\n", t["name"], t["title"], t["description"])
+				raw, _ := json.Marshal(t["inputSchema"])
+				fmt.Printf("    %s\n", raw)
+			}
+			break
+		}
+		a := map[string]any{}
+		if len(pos) > 1 {
+			if err := json.Unmarshal([]byte(pos[1]), &a); err != nil {
+				return fail(fmt.Errorf("参数应为 JSON 对象：%w", err))
+			}
+		}
+		out, err := core.CallTool(ctx, pos[0], a)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(out)
 	case "list":
 		limit := 30
 		if v, err := strconv.Atoi(flags["limit"]); err == nil && v > 0 {
 			limit = v
 		}
-		for i, r := range core.AllRecs("ORDER BY recorded_at DESC") {
-			if i >= limit {
+		n := 0
+		for _, r := range core.AllRecs("ORDER BY recorded_at DESC") {
+			if f, ok := flags["folder"]; ok && r.Folder != f {
+				continue
+			}
+			if t := flags["tag"]; t != "" && !containsStr(r.Tags, t) {
+				continue
+			}
+			if n++; n > limit {
 				break
 			}
 			fmt.Printf("%s  %-16.16s  %3dmin  %-9s %-10s %s\n", r.ID, r.RecordedAt, int(r.Duration)/60, r.Kind, r.Status, r.Title)
@@ -151,6 +183,13 @@ func runCLI(args []string) (bool, int) {
 			return true, 2
 		}
 		n, _ := strconv.Atoi(flags["speakers"])
+		folder := flags["folder"]
+		if folder != "" {
+			var err error
+			if folder, err = core.EnsureFolder(folder); err != nil {
+				return fail(err)
+			}
+		}
 		added := 0
 		for _, p := range pos {
 			files := []string{p}
@@ -169,6 +208,7 @@ func runCLI(args []string) (bool, int) {
 					fmt.Fprintln(os.Stderr, f+"：", err)
 					continue
 				}
+				core.FileNew([]string{id}, folder)
 				fmt.Printf("%s  %s\n", id, filepath.Base(f))
 				added++
 			}
@@ -245,7 +285,7 @@ func truncateTitle(s string) string {
 // splitArgs separates positional arguments from --flags (with or without values).
 func splitArgs(args []string) ([]string, map[string]string) {
 	pos, flags := []string{}, map[string]string{}
-	valued := map[string]bool{"limit": true, "kind": true, "speakers": true, "rec": true, "from": true}
+	valued := map[string]bool{"limit": true, "kind": true, "speakers": true, "rec": true, "from": true, "folder": true, "tag": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "--") {

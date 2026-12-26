@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"slices"
+	"sync/atomic"
 
 	"actaviva/internal/core"
 	"actaviva/modules/speech"
@@ -52,6 +53,22 @@ func warmSpeech(e speech.Engine) {
 			}
 		}
 	}
+}
+
+var voicesHere atomic.Bool
+
+// voicesReady says whether the model that tells voices apart is on this Mac.
+func voicesReady() bool {
+	if engine == nil || voicesHere.Load() {
+		return engine != nil
+	}
+	for _, m := range engine.Models() {
+		if m.Use == speech.Embedding && m.Name == "coreml" && m.Present {
+			voicesHere.Store(true)
+			return true
+		}
+	}
+	return false
 }
 
 // hubOf is the engine's name for where the settings download models from.

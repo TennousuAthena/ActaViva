@@ -27,6 +27,8 @@ type Change struct {
 	NotesStatus string  `json:"notes_status"`
 	Title       string  `json:"title"`
 	Deleted     bool    `json:"deleted"`
+	// Outside says another process changed it: an agent, or the command line.
+	Outside bool `json:"outside"`
 }
 
 // RecordingChanged is sent whenever a recording changes, as the queue works on it.
@@ -47,12 +49,16 @@ var (
 
 var pending = struct {
 	sync.Mutex
-	ids map[string]bool
+	ids map[string]bool // whether it was outside
 }{ids: map[string]bool{}}
 
-func recordingChanged(id string) {
+func recordingChanged(id string) { noteChange(id, false) }
+
+// noteChange has the page told of a change within a moment; outside is one
+// made in another process.
+func noteChange(id string, outside bool) {
 	pending.Lock()
-	pending.ids[id] = true
+	pending.ids[id] = pending.ids[id] || outside
 	pending.Unlock()
 }
 
@@ -65,16 +71,31 @@ func flushChanges() {
 		if len(ids) == 0 {
 			continue
 		}
-		for id := range ids {
+		for id, outside := range ids {
+			if id == "" { // folders
+				_ = LibraryChanged.Broadcast(true)
+				continue
+			}
 			rec := core.GetRec(id)
 			if rec == nil {
 				_ = RecordingChanged.Broadcast(Change{ID: id, Deleted: true})
 				continue
 			}
 			_ = RecordingChanged.Broadcast(Change{ID: id, Status: rec.Status, Stage: rec.Stage, StageLabel: stageLabel(rec),
-				Progress: rec.Progress, Error: rec.Error, NotesStatus: rec.NotesStatus, Title: rec.Title})
+				Progress: rec.Progress, Error: rec.Error, NotesStatus: rec.NotesStatus, Title: rec.Title, Outside: outside})
 		}
 		updateBadge()
+	}
+}
+
+// watchTouched shows what an agent or the command line changes in the
+// library, which happens in their own process.
+func watchTouched() {
+	core.TakeTouched() // from while the app was closed
+	for range time.Tick(time.Second) {
+		for _, id := range core.TakeTouched() {
+			noteChange(id, true)
+		}
 	}
 }
 

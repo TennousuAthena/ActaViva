@@ -24,6 +24,13 @@ export interface ASRStatus {
   up: boolean;
 }
 
+/** AgentSetup is how to connect an agent to the library's MCP server. */
+export interface AgentSetup {
+  claude: string;
+  codex: string;
+  json: string;
+}
+
 export interface Answer {
   answer: string;
   refs: Record<string, Ref>;
@@ -64,6 +71,7 @@ export interface Brief {
   todos_open: number;
   has_audio: boolean;
   tags: string[];
+  folder: string;
   source_name: string;
 }
 
@@ -78,6 +86,8 @@ export interface Change {
   notes_status: string;
   title: string;
   deleted: boolean;
+  /** Outside says another process changed it: an agent, or the command line. */
+  outside: boolean;
 }
 
 export interface CorrectResult {
@@ -113,6 +123,7 @@ export interface Detail {
   notes_model: string;
   notes_at: string;
   tags: string[];
+  folder: string;
   summary: string;
   source_name: string;
   source_path: string;
@@ -128,6 +139,14 @@ export interface Detail {
   /** AutoFixed lines the word list fixed by itself, AutoFixes undoes them. */
   auto_fixed: number;
   auto_fixes: number[];
+  /** NotesStale says the transcript was edited after the notes were written. */
+  notes_stale: boolean;
+  /** Undoable is the transcript's last change by hand, for Undo; 0 for none. */
+  undoable: number;
+  /** Guesses says parts of the transcript can be told by voice here. */
+  guesses: boolean;
+  /** GuessReady says that takes no download first. */
+  guess_ready: boolean;
 }
 
 /** DetailLine is a transcript line with its speaker's name. */
@@ -141,6 +160,19 @@ export interface DetailLine {
   who: string;
 }
 
+export interface EditPart {
+  speaker: number;
+  name: string;
+  text: string;
+}
+
+export interface EditResult {
+  id: number;
+  from: number;
+  count: number;
+  speakers: boolean;
+}
+
 export interface FindResult {
   recordings: Recalled[];
   keywords: string[];
@@ -149,6 +181,11 @@ export interface FindResult {
 export interface Fishbone {
   question: string;
   branches: Branch[];
+}
+
+export interface FolderInfo {
+  name: string;
+  count: number;
 }
 
 export interface Found {
@@ -475,6 +512,8 @@ export interface PublicSettings {
    * "" (automatic), "huggingface" or "mirror".
    */
   model_hub: string;
+  /** Agent is what agents may do: "" reads and manages, "read" or "off". */
+  agent: string;
 }
 
 export interface Recalled {
@@ -504,6 +543,8 @@ export interface RecordOptions {
   sources: string;
   /** Microphone is a microphone's UID; "" follows the system's. */
   microphone: string;
+  /** Folder is the library's folder the recording goes into, "" for none. */
+  folder: string;
 }
 
 export interface Ref {
@@ -718,6 +759,12 @@ export interface VoiceDetail {
   similar: Similar[];
 }
 
+export interface VoiceGuess {
+  speaker: number;
+  name: string;
+  score: number;
+}
+
 /** VoiceInfo is how sure the voiceprints were about a voice. */
 export interface VoiceInfo {
   /** Best is the name of the closest voiceprint, Voice its id. */
@@ -755,6 +802,8 @@ export interface VoiceResult {
  * features and the settings.
  */
 export const Library = {
+  /** AddFolder makes a folder and returns its name as kept. */
+  addFolder: bind<[string], string>("Library.AddFolder", (name: string) => [name]),
   /**
    * AddHeard adds a form a word is misheard as. When another word has it and
    * force is false, nothing changes and that word comes back.
@@ -764,6 +813,11 @@ export const Library = {
   addKind: bind<[string, string, string], KindDef>("Library.AddKind", (name: string, base: string, hint: string) => [name, base, hint]),
   /** AddVocab adds one line of the word list: "浩然 = 好然、豪然". */
   addVocab: bind<[string], VocabImport>("Library.AddVocab", (line: string) => [line]),
+  /**
+   * AgentSetup gives the commands that connect Claude Code and Codex, and the
+   * configuration other agents take.
+   */
+  agentSetup: bind<[], AgentSetup>("Library.AgentSetup", () => []),
   /** ApplyVocab fixes a word's misheard forms in every recording. */
   applyVocab: bind<[string], ApplyResult>("Library.ApplyVocab", (word: string) => [word]),
   /** AskLibrary answers a question from the whole library. */
@@ -777,8 +831,11 @@ export const Library = {
   askRecording: bind<[string, string, Turn[]], Answer>("Library.AskRecording", (id: string, question: string, history: Turn[]) => [id, question, history]),
   /** CheckVoice tells how well someone's voiceprint tells them apart. */
   checkVoice: bind<[string], VoiceCheck>("Library.CheckVoice", (name: string) => [name]),
-  /** ChooseAndImport opens the system's file dialog and queues what was chosen. */
-  chooseAndImport: bind<[], Imported>("Library.ChooseAndImport", () => []),
+  /**
+   * ChooseAndImport opens the system's file dialog and queues what was chosen,
+   * into one of the library's folders when given.
+   */
+  chooseAndImport: bind<[string], Imported>("Library.ChooseAndImport", (folder: string) => [folder]),
   /**
    * ChooseAvatarPhoto asks for a picture and keeps it for an avatar; it
    * returns the photo's file name, "" when canceled.
@@ -803,6 +860,11 @@ export const Library = {
    * library; the original file stays where it is.
    */
   delete: bind<[string], boolean>("Library.Delete", (id: string) => [id]),
+  /**
+   * DeleteFolder takes a folder away and returns the recordings that were in
+   * it, which stay in the library, for RestoreFolder.
+   */
+  deleteFolder: bind<[string], string[]>("Library.DeleteFolder", (name: string) => [name]),
   /** DeleteInsight removes a saved insight. */
   deleteInsight: bind<[number], void>("Library.DeleteInsight", (id: number) => [id]),
   /** DeleteKind removes a kind; its recordings become moveTo ("auto" to tell again). */
@@ -823,8 +885,11 @@ export const Library = {
    * SpeechDownload tells how it goes; StopSpeechDownload stops it.
    */
   downloadSpeechModel: bind<[string], void>("Library.DownloadSpeechModel", (name: string) => [name]),
-  /** EditLine changes the text of one line. */
-  editLine: bind<[string, number, string], void>("Library.EditLine", (id: string, idx: number, text: string) => [id, idx, text]),
+  /**
+   * EditLines gives count lines from line from new words and voices; was is
+   * the text they had when the edit began. Undo takes it back.
+   */
+  editLines: bind<[string, number, number, string, EditPart[]], EditResult>("Library.EditLines", (id: string, from: number, count: number, was: string, parts: EditPart[]) => [id, from, count, was, parts]),
   /** EndGuide is called when the guide was seen or skipped. */
   endGuide: bind<[], void>("Library.EndGuide", () => []),
   /** ExportAll writes every finished recording into the export folder. */
@@ -833,16 +898,23 @@ export const Library = {
   find: bind<[string], FindResult>("Library.Find", (query: string) => [query]),
   /** FindIn is every line of a recording that matches a query. */
   findIn: bind<[string, string], HitLine[]>("Library.FindIn", (id: string, query: string) => [id, query]),
+  /** Folders are the library's folders by name. */
+  folders: bind<[], FolderInfo[]>("Library.Folders", () => []),
   /** ForgetHeard takes a misheard form off a word. */
   forgetHeard: bind<[string, string], void>("Library.ForgetHeard", (word: string, heard: string) => [word, heard]),
   /** GuessKey names the services a pasted key may belong to. */
   guessKey: bind<[string], string[]>("Library.GuessKey", (key: string) => [key]),
   /** GuessURL names the service an address belongs to, "" for none. */
   guessURL: bind<[string], string>("Library.GuessURL", (address: string) => [address]),
+  /** GuessVoices says whose voice each part of an edit sounds like. */
+  guessVoices: bind<[string, number, number, EditPart[]], VoiceGuess[]>("Library.GuessVoices", (id: string, from: number, count: number, parts: EditPart[]) => [id, from, count, parts]),
   /** Guide says whether to show the first-run guide. */
   guide: bind<[], GuideInfo>("Library.Guide", () => []),
-  /** Import queues audio and video files, and the media inside folders. */
-  import: bind<[string[]], Imported>("Library.Import", (paths: string[]) => [paths]),
+  /**
+   * Import queues audio and video files, and the media inside folders; folder
+   * is the library's folder to put them in, "" for none.
+   */
+  import: bind<[string[], string], Imported>("Library.Import", (paths: string[], folder: string) => [paths, folder]),
   /** ImportVocab adds pasted lines, or with apply false says what it would do. */
   importVocab: bind<[string, boolean], VocabImport>("Library.ImportVocab", (text: string, apply: boolean) => [text, apply]),
   /** KeepRecording goes on recording when it was about to stop by itself. */
@@ -872,6 +944,8 @@ export const Library = {
   microphones: bind<[], MicInfo[]>("Library.Microphones", () => []),
   /** MoveKind moves a kind up (-1) or down (+1). */
   moveKind: bind<[string, number], void>("Library.MoveKind", (id: string, by: number) => [id, by]),
+  /** MoveToFolder puts recordings in a folder, or in none (""). */
+  moveToFolder: bind<[string[], string], void>("Library.MoveToFolder", (ids: string[], folder: string) => [ids, folder]),
   /**
    * OpenFolder shows one of the folders the settings name (the inbox, a folder
    * imported from, the Markdown folder) in Finder.
@@ -907,9 +981,9 @@ export const Library = {
   recording: bind<[string], Detail>("Library.Recording", (id: string) => [id]),
   /**
    * Recordings lists the library, newest first, optionally of one kind, with
-   * one person or with one tag.
+   * one person, with one tag or in one folder.
    */
-  recordings: bind<[string, string, string], Brief[]>("Library.Recordings", (kind: string, person: string, tag: string) => [kind, person, tag]),
+  recordings: bind<[string, string, string, string], Brief[]>("Library.Recordings", (kind: string, person: string, tag: string, folder: string) => [kind, person, tag, folder]),
   /**
    * Reidentify matches the voices of recordings (all for none) against the
    * voiceprints in the background; VoiceJobChanged tells how it goes.
@@ -931,6 +1005,8 @@ export const Library = {
   removeSample: bind<[string], number>("Library.RemoveSample", (id: string) => [id]),
   /** Rename gives a recording its own title, which later notes keep. */
   rename: bind<[string, string], void>("Library.Rename", (id: string, title: string) => [id, title]),
+  /** RenameFolder renames a folder and returns its name as kept. */
+  renameFolder: bind<[string, string], string>("Library.RenameFolder", (old: string, name: string) => [old, name]),
   /**
    * RenamePerson renames someone in every recording, note and to-do; a name
    * someone else has merges the two.
@@ -944,6 +1020,8 @@ export const Library = {
   renameVocab: bind<[string, string], void>("Library.RenameVocab", (old: string, new_: string) => [old, new_]),
   /** Reprocess runs a recording again from a stage ("notes" rewrites the notes). */
   reprocess: bind<[string, string], void>("Library.Reprocess", (id: string, from: string) => [id, from]),
+  /** RestoreFolder brings a deleted folder back with its recordings. */
+  restoreFolder: bind<[string, string[]], void>("Library.RestoreFolder", (name: string, ids: string[]) => [name, ids]),
   /** RestoreVocab puts back a deleted word. */
   restoreVocab: bind<[VocabEntry], void>("Library.RestoreVocab", (v: VocabEntry) => [v]),
   /** RestoreVoice puts back a deleted voiceprint. */
@@ -971,6 +1049,11 @@ export const Library = {
   saveSettings: bind<[SettingsInput], PublicSettings>("Library.SaveSettings", (in_: SettingsInput) => [in_]),
   /** Search looks through every transcript and set of notes. */
   search: bind<[string], SearchResult>("Library.Search", (query: string) => [query]),
+  /**
+   * SetAgentAccess says what agents may do: "" reads and manages, "read" only
+   * reads, "off" neither.
+   */
+  setAgentAccess: bind<[string], void>("Library.SetAgentAccess", (mode: string) => [mode]),
   /** SetAvatar keeps someone's avatar ("" for the default). */
   setAvatar: bind<[string, string], void>("Library.SetAvatar", (name: string, avatar: string) => [name, avatar]),
   /** SetKind says what kind of recording this is. */
@@ -998,6 +1081,8 @@ export const Library = {
   speakers: bind<[], SpeakerRow[]>("Library.Speakers", () => []),
   /** SpeechModels lists the built-in transcription's models. */
   speechModels: bind<[], SpeechModels>("Library.SpeechModels", () => []),
+  /** SplitByVoice cuts an edited stretch where another voice takes over. */
+  splitByVoice: bind<[string, number, number, EditPart[]], EditPart[]>("Library.SplitByVoice", (id: string, from: number, count: number, parts: EditPart[]) => [id, from, count, parts]),
   /**
    * StartRecording records from this Mac: a microphone, the sound of other
    * apps, or both. The microphone is asked for first, the first time.
@@ -1055,6 +1140,8 @@ export const events = {
    * while it records, and when it starts, stops and is saved.
    */
   liveChanged: event<LiveState>("live:changed"),
+  /** LibraryChanged is sent when the library's folders change. */
+  libraryChanged: event<boolean>("library:changed"),
   /** GuideChanged is sent when the guide is asked for, and when its sample is there. */
   guideChanged: event<GuideInfo>("guide:changed"),
   /**

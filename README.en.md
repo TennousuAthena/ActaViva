@@ -21,12 +21,14 @@ The interface is in Chinese, and the transcription models work best for Mandarin
 ## Features
 
 - **Recording**: the microphone and the system sound (the other side of a call) at once, with echo cancellation, so speakers can play out loud. Written as it records, so a crash or power loss keeps it; it stops by itself when the meeting app hangs up.
+- **Editing the transcript**: double-click a paragraph and type. Where two people were taken for one, press Return between them: the app goes by the sound to say who speaks each part, or finds the change of voice itself for you to check. Times and citations follow, and every edit can be undone.
 - **Transcription and speakers**: Qwen3-ASR, diarization and voiceprints all run inside the app, with nothing else to install; if you run oMLX, it transcribes with that. Renaming or merging a person changes the whole library.
 - **Minutes with sources**: summary, topics, decisions, to-dos and open questions, each pointing at the transcript; click one to play from that line.
 - **Search**: exact words, same-sounding Chinese, or "the meeting last month about the server".
 - **Ask**: about one recording or the whole library, with citations.
 - **To-dos**: owners and due dates from every meeting, yours first.
-- **For agents**: a command line and an MCP server, so Claude Code and other agents can search your recordings.
+- **Folders**: one for a project or a course, filled by dragging; they work alongside kinds and tags.
+- **For agents**: an MCP server and a command line, so Claude Code, Codex and others can read transcripts and minutes, file recordings and correct transcripts. You set what they may do; they can't delete a recording.
 - **Privacy**: audio stays on your Mac by default; only text goes to the AI service you choose.
 
 <table>
@@ -84,7 +86,23 @@ There is nothing else to install. A short guide walks through a sample recording
 
 m4a, mp3, wav, aac, flac, aiff, mp4 and mov are decoded by macOS. Formats it can't read, such as mkv, webm and wma, need ffmpeg (`brew install ffmpeg`).
 
-## Command line and MCP
+## Agents
+
+设置 › Agent has the commands that connect one:
+
+```bash
+claude mcp add --scope user actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp   # Claude Code
+codex mcp add actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp                  # Codex
+```
+
+The tools, all named `actaviva_…`:
+
+- Reading: `overview`, `list`, `search`, `find`, `get` (minutes), `transcript` (numbered lines, in pages), `ask`, `todos`, `vocab`.
+- Managing: `import`, `update` (title, kind, tags, folder; many at once), `folder`, `edit_transcript`, `correct`, `rename_speaker`, `undo`, `set_todo`, `reprocess`, `add_word`.
+
+The same page sets whether agents may read and manage (the default), only read, or do nothing; it takes effect at once. No tool deletes a recording. The server speaks over stdio and opens no port. What an agent reads goes to the model it runs on. An edit needs the `rev` of the transcript it was read at, so nothing changed since is overwritten.
+
+## Command line
 
 The app's program is also its command line. On macOS, put it on the PATH:
 
@@ -98,12 +116,13 @@ actaviva list | search <words> | find "<a vague description>"
 actaviva show <id> [--transcript]
 actaviva ask "<a question>" [--rec <id>]
 actaviva todos [--all]
-actaviva import recording.m4a [--kind meeting] [--speakers 3]
+actaviva import recording.m4a [--kind meeting] [--speakers 3] [--folder <name>]
+actaviva call                              # list the MCP tools
+actaviva call transcript '{"id": "<id>"}'  # call one from the shell
 actaviva mcp                               # stdio MCP server
-claude mcp add actaviva -- actaviva mcp    # add it to Claude Code
 ```
 
-MCP tools: `actaviva_search`, `actaviva_find`, `actaviva_list`, `actaviva_get`, `actaviva_ask`, `actaviva_todos`, `actaviva_import`. Agents without MCP can read [`skills/actaviva/SKILL.md`](skills/actaviva/SKILL.md).
+Agents without MCP can read [`skills/actaviva/SKILL.md`](skills/actaviva/SKILL.md).
 
 ## Data and privacy
 
