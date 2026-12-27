@@ -272,7 +272,7 @@ func wav16k(ctx context.Context, rec *Recording) (string, error) {
 		return wav, nil
 	}
 	src := rec.SourcePath
-	if transcriptOnly(rec) || !isFile(src) {
+	if strings.EqualFold(filepath.Ext(src), ".json") || !isFile(src) {
 		src = filepath.Join(RecDir(rec.ID), "audio.m4a")
 	}
 	if !isFile(src) {
@@ -306,6 +306,9 @@ func ensureOMLX(ctx context.Context) error {
 	if OMLXUp() {
 		return nil
 	}
+	if runtime.GOOS != "darwin" {
+		return i18n.Error("oMLX 未运行，请在设置的模型页面选择可用的转写服务")
+	}
 	omlxMu.Lock()
 	reopen := time.Since(lastOMLXOpen) > 10*time.Minute
 	if reopen {
@@ -313,12 +316,15 @@ func ensureOMLX(ctx context.Context) error {
 	}
 	omlxMu.Unlock()
 	if reopen {
-		_ = exec.Command("open", "-g", "-a", "oMLX").Run()
-		logf("oMLX is not answering: reopened the app")
-		for i := 0; i < 20; i++ {
-			sleepCtx(ctx, 3*time.Second)
-			if OMLXUp() {
-				return nil
+		if err := exec.CommandContext(ctx, "open", "-g", "-a", "oMLX").Run(); err != nil {
+			logf("oMLX: open failed: %v", err)
+		} else {
+			logf("oMLX is not answering: reopened the app")
+			for i := 0; i < 20 && ctx.Err() == nil; i++ {
+				sleepCtx(ctx, 3*time.Second)
+				if OMLXUp() {
+					return nil
+				}
 			}
 		}
 	}
@@ -423,6 +429,9 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 		return "imported", nil
 	}
 	a := LoadSettings().ASR
+	if a.Provider == "" {
+		return "", i18n.Error("请在设置的模型页面选择转写服务")
+	}
 	if a.Provider == "omlx" && ProviderOf("omlx").AtDefault(a.BaseURL) {
 		if err := ensureOMLX(ctx); err != nil {
 			return "", err
@@ -1114,7 +1123,9 @@ func Requeue(id, from string) error {
 	if rec == nil {
 		return i18n.Error("录音不存在")
 	}
-	if mediaStage[from] && rec.Stages[from] == "imported" {
+	retranscribe := from == "transcribe" && rec.Stages[from] == "imported"
+	if mediaStage[from] && rec.Stages[from] == "imported" &&
+		(!retranscribe || recordingAudio(rec) == "") {
 		return i18n.Error("导入的原文没有音频，无法转写")
 	}
 	keep := true
@@ -1122,7 +1133,7 @@ func Requeue(id, from string) error {
 		if s == from {
 			keep = false
 		}
-		if !keep && rec.Stages[s] != "imported" {
+		if !keep && (retranscribe || rec.Stages[s] != "imported") {
 			delete(rec.Stages, s)
 		}
 	}

@@ -284,12 +284,15 @@ func runCLI(args []string) int {
 			if scanErr != nil {
 				fmt.Fprintln(os.Stderr, scanErr)
 			}
+			if len(failed) > 0 {
+				fmt.Fprintln(os.Stderr, tr("\n处理失败："))
+			}
 			for _, r := range failed {
 				reason := r.Error
 				if reason == "" {
 					reason = tr("纪要生成失败")
 				}
-				fmt.Fprintln(os.Stderr, tr("%s：%s", r.ID, reason))
+				fmt.Fprintln(os.Stderr, tr("%s：%s", r.ID+"  "+r.Title, reason))
 			}
 			return 1
 		}

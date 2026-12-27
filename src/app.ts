@@ -12,7 +12,7 @@ import { Menu, type MenuItem } from "./menu";
 import { Avatar } from "./avatar";
 import {
   back, backLabel, baseKind, clock, confirmBox, ContextHost, Confirm, copyText, debounce, dueLabel, errText, fail, kindList, kindName, listed,
-  loadPeople, loadStatus, longDate, marked, md, minutes, Modal, monthOf, nav, openContext, parseDate, overall, pct, personHash, score, seconds,
+  loadPeople, loadStatus, longDate, marked, md, minutes, Modal, monthOf, nav, onMac, openContext, parseDate, overall, pct, personHash, score, seconds,
   selectionItems, shortDate, soundClass, status as statusStore, takeRestore, Toast, toast, trunc, useDismiss,
   usePeople, useRoute, value, weekday, type Route,
 } from "./ui";
@@ -65,12 +65,15 @@ function App() {
     const offLive = watchLive();
     const offGuide = watchGuide();
     const iv = setInterval(loadStatus, 15000);
-    const offNav = events.navigate.on((r) => {
+    const followNav = (r: string) => {
       if (r.includes("focus=search")) {
         nav("#/", { root: true });
         setTimeout(() => document.querySelector<HTMLInputElement>(".search input")?.focus(), 80);
       } else nav(r, { root: true });
-    });
+    };
+    let receivedNav = false;
+    const offNav = events.navigate.on((r) => { receivedNav = true; followNav(r); });
+    Library.takeNavigation().then((r) => { if (r && !receivedNav) followNav(r); }).catch(fail);
     // A Mac app's right-click: its own menus where it has them, the text
     // field's in text fields, and nothing anywhere else.
     const ctx = (e: MouseEvent) => {
@@ -192,7 +195,7 @@ function Side({ route }: { route: Route }) {
         <span class="bar"><i style=${`width:${pct(overall(r.stage, r.progress))}%`}></i></span>
       </button>`)}
       ${waiting > 0 && html`<div class="side-note">${tr`排队 ${waiting} 条`}</div>`}
-      ${status && status.asr && !status.asr.up && html`<button class="side-note" title=${status.asr.name + tr(" 未运行")} onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />${tr("转写服务未运行")}</button>`}
+      ${status && status.asr && !status.asr.up && html`<button class="side-note" onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />${status.asr.provider ? tr("转写服务未运行") : tr("未设置转写服务")}</button>`}
       ${status && !status.llm?.configured && html`<button class="side-note" onClick=${() => nav("#/settings?tab=models", { root: true })}><${Icon} of=${I.alert} />${tr("未设置大模型")}</button>`}
       ${status && !status.processing && html`<div class="side-note" title=${tr("新录音由其处理")}><${Icon} of=${I.alert} />${tr("另一个 ActaViva 正在处理")}</div>`}
     </div>
@@ -1041,7 +1044,7 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
         ${moreWho && html`<${Menu} anchor=${moreWho} align="start" onClose=${() => setMoreWho(null)}
           items=${rec.speakers.slice(-hiddenWho).map((s): MenuItem => ({ label: s.name, note: minutes(s.seconds), run: () => openWho(s, moreWho) }))} />`}`}
       <div class=${"find reveal" + (find || near || finding ? " keep" : "") + (find || finding ? " open" : "")}>
-        <label class="find-box" title=${tr("在原文中查找（⌘F）")}><${Icon} of=${I.search} />
+        <label class="find-box" title=${onMac ? tr("在原文中查找（⌘F）") : tr("在原文中查找（Ctrl+F）")}><${Icon} of=${I.search} />
           <input class="input" ref=${findInput} placeholder=${tr("在原文中查找")} aria-label=${tr("在原文中查找")} value=${find} onInput=${(e: Event) => setFind(value(e))}
             onFocus=${() => setFinding(true)} onBlur=${() => setFinding(false)}
             onKeyDown=${(e: KeyboardEvent) => { if (e.key === "Enter") step(e.shiftKey ? -1 : 1); if (e.key === "Escape") { setFind(""); (e.target as HTMLInputElement).blur(); } }} /></label>
@@ -1238,9 +1241,9 @@ function Player({ src, duration, topics, audioRef, onTick, recId, lines }: {
       onTimeUpdate=${(e: Event) => { const el = e.target as HTMLAudioElement; setTime(el.currentTime); onTick(el.currentTime); }}
       onLoadedMetadata=${(e: Event) => { const el = e.target as HTMLAudioElement; if (isFinite(el.duration)) setDur(el.duration); el.playbackRate = rate; }}
       onPlay=${() => { setPlaying(true); setStarted(true); }} onPause=${() => setPlaying(false)} />
-    <button class="ibtn skip" aria-label=${tr("后退 15 秒")} title=${tr("后退 15 秒（⌥←）")} onClick=${() => { a().currentTime -= 15; }}><${Icon} of=${I.back15} /></button>
+    <button class="ibtn skip" aria-label=${tr("后退 15 秒")} title=${onMac ? tr("后退 15 秒（⌥←）") : tr("后退 15 秒（Alt+←）")} onClick=${() => { a().currentTime -= 15; }}><${Icon} of=${I.back15} /></button>
     <button class="play" aria-label=${playing ? tr("暂停") : tr("播放")} onClick=${() => (a().paused ? playAudio(a()) : a().pause())}><${Icon} of=${playing ? I.pause : I.play} filled /></button>
-    <button class="ibtn skip" aria-label=${tr("前进 15 秒")} title=${tr("前进 15 秒（⌥→）")} onClick=${() => { a().currentTime += 15; }}><${Icon} of=${I.ahead15} /></button>
+    <button class="ibtn skip" aria-label=${tr("前进 15 秒")} title=${onMac ? tr("前进 15 秒（⌥→）") : tr("前进 15 秒（Alt+→）")} onClick=${() => { a().currentTime += 15; }}><${Icon} of=${I.ahead15} /></button>
     ${lines.length > 0 && started && html`<span class=${"now-who" + (whoNow ? "" : " quiet")} title=${shown}>${shown
       ? html`<${Avatar} name=${shown} size=${40} talk key=${shown} /><span class="now-name">${shown}</span>`
       : html`<span class="avatar ghost" style="--s:40px" aria-hidden="true"></span>`}</span>`}

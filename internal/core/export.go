@@ -294,23 +294,25 @@ func exportDir(folder string) string {
 	return folder
 }
 
-// CheckExportFolder tests the actual operation, even for an empty library.
-// A read-only share or a file where a directory should be must not become
-// the destination of future recordings.
-func CheckExportFolder(folder string) error {
+// PrepareExportFolder checks the destination before making it automatic,
+// including a write on disk when the library has no recordings to export.
+func PrepareExportFolder(folder string) (string, error) {
 	folder = exportDir(folder)
 	if folder == "" {
-		return i18n.Error("请先选择导出文件夹")
+		return "", i18n.Error("请先选择导出文件夹")
+	}
+	if isFile(folder) {
+		return "", i18n.Error("导出路径不是文件夹")
 	}
 	if err := os.MkdirAll(folder, 0o755); err == nil {
 		if f, err := os.CreateTemp(folder, ".actaviva-check-*"); err == nil {
 			closeErr := f.Close()
 			if err := os.Remove(f.Name()); err == nil && closeErr == nil {
-				return nil
+				return folder, nil
 			}
 		}
 	}
-	return i18n.Error("无法写入导出文件夹，请检查文件夹权限和磁盘空间")
+	return "", i18n.Error("无法写入导出文件夹，请检查文件夹权限和磁盘空间")
 }
 
 // WriteFolder saves a recording's Markdown into the export folder, if one is set.
@@ -337,8 +339,8 @@ func WriteFolder(id string) (string, error) {
 func ExportAll(folder string) (int, error) {
 	exportMu.Lock()
 	defer exportMu.Unlock()
-	folder = exportDir(folder)
-	if err := CheckExportFolder(folder); err != nil {
+	folder, err := PrepareExportFolder(folder)
+	if err != nil {
 		return 0, err
 	}
 	index := exportIndex(folder)

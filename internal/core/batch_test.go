@@ -42,6 +42,9 @@ func TestTranscriptOnlyAndNotesFailure(t *testing.T) {
 	if err != nil || id == "" {
 		t.Fatal(id, err)
 	}
+	if err = Requeue(id, "transcribe"); err == nil {
+		t.Fatal("the JSON source was accepted as audio")
+	}
 	if err = Requeue(id, "bogus"); err == nil {
 		t.Fatal("unknown stage accepted")
 	}

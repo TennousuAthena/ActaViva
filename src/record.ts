@@ -52,7 +52,11 @@ export function RecordButton({ folder = "" }: { folder?: string }) {
   const [mics, setMics] = useState<MicInfo[]>([]);
   const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { Library.recordChoice().then(setChoice).catch(() => {}); }, []);
+  const [supported, setSupported] = useState<boolean | null>(null);
+  useEffect(() => {
+    Library.recordAccess().then((a) => setSupported(a.supported)).catch(fail);
+    Library.recordChoice().then(setChoice).catch(() => {});
+  }, []);
   if (s.recording || s.saving) return null;
   const go = async (opts = choice) => {
     setBusy(true);
@@ -77,9 +81,9 @@ export function RecordButton({ folder = "" }: { folder?: string }) {
     ] }] : []),
   ];
   return html`<div class="rec-btn">
-    <button class="btn primary rec-go" disabled=${busy} title=${SOURCES.find(([k]) => k === choice.sources)?.[1]} onClick=${() => go()}>
+    <button class="btn primary rec-go" disabled=${busy || !supported} title=${supported === false ? tr("此设备不支持录音") : SOURCES.find(([k]) => k === choice.sources)?.[1]} onClick=${() => go()}>
       <${Icon} of=${busy ? I.loader : I.record} spin=${busy} filled=${!busy} />${tr("录音@@按钮")}</button>
-    <button class="btn primary rec-more" aria-label=${tr("录制来源")} aria-haspopup="menu" aria-expanded=${menuAt ? "true" : "false"}
+    <button class="btn primary rec-more" disabled=${!supported} aria-label=${tr("录制来源")} aria-haspopup="menu" aria-expanded=${menuAt ? "true" : "false"}
       onClick=${(e: MouseEvent) => openMenu(e.currentTarget as HTMLElement)}><${Icon} of=${I.down} /></button>
     ${menuAt && html`<${Menu} anchor=${menuAt} items=${items} onClose=${() => setMenuAt(null)} />`}
   </div>`;

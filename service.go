@@ -153,7 +153,7 @@ func (Library) Status() Status {
 		LLM: LLMStatus{Configured: core.RouteFor("").Ready(), Model: core.LLMLabel(s.LLM), Backend: s.LLM.Backend,
 			Provider: core.LLMProvider(s.LLM)},
 		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),
-			Up: s.ASR.Provider != "omlx" || !core.ProviderOf("omlx").AtDefault(s.ASR.BaseURL) || omlxCache.up},
+			Up: s.ASR.Provider != "" && (s.ASR.Provider != "omlx" || !core.ProviderOf("omlx").AtDefault(s.ASR.BaseURL) || omlxCache.up)},
 		Kinds: kinds, KindList: core.KindList(), Stages: stageNames(), Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
 	if row != nil {
 		st.Total, st.Failed, st.Seconds = int(row.I("total")), int(row.I("failed")), row.F("seconds")
@@ -674,7 +674,7 @@ func (Library) SaveSettings(in SettingsInput) (PublicSettings, error) {
 	before := core.LoadSettings()
 	old := before.OwnerName
 	if f := strings.TrimSpace(in.ExportFolder); f != "" && f != before.Export.Folder {
-		if err := core.CheckExportFolder(f); err != nil {
+		if _, err := core.PrepareExportFolder(f); err != nil {
 			return PublicSettings{}, err
 		}
 	}

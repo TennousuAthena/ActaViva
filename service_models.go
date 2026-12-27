@@ -219,7 +219,7 @@ func (Library) TestLLM(ctx context.Context, in LLMInput) TestResult {
 	return TestResult{OK: true, Seconds: tenths(secs), Reply: reply}
 }
 
-// TestASR transcribes a short spoken clip with the transcription settings in
+// TestASR transcribes a short audio clip with the transcription settings in
 // the form. The built-in one first downloads its model, as a recording's
 // first use of it would, without the test's time limit.
 func (Library) TestASR(ctx context.Context, in ASRInput) TestResult {

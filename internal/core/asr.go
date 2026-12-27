@@ -1153,7 +1153,7 @@ func asrClock(seconds float64) string {
 // it, elsewhere with anything but word characters, dots and dashes made _.
 func asrStem(src, outDir string) string {
 	stem := pyStem(filepath.Base(src))
-	if resolvePath(outDir) == filepath.Dir(src) {
+	if resolvePath(outDir) == resolvePath(filepath.Dir(src)) {
 		return stem
 	}
 	return safeStem(stem)

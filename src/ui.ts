@@ -7,6 +7,9 @@ import { I, Icon } from "./icons";
 import { Menu, type MenuItem } from "./menu";
 import { lang, locales, tr } from "./i18n";
 
+export const onMac = /Macintosh/.test(navigator.userAgent);
+export const onWindows = /Windows/.test(navigator.userAgent);
+
 // MARK: - Formatting
 
 export const clock = (t?: number | null): string => {
