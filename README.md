@@ -9,6 +9,7 @@
 
 Record a meeting on your Mac or import a recording. ActaViva turns it into a searchable transcript, decisions and to-dos. Ask a question across meetings and follow the answer back to the recording.
 
+- Follow a **Live transcript** while recording with a compatible local oMLX model or a downloaded built-in model. Use the arrow next to **Record** to turn it off. Stopping creates the full, timestamped transcript.
 - Double-click to edit a paragraph. Press Return to split two speakers. Timestamps and citations follow your edits.
 - Search by phrase, Chinese homophone or description. Organize recordings with folders, subfolders and tags.
 - Export Markdown with links back to the audio. The interface, notes and answers support English, Simplified Chinese and Traditional Chinese.

@@ -11,6 +11,7 @@ export type MenuItem = {
   run?: () => void;
   items?: MenuItem[];
   checked?: boolean;
+  toggle?: boolean;
   disabled?: boolean;
   /** A dim word at the end, such as a count. */
   note?: string;
@@ -273,7 +274,7 @@ function Panel({ level, list, lit, open, setRef, place, onEnter, onMove, onLeave
     ${list.map((it, i) => html`${it.gap && i > 0 ? html`<div class="menu-gap" role="none"></div>` : ""}
       <button type="button" tabIndex=${-1} data-i=${i}
         class=${"menu-item" + (lit === i ? " on" : "") + (it.inside ? " inside" : "")}
-        role=${it.checked !== undefined ? "menuitemradio" : "menuitem"}
+        role=${it.toggle ? "menuitemcheckbox" : it.checked !== undefined ? "menuitemradio" : "menuitem"}
         aria-checked=${it.checked !== undefined ? String(!!it.checked) : undefined}
         aria-haspopup=${it.items?.length ? "menu" : undefined}
         aria-expanded=${it.items?.length ? String(open === i) : undefined}

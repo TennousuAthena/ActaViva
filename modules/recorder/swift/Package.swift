@@ -8,6 +8,7 @@ let package = Package(
     dependencies: [],
     targets: [
         .target(name: "Recorder"),
+        .testTarget(name: "RecorderTests", dependencies: ["Recorder"]),
     ],
     swiftLanguageModes: [.v5]
 )

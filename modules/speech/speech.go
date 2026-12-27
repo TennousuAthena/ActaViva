@@ -47,6 +47,9 @@ type Engine interface {
 	// piece becomes a segment of the transcript with its time. It holds the
 	// audio in memory meanwhile, 230 MB an hour.
 	Transcribe(ctx context.Context, path string, opts Options, progress func(p Progress) error) (Transcript, error)
+	// OpenPreview starts a local streaming recognizer with its own voice
+	// activity state. Call Feed sequentially, then Close when recording ends.
+	OpenPreview(ctx context.Context, opts Options) (Preview, error)
 	// Models lists the models it uses and what of them is on this Mac,
 	// without the network.
 	Models() []Model
@@ -68,6 +71,18 @@ type Engine interface {
 	// OnLog calls f with a line for the app's log as models download, load
 	// and fail, until closed.
 	OnLog(f func(line string)) io.Closer
+}
+
+// Preview accepts new 16 kHz mono PCM16 samples without writing files.
+type Preview interface {
+	io.Closer
+	Feed(ctx context.Context, pcm []byte) ([]Caption, error)
+}
+
+// Caption replaces the tentative words until Final commits the utterance.
+type Caption struct {
+	Text  string
+	Final bool
 }
 
 // Hub is where models download from.

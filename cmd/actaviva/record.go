@@ -63,13 +63,14 @@ type LiveEnding struct {
 
 // LiveState is how recording from this Mac goes.
 type LiveState struct {
-	Recording  bool        `json:"recording"`
-	Paused     bool        `json:"paused"`
-	Saving     bool        `json:"saving"`
-	Seconds    float64     `json:"seconds"`
-	Microphone LiveSource  `json:"microphone"`
-	System     LiveSource  `json:"system"`
-	Ending     *LiveEnding `json:"ending"`
+	Preview    *LivePreview `json:"preview,omitempty"`
+	Recording  bool         `json:"recording"`
+	Paused     bool         `json:"paused"`
+	Saving     bool         `json:"saving"`
+	Seconds    float64      `json:"seconds"`
+	Microphone LiveSource   `json:"microphone"`
+	System     LiveSource   `json:"system"`
+	Ending     *LiveEnding  `json:"ending"`
 	// Meeting is the meeting app using a microphone now, if any.
 	Meeting string `json:"meeting,omitempty"`
 	// Saved is the recording made from the last one, once it is in the library.
@@ -86,12 +87,16 @@ type RecordOptions struct {
 	Microphone string `json:"microphone"`
 	// Folder is the library's folder the recording goes into, "" for none.
 	Folder string `json:"folder"`
+	// DisablePreview turns off live text without changing the saved transcript.
+	DisablePreview bool `json:"disable_preview"`
 }
 
 // RecordAccess says what the app may record: "granted", "denied" or
 // "unknown" (not asked yet).
 type RecordAccess struct {
-	Supported  bool   `json:"supported"`
+	Supported bool `json:"supported"`
+	// Preview is available only for local oMLX and the built-in recognizer.
+	Preview    bool   `json:"preview"`
 	Microphone string `json:"microphone"`
 	System     string `json:"system"`
 }
@@ -118,6 +123,7 @@ const (
 
 var live = struct {
 	sync.Mutex
+	preview *previewSession
 	rec     recorder.Recorder
 	recErr  error
 	made    bool
@@ -165,7 +171,7 @@ func (Library) RecordAccess() RecordAccess {
 		return RecordAccess{Microphone: "denied", System: "denied"}
 	}
 	a := r.Access()
-	return RecordAccess{Supported: true, Microphone: string(a.Microphone), System: string(a.System)}
+	return RecordAccess{Supported: true, Preview: canPreview(core.LoadSettings().ASR), Microphone: string(a.Microphone), System: string(a.System)}
 }
 
 // AskMicrophone asks for the microphone with the system's dialog, the
@@ -195,7 +201,7 @@ func (Library) RecordChoice() RecordOptions {
 	if s.Sources == "" {
 		s.Sources = "both"
 	}
-	return RecordOptions{Sources: s.Sources, Microphone: s.Microphone}
+	return RecordOptions{Sources: s.Sources, Microphone: s.Microphone, DisablePreview: s.DisablePreview}
 }
 
 // SaveRecordChoice keeps what recording records, for the next time.
@@ -204,7 +210,7 @@ func (Library) SaveRecordChoice(opts RecordOptions) RecordOptions {
 		opts.Sources = "both"
 	}
 	_, _ = core.UpdateSettings(func(s *core.Settings) {
-		s.Record = core.RecordSettings{Sources: opts.Sources, Microphone: opts.Microphone}
+		s.Record = core.RecordSettings{Sources: opts.Sources, Microphone: opts.Microphone, DisablePreview: opts.DisablePreview}
 	})
 	return opts
 }
@@ -219,9 +225,14 @@ func (Library) StartRecording(ctx context.Context, opts RecordOptions) (LiveStat
 func (Library) PauseRecording(paused bool) LiveState {
 	if r, err := recorderOf(); err == nil {
 		live.Lock()
-		if live.dir != "" {
+		if live.dir != "" && live.paused != paused {
 			r.SetPaused(paused)
 			live.paused = paused
+			if paused && live.preview.active() {
+				// Finish the current utterance with silence, never paused audio.
+				live.preview.offer(r.ReadPreview())
+				live.preview.offer(make([]byte, 32000))
+			}
 		}
 		live.Unlock()
 	}
@@ -250,7 +261,15 @@ func (Library) LiveState() LiveState {
 	if live.dir == "" {
 		return idleLocked()
 	}
-	return live.last
+	return currentLiveLocked()
+}
+
+func currentLiveLocked() LiveState {
+	s := live.last
+	s.Recording = true
+	s.Paused = live.paused
+	s.Preview = live.preview.snapshot()
+	return s
 }
 
 // OpenPrivacy opens System Settings where the app is allowed the microphone
@@ -269,7 +288,7 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 		return idleState(), errNoRecorder
 	}
 	live.Lock()
-	busy := live.dir != ""
+	busy := live.dir != "" || live.saving
 	live.Unlock()
 	if busy {
 		return broadcastLive(), i18n.Error("已在录音")
@@ -295,7 +314,9 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 	if err != nil {
 		return idleState(), err
 	}
-	err = r.Start(recorder.Options{Folder: dir, Microphone: mic, MicrophoneUID: opts.Microphone, System: wantSystem})
+	settings := core.LoadSettings()
+	preview := !opts.DisablePreview && canPreview(settings.ASR)
+	err = r.Start(recorder.Options{Folder: dir, Microphone: mic, MicrophoneUID: opts.Microphone, System: wantSystem, Preview: preview})
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		switch {
@@ -306,9 +327,7 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 		}
 		return idleState(), i18n.Error("无法开始录音：%v", err)
 	}
-	_, _ = core.UpdateSettings(func(s *core.Settings) {
-		s.Record = core.RecordSettings{Sources: opts.Sources, Microphone: opts.Microphone}
-	})
+	Library{}.SaveRecordChoice(opts)
 	now := time.Now()
 	stop := make(chan struct{})
 	live.Lock()
@@ -316,6 +335,10 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 	live.saved, live.err = "", ""
 	live.watch = &endWatch{lastSound: now, inCall: map[string]string{}}
 	live.stop = stop
+	live.last = LiveState{}
+	if preview && core.LoadSettings().ASR == settings.ASR {
+		live.preview = startPreview(settings)
+	}
 	live.Unlock()
 	log.Printf("live: recording into %s (mic %v, system %v)", dir, mic, wantSystem)
 	go watchLive(r, stop)
@@ -338,6 +361,8 @@ func stopRecording(why string) (LiveState, error) {
 	}
 	dir := live.dir
 	close(live.stop)
+	live.preview.finish()
+	live.preview = nil
 	live.dir, live.paused, live.watch, live.meeting = "", false, nil, ""
 	live.saving = true
 	done := make(chan struct{})
@@ -394,9 +419,7 @@ func broadcastLive() LiveState {
 	if live.dir == "" {
 		s = idleLocked()
 	} else {
-		s = live.last
-		s.Paused = live.paused
-		s.Recording = true
+		s = currentLiveLocked()
 	}
 	live.Unlock()
 	_ = LiveChanged.Broadcast(s)
@@ -424,9 +447,12 @@ func watchLive(r recorder.Recorder, stop <-chan struct{}) {
 		}
 		now := time.Now()
 		live.Lock()
-		if live.dir == "" {
+		if live.dir == "" || live.stop != stop {
 			live.Unlock()
 			return
+		}
+		if live.preview.active() && !live.paused {
+			live.preview.offer(r.ReadPreview())
 		}
 		sound := st.Microphone.Level >= speechLevel || st.System.Level >= speechLevel
 		stopFor := live.watch.tick(now, calls, sound, live.paused)
@@ -439,7 +465,7 @@ func watchLive(r recorder.Recorder, stop <-chan struct{}) {
 		live.last = LiveState{Recording: true, Paused: live.paused, Seconds: st.Seconds,
 			Microphone: source(st.Microphone, live.micOff), System: source(st.System, false),
 			Ending: live.watch.ending(now), Meeting: live.meeting}
-		state := live.last
+		state := currentLiveLocked()
 		live.Unlock()
 		_ = LiveChanged.Broadcast(state)
 		if n%10 == 0 {
@@ -717,6 +743,12 @@ func holdQuit(e *mygo.QuitEvent) {
 	if e.SessionEnding {
 		if recording {
 			if r, err := recorderOf(); err == nil {
+				live.Lock()
+				if live.preview != nil {
+					live.preview.cancel()
+					live.preview = nil
+				}
+				live.Unlock()
 				_, _ = r.Stop()
 			}
 		}

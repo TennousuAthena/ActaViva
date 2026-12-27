@@ -116,7 +116,9 @@ func FinishLive(ctx context.Context, dir string, heard map[string]bool) (string,
 		_ = os.RemoveAll(dir)
 		return "", ErrSilent
 	}
-	out := filepath.Join(dir, LiveTitle(started)+".m4a")
+	// Localized dates such as 12/25 belong in the title, never in a path.
+	title := LiveTitle(started)
+	out := filepath.Join(dir, SafeFilename(title)+".m4a")
 	if err := mixTracks(ctx, tracks, out); err != nil {
 		return "", err
 	}
@@ -128,7 +130,7 @@ func FinishLive(ctx context.Context, dir string, heard map[string]bool) (string,
 	if raw, err := json.MarshalIndent(meta, "", "  "); err == nil {
 		_ = os.WriteFile(metaPath, raw, 0o644)
 	}
-	if err := UpdateRec(id, F{"recorded_at": localISO(started)}); err != nil {
+	if err := UpdateRec(id, F{"recorded_at": localISO(started), "title": title}); err != nil {
 		return id, err
 	}
 	FileNew([]string{id}, meta.Folder)

@@ -35,6 +35,9 @@ type Recorder interface {
 	// State says how the session goes. A source's level is the loudest it
 	// was since the last call.
 	State() State
+	// ReadPreview drains the new mix for live transcription (16 kHz mono
+	// signed little-endian PCM16). On pause only pre-pause audio remains.
+	ReadPreview() []byte
 	// Stop ends the session and closes its files.
 	Stop() (Result, error)
 	// MeetingApps lists the meeting apps (Zoom, 腾讯会议, Teams …) that use
@@ -81,6 +84,8 @@ type Options struct {
 	MicrophoneUID string
 	// System records the sound of every other app.
 	System bool
+	// Preview also makes the live mix available in memory.
+	Preview bool
 	// Plain records the microphone as it is. Otherwise it keeps out what
 	// the speakers play, which the system's track has already.
 	Plain bool

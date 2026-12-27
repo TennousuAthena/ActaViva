@@ -333,6 +333,17 @@ export interface LiveEnding {
   seconds: number;
 }
 
+/**
+ * LivePreview is only the latest part of a recording. The saved audio always
+ * goes through the full pipeline, including speaker identification and timing.
+ */
+export interface LivePreview {
+  /** connecting, listening, missing, failed or changed */
+  state: string;
+  text: string;
+  draft: string;
+}
+
 /** LiveSource is one of a recording's two sources. */
 export interface LiveSource {
   /** On is a source asked for. */
@@ -354,6 +365,7 @@ export interface LiveSource {
 
 /** LiveState is how recording from this Mac goes. */
 export interface LiveState {
+  preview?: LivePreview;
   recording: boolean;
   paused: boolean;
   saving: boolean;
@@ -582,6 +594,8 @@ export interface Recalled {
  */
 export interface RecordAccess {
   supported: boolean;
+  /** Preview is available only for local oMLX and the built-in recognizer. */
+  preview: boolean;
   microphone: string;
   system: string;
 }
@@ -594,6 +608,8 @@ export interface RecordOptions {
   microphone: string;
   /** Folder is the library's folder the recording goes into, "" for none. */
   folder: string;
+  /** DisablePreview turns off live text without changing the saved transcript. */
+  disable_preview: boolean;
 }
 
 export interface Ref {
@@ -1108,6 +1124,11 @@ export const Library = {
   restoreVocab: bind<[VocabEntry], void>("Library.RestoreVocab", (v: VocabEntry) => [v]),
   /** RestoreVoice puts back a deleted voiceprint. */
   restoreVoice: bind<[string], void>("Library.RestoreVoice", (token: string) => [token]),
+  /**
+   * RetryLivePreview restarts only the preview. A new service must wait for a
+   * new recording. Audio recorded during a failed connection is not replayed.
+   */
+  retryLivePreview: bind<[], void>("Library.RetryLivePreview", () => []),
   /** Reveal shows a recording's original file in Finder. */
   reveal: bind<[string], void>("Library.Reveal", (id: string) => [id]),
   /**

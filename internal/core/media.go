@@ -204,9 +204,9 @@ func saveWAV(path string, frames []byte) error {
 	return os.WriteFile(path, wavBytes(frames, 16000, 0, 0), 0o644)
 }
 
-// wavSamples are up to seconds of a WAV's samples at 16 kHz, all when
+// WAVSamples are up to seconds of a WAV's samples at 16 kHz, all when
 // seconds is 0; a file in another format is converted first.
-func wavSamples(ctx context.Context, path string, seconds float64) ([]byte, error) {
+func WAVSamples(ctx context.Context, path string, seconds float64) ([]byte, error) {
 	w, err := openWAV(path)
 	if err != nil {
 		tmp, err := os.CreateTemp("", "actaviva-*.wav")

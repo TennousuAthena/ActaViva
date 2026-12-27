@@ -76,6 +76,9 @@ jobs:
           path: ${{ runner.temp }}/native-builds
           key: native-${{ hashFiles('modules/**') }}-${{ steps.xcode.outputs.build }}
           restore-keys: native-
+      - name: Test recording and live audio mixing with synthetic samples
+        if: runner.os == 'macOS'
+        run: swift test --package-path modules/recorder/swift
       - name: Build
         env:
           MYGO_NATIVE_CACHE: ${{ runner.temp }}/native-builds

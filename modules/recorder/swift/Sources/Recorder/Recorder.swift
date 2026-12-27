@@ -54,6 +54,11 @@ final class MacRecorder: Recorder, @unchecked Sendable {
         return s.state()
     }
 
+    func readPreview() -> Data {
+        guard let s = lock.withLock({ session }) else { return Data() }
+        return s.preview?.read(elapsed: s.clock.elapsed(), flush: s.clock.paused) ?? Data()
+    }
+
     func stop() throws -> Result {
         let s: Session? = lock.withLock {
             defer { session = nil }
@@ -317,10 +322,14 @@ final class Track: @unchecked Sendable {
     private var file: AVAudioFile?
     private var format: AVAudioFormat?
     private var converter: AVAudioConverter?
+    private var previewConverter: AVAudioConverter?
+    private var previewPosition = 0
+    private let preview: PreviewMix?
     private var frames: AVAudioFramePosition = 0
     private var broken = false
 
-    init(url: URL, clock: Clock) {
+    init(url: URL, clock: Clock, preview: PreviewMix?) {
+        self.preview = preview
         self.url = url
         self.clock = clock
         queue = DispatchQueue(label: "dev.actaviva.recorder.\(url.deletingPathExtension().lastPathComponent)", qos: .userInitiated)
@@ -342,11 +351,21 @@ final class Track: @unchecked Sendable {
             note("\(url.lastPathComponent): can't write AAC at \(Int(buffer.format.sampleRate)) Hz")
             return
         }
-        guard let file, let format, let pcm = convert(buffer, to: format), pcm.frameLength > 0 else { return }
+        guard let file, let format, let pcm = Self.convert(buffer, to: format, using: &converter), pcm.frameLength > 0 else { return }
         let behind = due * format.sampleRate - Double(pcm.frameLength) - Double(frames)
         if behind > format.sampleRate / 4 { silence(AVAudioFramePosition(behind), format: format) }
         do {
             try file.write(from: pcm)
+            // On the file queue, never the Core Audio thread. The two tracks
+            // have independent converters and the same recording timeline.
+            if let preview, let mono = Self.convert(pcm, to: preview.format, using: &previewConverter) {
+                // Keep fractional rates contiguous between buffers. Re-anchor
+                // after silence inserted for a device that fell behind.
+                let due = Int((Double(frames) * preview.format.sampleRate / format.sampleRate).rounded())
+                if abs(due - previewPosition) > 64 { previewPosition = due }
+                preview.add(mono, at: previewPosition)
+                previewPosition += Int(mono.frameLength)
+            }
             frames += AVAudioFramePosition(pcm.frameLength)
         } catch {
             broken = true
@@ -371,7 +390,7 @@ final class Track: @unchecked Sendable {
 
     /// A buffer in the file's format: the same once a source starts again at
     /// another rate, as after the output device changed.
-    private func convert(_ input: AVAudioPCMBuffer, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    private static func convert(_ input: AVAudioPCMBuffer, to format: AVAudioFormat, using converter: inout AVAudioConverter?) -> AVAudioPCMBuffer? {
         let f = input.format
         if f.sampleRate == format.sampleRate, f.channelCount == 1, f.commonFormat == .pcmFormatFloat32, !f.isInterleaved { return input }
         if converter == nil || converter!.inputFormat != f {
@@ -748,6 +767,7 @@ final class Session: @unchecked Sendable {
     static let silentAfter = 6.0
     let opts: Options
     let clock = Clock()
+    let preview: PreviewMix?
     private let folder: URL
     private let micTrack: Track?
     private let systemTrack: Track?
@@ -773,8 +793,9 @@ final class Session: @unchecked Sendable {
     init(opts: Options) {
         self.opts = opts
         folder = URL(fileURLWithPath: opts.folder, isDirectory: true)
-        micTrack = opts.microphone ? Track(url: folder.appendingPathComponent("mic.aac"), clock: clock) : nil
-        systemTrack = opts.system ? Track(url: folder.appendingPathComponent("system.aac"), clock: clock) : nil
+        preview = opts.preview ? PreviewMix() : nil
+        micTrack = opts.microphone ? Track(url: folder.appendingPathComponent("mic.aac"), clock: clock, preview: preview) : nil
+        systemTrack = opts.system ? Track(url: folder.appendingPathComponent("system.aac"), clock: clock, preview: preview) : nil
     }
 
     func begin() throws {

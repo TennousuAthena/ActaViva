@@ -245,6 +245,34 @@ func TestMixTracksAndSound(t *testing.T) {
 	}
 }
 
+// Localized titles may include a slash. The file must still be saved in
+// the live folder and the title may still be replaced by the notes.
+func TestFinishLiveEnglishDate(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	library(t)
+	defer i18n.Set(i18n.Lang())
+	i18n.Set(i18n.En)
+	started := time.Date(2026, 12, 25, 9, 5, 0, 0, time.Local)
+	dir, err := NewLive(LiveMeta{Started: localISO(started), Microphone: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mic := filepath.Join(dir, "mic.aac")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-i", "asr-test.wav", "-c:a", "aac", mic).CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %v %s", err, out)
+	}
+	id, err := FinishLive(t.Context(), dir, map[string]bool{"mic": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := GetRec(id)
+	if rec == nil || rec.Title != LiveTitle(started) || rec.TitleLocked || rec.SourceName != filepath.Base(rec.SourceName) || rec.Duration < 1 {
+		t.Fatalf("saved recording: %+v", rec)
+	}
+}
+
 func TestWeeksAround(t *testing.T) {
 	for at, want := range map[string]string{
 		"2026-12-27T14:10:00+08:00": "this week is 2026-12-21 to 2026-12-27, next week 2026-12-28 to 2027-01-03", // a Sunday

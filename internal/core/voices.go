@@ -416,7 +416,7 @@ func rebuildVoice(vid string) (float64, error) {
 		if c.Seconds > share {
 			take = share
 		}
-		piece, err := wavSamples(context.Background(), p, take)
+		piece, err := WAVSamples(context.Background(), p, take)
 		if err != nil {
 			return 0, i18n.Error("音频拼接失败：%v", err)
 		}
@@ -523,7 +523,7 @@ func cutTurns(audio string, turns []turn, clip string) error {
 		if err := toWAV(context.Background(), audio, p, 16000, t.a, t.b-t.a); err != nil {
 			return i18n.Error("音频剪切失败：%s", truncate(err.Error(), 200))
 		}
-		piece, err := wavSamples(context.Background(), p, 0)
+		piece, err := WAVSamples(context.Background(), p, 0)
 		if err != nil {
 			return i18n.Error("音频剪切失败：%v", err)
 		}
@@ -870,7 +870,7 @@ func CheckVoice(vid string) (VoiceCheck, error) {
 		return VoiceCheck{}, err
 	}
 	defer os.RemoveAll(tmp)
-	all, err := wavSamples(context.Background(), wav, 0)
+	all, err := WAVSamples(context.Background(), wav, 0)
 	if err != nil {
 		return VoiceCheck{}, i18n.Error("音频切分失败：%v", err)
 	}

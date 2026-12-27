@@ -230,6 +230,8 @@ type RecordSettings struct {
 	Sources string `json:"sources,omitempty"`
 	// Microphone is the UID of the microphone; "" follows the system's.
 	Microphone string `json:"microphone,omitempty"`
+	// DisablePreview leaves the local transcription model idle during recording.
+	DisablePreview bool `json:"disable_preview,omitempty"`
 }
 
 // Wants says which sources the settings record.

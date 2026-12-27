@@ -3,8 +3,8 @@
 // from Go ten times a second (events.liveChanged); Go also asks for the
 // microphone, keeps the menu bar item and notices a meeting's end.
 import { html } from "htm/preact";
-import { useEffect, useState } from "preact/hooks";
-import { Library, events, type LiveSource, type LiveState, type MicInfo, type RecordOptions } from "./mygo";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { Library, events, type LivePreview, type LiveSource, type LiveState, type MicInfo, type RecordOptions } from "./mygo";
 import { I, Icon, type IconType } from "./icons";
 import { Menu, type MenuItem } from "./menu";
 import { clock, errText, fail, nav, store, toast } from "./ui";
@@ -48,14 +48,17 @@ async function start(opts: RecordOptions) {
 /** The library's 录音 button: a click records what was chosen last, the arrow chooses. */
 export function RecordButton({ folder = "" }: { folder?: string }) {
   const s = live.use();
-  const [choice, setChoice] = useState<RecordOptions>({ sources: "both", microphone: "", folder: "" });
+  const [choice, setChoice] = useState<RecordOptions>({ sources: "both", microphone: "", folder: "", disable_preview: false });
+  const [preview, setPreview] = useState(false);
   const [mics, setMics] = useState<MicInfo[]>([]);
   const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [supported, setSupported] = useState<boolean | null>(null);
   useEffect(() => {
-    Library.recordAccess().then((a) => setSupported(a.supported)).catch(fail);
-    Library.recordChoice().then(setChoice).catch(() => {});
+    Promise.all([Library.recordAccess(), Library.recordChoice()]).then(([access, opts]) => {
+      setChoice(opts);
+      setSupported(access.supported);
+    }).catch(fail);
   }, []);
   if (s.recording || s.saving) return null;
   const go = async (opts = choice) => {
@@ -66,7 +69,9 @@ export function RecordButton({ folder = "" }: { folder?: string }) {
   };
   const openMenu = async (el: HTMLElement) => {
     if (menuAt) { setMenuAt(null); return; }
-    setMics(await Library.microphones().catch(() => []));
+    const [devices, access] = await Promise.all([Library.microphones().catch(() => []), Library.recordAccess().catch(() => null)]);
+    setMics(devices);
+    setPreview(!!access?.preview);
     setMenuAt(el);
   };
   const def = mics.find((m) => m.default);
@@ -79,6 +84,9 @@ export function RecordButton({ folder = "" }: { folder?: string }) {
       ...mics.map((m, i) => ({ label: m.name, checked: choice.microphone === m.uid, gap: i === 0,
         run: () => pick({ ...choice, microphone: m.uid }) })),
     ] }] : []),
+    { label: tr("实时转写"), gap: true, toggle: true, checked: preview && !choice.disable_preview,
+      disabled: !preview, note: preview ? undefined : tr("内置或本机 oMLX"),
+      run: () => pick({ ...choice, disable_preview: !choice.disable_preview }) },
   ];
   return html`<div class="rec-btn">
     <button class="btn primary rec-go" disabled=${busy || !supported} title=${supported === false ? tr("此设备不支持录音") : SOURCES.find(([k]) => k === choice.sources)?.[1]} onClick=${() => go()}>
@@ -102,6 +110,40 @@ function Meter({ src, icon, name, what }: { src: LiveSource; icon: IconType; nam
     ${problem ? html`<span class="meter-note">${problem}</span>${src.problem === "denied" && html`<button class="btn sm quiet"
         onClick=${() => Library.openPrivacy(what).catch(fail)}>${tr("打开设置")}</button>`}`
       : html`<span class="meter-bar"><i style=${`width:${Math.round(fill(src.level) * 100)}%`}></i></span>`}
+  </div>`;
+}
+
+/** A rolling preview, independent of the transcript made after Stop. */
+function TranscriptPreview({ preview, paused }: { preview: LivePreview; paused: boolean }) {
+  const [open, setOpen] = useState(true);
+  const pane = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const { state, text, draft } = preview;
+  useLayoutEffect(() => {
+    const el = pane.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [text, draft, open]);
+  const message = state === "failed" ? tr("实时转写中断，录音不受影响")
+    : state === "missing" ? tr("尚未下载转写模型")
+    : state === "changed" ? tr("已切换服务，实时转写已停止")
+    : paused ? "" : state === "connecting" ? tr("连接中")
+    : !text && !draft ? tr("等待发言") : "";
+  return html`<div class="live-preview">
+    <div class="preview-head">
+      <button class="preview-toggle" aria-expanded=${String(open)} onClick=${() => { follow.current = true; setOpen(!open); }}>
+        <${Icon} of=${I.asr} />${tr("实时转写")}<${Icon} of=${open ? I.up : I.down} />
+      </button>
+      ${message && html`<span class="dim" role="status">${message}</span>`}
+      ${(state === "missing" || (!paused && state === "failed")) && html`<div class="row">
+        ${state === "missing" && html`<button class="btn sm" onClick=${() => nav("#/settings?tab=models", { root: true })}>${tr("前往设置")}</button>`}
+        ${!paused && html`<button class="btn sm" onClick=${() => Library.retryLivePreview().catch(fail)}>${tr("重试")}</button>`}
+      </div>`}
+    </div>
+    ${open && (text || draft) && html`<div ref=${pane} class="preview-text selectable" aria-live="polite"
+      onScroll=${(e: Event) => {
+        const el = e.currentTarget as HTMLElement;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 16;
+      }}>${draft ? text : text.trimEnd()}<span class="dim">${draft}</span></div>`}
   </div>`;
 }
 
@@ -133,6 +175,7 @@ export function LiveCard() {
       <${Meter} src=${s.microphone} icon=${I.library} name=${s.microphone.device || tr("麦克风")} what="microphone" />
       <${Meter} src=${s.system} icon=${I.speaker} name=${tr("系统音频")} what="system" />
     </div>
+    ${s.preview && html`<${TranscriptPreview} preview=${s.preview} paused=${s.paused} />`}
     ${e && html`<div class="live-end">
       <span class="grow">${tr`${e.reason === "app" ? tr`${e.app || tr("会议")}已结束` : tr("10 分钟无人发言")} · ${e.seconds} 秒后停止`}</span>
       <button class="btn sm" onClick=${async () => { try { live.set(await Library.keepRecording()); } catch (x) { fail(x); } }}>${tr("继续录音")}</button>

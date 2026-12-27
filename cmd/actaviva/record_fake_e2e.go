@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"math"
@@ -46,6 +47,8 @@ type fakeRecorder struct {
 	opts        recorder.Options
 	cmds        map[string]*exec.Cmd
 	levels      map[string][]byte
+	tracks      [][]byte
+	cursor      int
 	started     time.Time
 	pausedAt    time.Time
 	pausedFor   time.Duration
@@ -72,6 +75,7 @@ func (f *fakeRecorder) Start(opts recorder.Options) error {
 		return recorder.ErrNothing
 	}
 	f.opts, f.cmds, f.levels = opts, map[string]*exec.Cmd{}, map[string][]byte{}
+	f.tracks, f.cursor = nil, 0
 	f.started, f.pausedAt, f.pausedFor = time.Now(), time.Time{}, 0
 	for name, src := range map[string]string{"mic": f.mic, "system": f.system} {
 		if (name == "mic" && !opts.Microphone) || (name == "system" && !opts.System) {
@@ -84,6 +88,11 @@ func (f *fakeRecorder) Start(opts recorder.Options) error {
 		}
 		f.cmds[name] = cmd
 		f.levels[name], _ = core.Loudness(src, "")
+		if opts.Preview {
+			if pcm, err := core.WAVSamples(context.Background(), src, 30); err == nil && len(pcm) > 0 {
+				f.tracks = append(f.tracks, pcm)
+			}
+		}
 	}
 	return nil
 }
@@ -112,6 +121,34 @@ func (f *fakeRecorder) seconds() float64 {
 		now = f.pausedAt
 	}
 	return now.Sub(f.started).Seconds() - f.pausedFor.Seconds()
+}
+
+// Loop the same short fixtures as the AAC writers. The recording clock
+// excludes pauses, so no samples advance while the recorder is paused.
+func (f *fakeRecorder) ReadPreview() []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cmds == nil || len(f.tracks) == 0 {
+		return nil
+	}
+	end := int(f.seconds() * 16000)
+	if f.pausedAt.IsZero() {
+		end -= 3200
+	}
+	if end <= f.cursor {
+		return nil
+	}
+	f.cursor = max(f.cursor, end-64000)
+	out := make([]byte, 2*(end-f.cursor))
+	for i := f.cursor; i < end; i++ {
+		mix := 0
+		for _, track := range f.tracks {
+			mix += int(int16(binary.LittleEndian.Uint16(track[(i*2)%len(track):])))
+		}
+		binary.LittleEndian.PutUint16(out[2*(i-f.cursor):], uint16(min(32767, max(-32768, mix))))
+	}
+	f.cursor = end
+	return out
 }
 
 func (f *fakeRecorder) State() recorder.State {

@@ -193,9 +193,11 @@ func (Library) SaveASR(in ASRInput) (PublicSettings, error) {
 	if in.Provider == "builtin" && engine == nil && core.LoadSettings().ASR.Provider != "builtin" {
 		return PublicSettings{}, errNoEngine
 	}
-	if _, err := core.UpdateSettings(func(s *core.Settings) { applyASR(s, in) }); err != nil {
+	saved, err := core.UpdateSettings(func(s *core.Settings) { applyASR(s, in) })
+	if err != nil {
 		return PublicSettings{}, err
 	}
+	previewSettingsChanged(saved.ASR)
 	return publicSettings(), nil
 }
 

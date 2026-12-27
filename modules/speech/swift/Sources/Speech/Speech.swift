@@ -183,6 +183,31 @@ final class SpeechEngine: Engine, @unchecked Sendable {
                           seconds: Double(audio.count) / Double(Self.rate))
     }
 
+    // A live session owns its Silero state. Only decoding uses the shared
+    // Qwen model's lane, so pauses never block imports or a finished recording.
+    func openPreview(opts: Options) async throws -> any Preview {
+        guard let id = Catalog.recognizer(opts.model) else { throw SpeechError.unknownModel }
+        let k = Catalog.known(id)
+        guard Catalog.present(k), Catalog.present(Catalog.silero) else { throw SpeechError.download }
+        let vad = try await MLX.withError {
+            try await SileroVADModel.fromPretrained(modelId: SileroVADModel.defaultModelId, offlineMode: true)
+        }
+        return LiveRecognizer(vad: vad) { [self] audio in
+            try await recognizer.with(id, load: { try await self.loadRecognizer(k, nil) },
+                                      unload: { $0.unload() }) { r in
+                try Task.checkCancellation()
+                let options = Qwen3DecodingOptions(
+                    maxTokens: Recognizer.maxTokens(Double(audio.count) / Double(Self.rate)),
+                    language: Self.language(opts.language), context: opts.context.isEmpty ? nil : opts.context)
+                return try MLX.withError { errors in
+                    let text = try r.asr.transcribeCheckingCancellation(audio: audio, sampleRate: Self.rate, options: options)
+                    try errors.check()
+                    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+        } onClose: { [self] in idleUnload() }
+    }
+
     /// Unloads the transcription model once it was idle for idleSeconds.
     private func idleUnload() {
         Task.detached { [weak self] in

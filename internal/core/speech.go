@@ -47,9 +47,9 @@ func EmbedSpeaker(ctx context.Context, wav, engine string) ([]float64, error) {
 	return v, nil
 }
 
-// vocabHint is the word list as a hint for the built-in transcription: the
+// VocabHint is the word list as a hint for the built-in transcription: the
 // right spellings of its first 60 words.
-func vocabHint() string {
+func VocabHint() string {
 	words := []string{}
 	for _, v := range Vocab() {
 		if w := strings.TrimSpace(v.Word); w != "" {
@@ -68,7 +68,7 @@ func transcribeBuiltin(ctx context.Context, a ASRSettings, wav, lang, outDir str
 	if Speech == nil {
 		return i18n.Error("此电脑不支持内置转写，请在「设置 › 模型」中更换")
 	}
-	t, err := Speech.Transcribe(ctx, wav, lang, a.Model, vocabHint(), progress)
+	t, err := Speech.Transcribe(ctx, wav, lang, a.Model, VocabHint(), progress)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

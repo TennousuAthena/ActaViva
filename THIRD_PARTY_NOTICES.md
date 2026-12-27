@@ -30,7 +30,7 @@ Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), w
 | Notionists, Notionists Neutral (`@dicebear/notionists`, `@dicebear/notionists-neutral`) | code MIT; artwork by Zoish, CC0 1.0 |
 | [go-pinyin](https://github.com/mozillazg/go-pinyin) | MIT |
 | [purego](https://github.com/ebitengine/purego) | Apache-2.0 |
-| [golang.org/x](https://pkg.go.dev/golang.org/x) (crypto, image, net, sys, text) | BSD-3-Clause |
+| [golang.org/x](https://pkg.go.dev/golang.org/x) (crypto, image, [net/websocket](https://pkg.go.dev/golang.org/x/net/websocket), sys, text) | BSD-3-Clause |
 | [go-text/typesetting](https://github.com/go-text/typesetting) | Unlicense or BSD-3-Clause |
 | [CIRCL](https://github.com/cloudflare/circl) | BSD-3-Clause |
 
