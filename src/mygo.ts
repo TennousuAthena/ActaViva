@@ -36,18 +36,6 @@ export interface AgentNetwork {
   key_hint: string;
 }
 
-/**
- * AgentSetup is how to connect an agent to the library's MCP server: the
- * commands for Claude Code and Codex, and the configuration others take.
- */
-export interface AgentSetup {
-  claude: string;
-  codex: string;
-  json: string;
-  /** URL is the server's address, over the network. */
-  url: string;
-}
-
 export interface Answer {
   answer: string;
   refs: Record<string, Ref>;
@@ -830,15 +818,18 @@ export const Library = {
   addKind: bind<[string, string, string], KindDef>("Library.AddKind", (name: string, base: string, hint: string) => [name, base, hint]),
   /** AddVocab adds one line of the word list: "浩然 = 好然、豪然". */
   addVocab: bind<[string], VocabImport>("Library.AddVocab", (line: string) => [line]),
+  /**
+   * AgentConfig is what connects an agent by a command it starts, as the
+   * mcpServers entry MCP clients take.
+   */
+  agentConfig: bind<[], string>("Library.AgentConfig", () => []),
   /** AgentNetwork says how agents reach the library over the network now. */
   agentNetwork: bind<[], AgentNetwork>("Library.AgentNetwork", () => []),
   /**
-   * AgentNetworkSetup is how to connect over the network at one of Hosts, with
-   * the key masked; CopyAgentSetup copies it whole.
+   * AgentNetworkConfig is what connects one over the network, at one of
+   * Hosts, with the key masked; CopyAgentNetworkConfig copies it whole.
    */
-  agentNetworkSetup: bind<[string], AgentSetup>("Library.AgentNetworkSetup", (host: string) => [host]),
-  /** AgentSetup is how to connect by a command: the agent starts it. */
-  agentSetup: bind<[], AgentSetup>("Library.AgentSetup", () => []),
+  agentNetworkConfig: bind<[string], string>("Library.AgentNetworkConfig", (host: string) => [host]),
   /** ApplyVocab fixes a word's misheard forms in every recording. */
   applyVocab: bind<[string], ApplyResult>("Library.ApplyVocab", (word: string) => [word]),
   /** AskLibrary answers a question from the whole library. */
@@ -869,11 +860,13 @@ export const Library = {
    * voiceprint, this voice becomes one more clip of it.
    */
   confirmVoice: bind<[string, number, string], VoiceResult>("Library.ConfirmVoice", (recID: string, speaker: number, name: string) => [recID, speaker, name]),
+  /** CopyAgentKey copies the key alone, for clients that ask for it apart. */
+  copyAgentKey: bind<[], void>("Library.CopyAgentKey", () => []),
   /**
-   * CopyAgentSetup copies what connects an agent over the network: "claude",
-   * "codex", "json", or the "key" alone. The key never goes to the page.
+   * CopyAgentNetworkConfig copies what connects an agent over the network,
+   * with the key, which never goes to the page.
    */
-  copyAgentSetup: bind<[string, string], void>("Library.CopyAgentSetup", (host: string, what: string) => [host, what]),
+  copyAgentNetworkConfig: bind<[string], void>("Library.CopyAgentNetworkConfig", (host: string) => [host]),
   /**
    * CopyNotes puts a recording's notes on the clipboard as Markdown, without the
    * frontmatter a file keeps, ready to paste into a chat or a document.

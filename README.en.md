@@ -88,26 +88,33 @@ m4a, mp3, wav, aac, flac, aiff, mp4 and mov are decoded by macOS. Formats it can
 
 ## Agents
 
-ActaViva has an MCP server, reached in two ways with the same tools and permissions. 设置 › Agent has the commands, ready to copy.
+ActaViva has an MCP server, reached in two ways with the same tools and permissions. Copy the configuration in 设置 › Agent into your agent's MCP settings.
 
 By a command (stdio), which the agent starts itself, whether the app is open or not:
 
-```bash
-claude mcp add --scope user actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp   # Claude Code
-codex mcp add actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp                  # Codex
+```json
+{
+  "mcpServers": {
+    "actaviva": {
+      "command": "/Applications/记得.app/Contents/MacOS/记得",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
-Over the network (Streamable HTTP), at `http://127.0.0.1:17373/mcp` while the app is open, with a key:
+Over the network (Streamable HTTP), while the app is open, with a key:
 
-```bash
-claude mcp add --scope user --transport http actaviva http://127.0.0.1:17373/mcp --header "Authorization: Bearer <key>"
-```
-
-```toml
-# Codex: ~/.codex/config.toml
-[mcp_servers.actaviva]
-url = "http://127.0.0.1:17373/mcp"
-http_headers = { Authorization = "Bearer <key>" }
+```json
+{
+  "mcpServers": {
+    "actaviva": {
+      "type": "http",
+      "url": "http://127.0.0.1:17373/mcp",
+      "headers": { "Authorization": "Bearer <key>" }
+    }
+  }
+}
 ```
 
 Only this computer reaches it until you set 访问范围 to 局域网 (local network). That is plain HTTP, so turn it on only in a network you trust. The port can be changed, and a new key shuts out the old one at once. It speaks MCP 2026-07-28 and the versions before it.

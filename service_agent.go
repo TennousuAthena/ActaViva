@@ -185,70 +185,45 @@ func (l Library) ResetAgentKey() (AgentNetwork, error) {
 	return l.AgentNetwork(), nil
 }
 
-// AgentSetup is how to connect an agent to the library's MCP server: the
-// commands for Claude Code and Codex, and the configuration others take.
-type AgentSetup struct {
-	Claude string `json:"claude"`
-	Codex  string `json:"codex"`
-	JSON   string `json:"json"`
-	// URL is the server's address, over the network.
-	URL string `json:"url"`
-}
-
-// AgentSetup is how to connect by a command: the agent starts it.
-func (Library) AgentSetup() (AgentSetup, error) {
+// AgentConfig is what connects an agent by a command it starts, as the
+// mcpServers entry MCP clients take.
+func (Library) AgentConfig() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return AgentSetup{}, err
+		return "", err
 	}
 	if p, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = p
 	}
-	config := "{\n  \"mcpServers\": {\n    \"actaviva\": {\n      \"command\": " + quoted(exe) + ",\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
-	return AgentSetup{Claude: "claude mcp add --scope user actaviva -- " + shellQuote(exe) + " mcp",
-		Codex: "codex mcp add actaviva -- " + shellQuote(exe) + " mcp", JSON: config}, nil
+	return mcpServers("\"command\": "+quoted(exe), "\"args\": [\"mcp\"]"), nil
 }
 
-// AgentNetworkSetup is how to connect over the network at one of Hosts, with
-// the key masked; CopyAgentSetup copies it whole.
-func (Library) AgentNetworkSetup(host string) AgentSetup {
-	s := core.LoadSettings()
-	return networkSetup(host, agentPort(s), core.MaskKey(core.AgentKey()))
+// AgentNetworkConfig is what connects one over the network, at one of
+// Hosts, with the key masked; CopyAgentNetworkConfig copies it whole.
+func (Library) AgentNetworkConfig(host string) string {
+	return networkConfig(host, agentPort(core.LoadSettings()), core.MaskKey(core.AgentKey()))
 }
 
-// CopyAgentSetup copies what connects an agent over the network: "claude",
-// "codex", "json", or the "key" alone. The key never goes to the page.
-func (Library) CopyAgentSetup(host, what string) error {
-	key := core.AgentKey()
-	x := networkSetup(host, agentPort(core.LoadSettings()), key)
-	text := map[string]string{"claude": x.Claude, "codex": x.Codex, "json": x.JSON, "key": key}[what]
-	if text == "" {
-		return errors.New("无可复制的内容")
-	}
-	return mygo.Clipboard.Write(transfer.TextData(text))
+// CopyAgentNetworkConfig copies what connects an agent over the network,
+// with the key, which never goes to the page.
+func (Library) CopyAgentNetworkConfig(host string) error {
+	return mygo.Clipboard.Write(transfer.TextData(networkConfig(host, agentPort(core.LoadSettings()), core.AgentKey())))
 }
 
-func networkSetup(host string, port int, key string) AgentSetup {
+// CopyAgentKey copies the key alone, for clients that ask for it apart.
+func (Library) CopyAgentKey() error { return mygo.Clipboard.Write(transfer.TextData(core.AgentKey())) }
+
+func networkConfig(host string, port int, key string) string {
 	if host != "127.0.0.1" && !slices.Contains(agentHosts(), host) {
 		host = "127.0.0.1"
 	}
 	at := "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/mcp"
-	return AgentSetup{URL: at,
-		Claude: "claude mcp add --scope user --transport http actaviva " + at + " --header \"Authorization: Bearer " + key + "\"",
-		Codex:  "[mcp_servers.actaviva]\nurl = \"" + at + "\"\nhttp_headers = { Authorization = \"Bearer " + key + "\" }",
-		JSON: "{\n  \"mcpServers\": {\n    \"actaviva\": {\n      \"type\": \"http\",\n      \"url\": " + quoted(at) +
-			",\n      \"headers\": { \"Authorization\": " + quoted("Bearer "+key) + " }\n    }\n  }\n}"}
+	return mcpServers("\"type\": \"http\"", "\"url\": "+quoted(at), "\"headers\": { \"Authorization\": "+quoted("Bearer "+key)+" }")
+}
+
+// mcpServers is the configuration of one server, actaviva, by its fields.
+func mcpServers(fields ...string) string {
+	return "{\n  \"mcpServers\": {\n    \"actaviva\": {\n      " + strings.Join(fields, ",\n      ") + "\n    }\n  }\n}"
 }
 
 func quoted(s string) string { raw, _ := json.Marshal(s); return string(raw) }
-
-// shellQuote quotes a path for a shell when it needs it.
-func shellQuote(s string) string {
-	if strings.ContainsAny(s, " '\"$`\\()&;*?[]#~<>|!") {
-		if os.PathSeparator == '\\' {
-			return `"` + s + `"`
-		}
-		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-	}
-	return s
-}

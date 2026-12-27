@@ -32,7 +32,6 @@ import FolderAdd from "reicon-preact/icons/FolderAdd";
 import FolderMinus from "reicon-preact/icons/FolderMinus";
 import Forward15Seconds from "reicon-preact/icons/Forward15Seconds";
 import Gallery from "reicon-preact/icons/Gallery";
-import Globe from "reicon-preact/icons/Globe";
 import InboxIn from "reicon-preact/icons/InboxIn";
 import Key from "reicon-preact/icons/Key";
 import Laptop from "reicon-preact/icons/Laptop";
@@ -59,7 +58,6 @@ import Stop from "reicon-preact/icons/Stop";
 import Sparkles from "reicon-preact/icons/Sparkles";
 import Subtitles from "reicon-preact/icons/Subtitles";
 import Tag from "reicon-preact/icons/Tag";
-import TerminalSquare from "reicon-preact/icons/TerminalSquare";
 import Target from "reicon-preact/icons/Target";
 import Trash2 from "reicon-preact/icons/Trash2";
 import Undo from "reicon-preact/icons/Undo";
@@ -83,7 +81,7 @@ export const I = {
   search: Search, more: More, back: ChevronLeft, sub: ChevronRight, down: ChevronDown, up: ChevronUp,
   play: Play, pause: Pause, back15: Backward15Seconds, ahead15: Forward15Seconds,
   record: Record, stop: Stop, speaker: VolumeHigh,
-  add: Add, rename: Edit2, redo: Restart, export: Upload, folder: Folder, newFolder: FolderAdd, unfile: FolderMinus, inbox: InboxIn, split: Scissors, agent: Plug, terminal: TerminalSquare, network: Globe,
+  add: Add, rename: Edit2, redo: Restart, export: Upload, folder: Folder, newFolder: FolderAdd, unfile: FolderMinus, inbox: InboxIn, split: Scissors, agent: Plug,
   copy: Copy, trash: Trash2, close: X, send: ArrowUp, ai: Sparkles, note: DocumentText,
   sprout: Bulb, critique: MessageText2, interrogate: MessageQuestion, polish: PenSparkle,
   open: Record, done: CheckCircle, check: Check, alert: AlertCircle, loader: Loader,

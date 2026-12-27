@@ -118,26 +118,33 @@ m4a、mp3、wav、aac、flac、aiff、mp4、mov 由系统解码，直接能导�
 
 ### 让 Agent 使用录音库
 
-记得自带 MCP 服务，有两种接法，工具和权限完全一样。「设置 › Agent」里有写好的命令，点「复制」即可。
+记得自带 MCP 服务，有两种接法，工具和权限完全一样。在「设置 › Agent」里复制配置，粘贴到 Agent 的 MCP 设置即可。
 
 **命令行**（stdio）：由 Agent 自己启动，应用不开着也能用。
 
-```bash
-claude mcp add --scope user actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp   # Claude Code
-codex mcp add actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp                  # Codex
+```json
+{
+  "mcpServers": {
+    "actaviva": {
+      "command": "/Applications/记得.app/Contents/MacOS/记得",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
-**网络**（Streamable HTTP）：应用开着时在 `http://127.0.0.1:17373/mcp`，用密钥访问，多个 Agent 可以同时连。
+**网络**（Streamable HTTP）：应用开着时可用，要带密钥，多个 Agent 可以同时连。
 
-```bash
-claude mcp add --scope user --transport http actaviva http://127.0.0.1:17373/mcp --header "Authorization: Bearer <密钥>"
-```
-
-```toml
-# Codex：~/.codex/config.toml
-[mcp_servers.actaviva]
-url = "http://127.0.0.1:17373/mcp"
-http_headers = { Authorization = "Bearer <密钥>" }
+```json
+{
+  "mcpServers": {
+    "actaviva": {
+      "type": "http",
+      "url": "http://127.0.0.1:17373/mcp",
+      "headers": { "Authorization": "Bearer <密钥>" }
+    }
+  }
+}
 ```
 
 默认只有本机能连；要让其他电脑上的 Agent 使用，把「访问范围」改成「局域网」。局域网内是未加密的 HTTP，只在可信的网络（家里、VPN）里打开。端口可以改，密钥可以随时更换，换了以后旧的立即失效。

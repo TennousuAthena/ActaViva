@@ -750,16 +750,13 @@ button.badge.folder:hover { background: var(--fill-2); box-shadow: none; }
 .head.in-fold h1 { flex: 1 0 180px; }
 
 /* MARK: 设置 › Agent */
-.agent-note { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--ink-2); }
-.agent-note.first { margin: 0 0 16px; }
-.agent-note.bare { margin: -8px 0 0 -4px; gap: 4px; }
-.ways { margin-bottom: 24px; }
-.agent-net { margin-bottom: 32px; }
-.chip.mono { font-family: var(--mono); font-weight: 400; }
-.agent-net .path { flex: none; white-space: nowrap; }
-.agent-net .row { flex-wrap: wrap; gap: 4px 12px; }
-@media (max-width: 900px) { .agent-net { grid-template-columns: 88px minmax(0, 1fr); } }
-.input.port { width: 120px; font-variant-numeric: tabular-nums; }
-.cmd + .cmd { margin-top: 16px; }
-.cmd-h { display: flex; align-items: center; min-height: 32px; }
-.cmd pre { margin: 4px 0 0; padding: 12px 16px; border-radius: 12px; background: var(--fill); font: 400 14px/20px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-note { margin-top: 12px; color: var(--ink-2); }
+.agent-note:has(> .icon) { display: flex; align-items: center; gap: 4px; margin-left: -4px; }
+.agent-note.warned { margin: 0 0 12px -4px; color: var(--ink); }
+.agent-h { display: flex; align-items: center; gap: 8px; }
+.agent-h > .icon { color: var(--ink-2); }
+.agent-net { margin-bottom: 12px; gap: 8px; }
+.config { position: relative; }
+.config pre { margin: 0; padding: 16px; border-radius: 16px; background: var(--fill); font: 400 14px/24px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.config-acts { position: absolute; top: 12px; right: 12px; display: flex; gap: 4px; }
+.config-acts .btn:hover, .config-acts .ibtn:hover { background: var(--fill-2); }
