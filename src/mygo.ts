@@ -1202,8 +1202,10 @@ export const Library = {
   stopSpeechDownload: bind<[string], void>("Library.StopSpeechDownload", (name: string) => [name]),
   /** Tags are the tags in use, the most used first. */
   tags: bind<[], TagInfo[]>("Library.Tags", () => []),
+  /** TakeNavigation returns the route waiting for the page to subscribe. */
+  takeNavigation: bind<[], string>("Library.TakeNavigation", () => []),
   /**
-   * TestASR transcribes a short spoken clip with the transcription settings in
+   * TestASR transcribes a short audio clip with the transcription settings in
    * the form. The built-in one first downloads its model, as a recording's
    * first use of it would, without the test's time limit.
    */

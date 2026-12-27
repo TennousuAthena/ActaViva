@@ -5,9 +5,11 @@ import { Library, type PublicSettings } from "./mygo";
 import { I, Icon, type IconType } from "./icons";
 import { ModelsPanel, NO_ENGINE } from "./models";
 import { AgentPanel } from "./agent";
-import { fail, listed, loadPeople, loadStatus, nav, status as statusStore, toast, value } from "./ui";
+import { fail, listed, loadPeople, loadStatus, nav, onMac, onWindows, status as statusStore, toast, value } from "./ui";
 import { KindsPanel, TagsPanel, VocabPanel } from "./words";
 import { lang, tr } from "./i18n";
+
+const folderLabel = () => onMac ? tr("在访达中显示") : onWindows ? tr("在文件资源管理器中显示") : tr("打开文件夹");
 
 /** The languages of the app, each in its own. */
 const LANGS = [["zh-Hans", "简体中文"], ["zh-Hant", "繁體中文"], ["en", "English"]]; // i18n:off
@@ -62,7 +64,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
   };
   const folderRow = (path: string, label: string, tip: string, remove?: () => void) => html`<div class="folder-row intent" key=${path}>
     <${Icon} of=${label ? I.inbox : I.folder} /><span class="grow" title=${tip}>${label && html`<b>${label}</b>`}<span class="path">${homeShort(path)}</span></span>
-    <button class="btn sm quiet reveal" onClick=${() => Library.openFolder(path).catch(fail)}>${tr("在访达中显示")}</button>
+    <button class="btn sm quiet reveal" onClick=${() => Library.openFolder(path).catch(fail)}>${folderLabel()}</button>
     ${remove && html`<button class="ibtn reveal" aria-label=${tr("停止自动导入")} title=${tr("停止自动导入")} onClick=${remove}><${Icon} of=${I.close} /></button>`}
   </div>`;
   return html`<div class="page narrow">
@@ -79,7 +81,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
             onChange=${async (e: Event) => { const on = (e.target as HTMLInputElement).checked; try { await Library.setOpenAtLogin(on); setS({ ...s, open_at_login: on }); } catch (x) { fail(x); load(); } }} /></div>
           ${st && !st.speech && html`<span class="lbl">${tr("区分说话人")}</span><span class="warn" title=${NO_ENGINE}><${Icon} of=${I.alert} />${tr("不可用")}</span>`}
           <span class="lbl">${tr("录音库")}</span><div class="row wrap"><span class="path grow">${homeShort(s.home)}</span>
-            <button class="btn sm quiet" onClick=${() => Library.openLibraryFolder().catch(fail)}><${Icon} of=${I.folder} />${tr("在访达中显示")}</button></div>
+            <button class="btn sm quiet" onClick=${() => Library.openLibraryFolder().catch(fail)}><${Icon} of=${I.folder} />${folderLabel()}</button></div>
         </div>
       </section>
       <section class="set">

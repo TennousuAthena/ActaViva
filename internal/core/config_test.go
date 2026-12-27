@@ -93,15 +93,15 @@ func TestNoMoveWhileTesting(t *testing.T) {
 	}
 }
 
-// A new library transcribes with the engine in the app; one that already
-// has settings, which said nothing of transcription, keeps oMLX.
+// On macOS a new library uses the built-in engine and older ones keep oMLX.
+// Elsewhere the user picks a service before the first transcription.
 func TestTranscriptionDefaults(t *testing.T) {
 	saved := Home
 	t.Cleanup(func() { Home = saved })
 	Home = t.TempDir()
-	want := "omlx"
+	want, existing := "", ""
 	if runtime.GOOS == "darwin" {
-		want = "builtin"
+		want, existing = "builtin", "omlx"
 	}
 	if got := LoadSettings().ASR.Provider; got != want {
 		t.Errorf("a new library: %q, want %q", got, want)
@@ -109,7 +109,7 @@ func TestTranscriptionDefaults(t *testing.T) {
 	if err := os.WriteFile(SettingsPath(), []byte(`{"voice_names": {"user": "我"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := LoadSettings().ASR.Provider; got != "omlx" {
-		t.Errorf("a library from before: %q, want omlx", got)
+	if got := LoadSettings().ASR.Provider; got != existing {
+		t.Errorf("a library from before: %q, want %q", got, existing)
 	}
 }

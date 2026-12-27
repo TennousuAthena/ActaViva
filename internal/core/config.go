@@ -290,8 +290,12 @@ func LoadSettings() Settings {
 	}
 	// A new library transcribes with the engine in the app; one from before
 	// it, which said nothing, keeps oMLX.
-	if s.ASR.Provider == "" && err != nil && runtime.GOOS == "darwin" {
-		s.ASR = ASRSettings{Provider: "builtin"}
+	if s.ASR.Provider == "" && runtime.GOOS == "darwin" {
+		if err != nil {
+			s.ASR = ASRSettings{Provider: "builtin"}
+		} else {
+			s.ASR = ASRSettings{Provider: "omlx", BaseURL: defaultASRBase}
+		}
 	}
 	if s.VoiceNames == nil {
 		s.VoiceNames = map[string]string{}
@@ -304,9 +308,6 @@ func LoadSettings() Settings {
 	}
 	if s.Keys == nil {
 		s.Keys = map[string]string{}
-	}
-	if s.ASR.Provider == "" {
-		s.ASR = ASRSettings{Provider: "omlx", BaseURL: defaultASRBase}
 	}
 	if s.LLM.Provider == "" {
 		s.LLM.Provider = LLMProvider(s.LLM)
@@ -330,14 +331,26 @@ func SaveSettings(s Settings) error {
 	if err != nil {
 		return err
 	}
-	tmp := SettingsPath() + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(SettingsPath()), ".settings-*")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, SettingsPath()); err != nil {
+	defer os.Remove(f.Name())
+	err = restrictSettings(f.Name())
+	if err == nil {
+		_, err = f.Write(raw)
+	}
+	closeErr := f.Close()
+	if err != nil {
 		return err
 	}
-	return os.Chmod(SettingsPath(), 0o600)
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := os.Rename(f.Name(), SettingsPath()); err != nil {
+		return err
+	}
+	return nil
 }
 
 // UpdateSettings applies fn to the settings and saves them.

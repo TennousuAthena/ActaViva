@@ -247,12 +247,21 @@ func runCLI(args []string) (bool, int) {
 		}
 		fmt.Print(tr("%s 从「%s」重新处理\n", pos[0], core.StageName(from)))
 	case "process":
+		seen := map[string]bool{}
+		trackBusy := func() []*core.Recording {
+			busy := core.AllRecs("WHERE status IN ('queued','processing')")
+			for _, r := range busy {
+				seen[r.ID] = true
+			}
+			return busy
+		}
+		trackBusy()
 		if err := core.Queue.Start(); err != nil {
 			return fail(err)
 		}
 		defer core.Queue.Stop()
 		for {
-			busy := core.AllRecs("WHERE status IN ('queued','processing')")
+			busy := trackBusy()
 			if len(busy) == 0 {
 				break
 			}
@@ -270,6 +279,20 @@ func runCLI(args []string) (bool, int) {
 				return true, 130
 			case <-time.After(3 * time.Second):
 			}
+		}
+		failed := false
+		for _, r := range core.AllRecs("WHERE status='failed' ORDER BY created_at") {
+			if !seen[r.ID] {
+				continue
+			}
+			if !failed {
+				fmt.Fprintln(os.Stderr, tr("\n处理失败："))
+				failed = true
+			}
+			fmt.Fprintf(os.Stderr, "%s  %s: %s\n", r.ID, r.Title, r.Error)
+		}
+		if failed {
+			return true, 1
 		}
 		fmt.Println(tr("\n队列已处理完毕"))
 	}
