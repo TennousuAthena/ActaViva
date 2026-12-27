@@ -3,3 +3,4 @@
 "NSAudioCaptureUsageDescription" = "用於錄製會議軟體等其他 App 播放的聲音。";
 "录音" = "錄音";
 "视频" = "影片";
+"NSSpeechRecognitionUsageDescription" = "用於在此 Mac 上離線轉寫錄音。";

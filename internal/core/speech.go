@@ -62,25 +62,12 @@ func VocabHint() string {
 	return strings.Join(words, "、")
 }
 
-// transcribeBuiltin transcribes with the built-in engine and writes the
-// transcript's files as TranscribeFile does.
-func transcribeBuiltin(ctx context.Context, a ASRSettings, wav, lang, outDir string, progress func(float64)) error {
-	if Speech == nil {
-		return i18n.Error("此电脑不支持内置转写，请在「设置 › 模型」中更换")
-	}
-	t, err := Speech.Transcribe(ctx, wav, lang, a.Model, VocabHint(), progress)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return i18n.Error("转写失败：%s", err)
-	}
+// localTranscript is shared by the app's model and the platform recognizer.
+func localTranscript(wav, lang, engine string, t SpeechTranscript) Transcript {
 	speech := 0.0
 	for _, s := range t.Segments {
 		speech += s.End - s.Start
 	}
-	return WriteTranscript(outDir, asrStem(wav, outDir), Transcript{
-		SourceFile: wav, Engine: tr("内置 / ") + t.Model, Model: t.Model, Language: lang,
-		Duration: t.Seconds, Speech: speech, Chunks: len(t.Segments), Segments: t.Segments,
-	})
+	return Transcript{SourceFile: wav, Engine: engine, Model: t.Model, Language: lang,
+		Duration: t.Seconds, Speech: speech, Chunks: len(t.Segments), Segments: t.Segments}
 }

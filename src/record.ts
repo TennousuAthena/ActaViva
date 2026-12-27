@@ -85,7 +85,7 @@ export function RecordButton({ folder = "" }: { folder?: string }) {
         run: () => pick({ ...choice, microphone: m.uid }) })),
     ] }] : []),
     { label: tr("实时转写"), gap: true, toggle: true, checked: preview && !choice.disable_preview,
-      disabled: !preview, note: preview ? undefined : tr("内置或本机 oMLX"),
+      disabled: !preview, note: preview ? undefined : tr("需要本机转写"),
       run: () => pick({ ...choice, disable_preview: !choice.disable_preview }) },
   ];
   return html`<div class="rec-btn">
@@ -123,19 +123,21 @@ function TranscriptPreview({ preview, paused }: { preview: LivePreview; paused: 
     const el = pane.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [text, draft, open]);
+  const needsSetup = state === "missing" || state === "system_unavailable";
   const message = state === "failed" ? tr("实时转写中断，录音不受影响")
+    : state === "system_unavailable" ? tr("系统转写不可用")
     : state === "missing" ? tr("尚未下载转写模型")
     : state === "changed" ? tr("已切换服务，实时转写已停止")
     : paused ? "" : state === "connecting" ? tr("连接中")
-    : !text && !draft ? tr("等待发言") : "";
+    : preview.system ? tr("系统转写") : !text && !draft ? tr("等待发言") : "";
   return html`<div class="live-preview">
     <div class="preview-head">
       <button class="preview-toggle" aria-expanded=${String(open)} onClick=${() => { follow.current = true; setOpen(!open); }}>
         <${Icon} of=${I.asr} />${tr("实时转写")}<${Icon} of=${open ? I.up : I.down} />
       </button>
       ${message && html`<span class="dim" role="status">${message}</span>`}
-      ${(state === "missing" || (!paused && state === "failed")) && html`<div class="row">
-        ${state === "missing" && html`<button class="btn sm" onClick=${() => nav("#/settings?tab=models", { root: true })}>${tr("前往设置")}</button>`}
+      ${(needsSetup || (!paused && state === "failed")) && html`<div class="row">
+        ${needsSetup && html`<button class="btn sm" onClick=${() => nav("#/settings?tab=models", { root: true })}>${tr("前往设置")}</button>`}
         ${!paused && html`<button class="btn sm" onClick=${() => Library.retryLivePreview().catch(fail)}>${tr("重试")}</button>`}
       </div>`}
     </div>

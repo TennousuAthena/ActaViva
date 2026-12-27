@@ -156,14 +156,15 @@ type LLMSettings struct {
 	ClaudeModel     string  `json:"claude_model"`
 }
 
-// ASRSettings say which service transcribes. oMLX on this Mac is the
-// default; any other goes through the skill's OpenAI-compatible backend, and a
-// cloud one uploads the audio.
+// ASRSettings describe the primary service and the optional offline fallback.
 type ASRSettings struct {
-	Provider string `json:"provider"`
-	BaseURL  string `json:"base_url"`
-	APIKey   string `json:"api_key,omitempty"`
-	Model    string `json:"model,omitempty"`
+	// A missing setting enables the local fallback on upgrades too. It never
+	// authorizes another endpoint, a download or a permission prompt.
+	DisableSystem bool   `json:"disable_system,omitempty"`
+	Provider      string `json:"provider"`
+	BaseURL       string `json:"base_url"`
+	APIKey        string `json:"api_key,omitempty"`
+	Model         string `json:"model,omitempty"`
 }
 
 // Settings are kept, with any key, in one 0600 JSON file of the library.

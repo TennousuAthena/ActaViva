@@ -59,10 +59,57 @@ export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: Public
       <${Using} s=${s} providers=${providers} engine=${engine} found=${found} open=${() => setChoosing(true)} />
       <div class="form using-more"><label class="lbl" for="asr-lang">${tr("录音语言")}</label>
         <select id="asr-lang" class="input" value=${s.language} onChange=${(e: Event) => setLanguage(value(e))}>
-          ${LANGUAGES.map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select></div>
+          ${LANGUAGES.map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select>
+        <${SystemBackup} key=${s.language} s=${s} saved=${saved} />
+      </div>
     </section>
     <${LLMSection} s=${s} providers=${providers} found=${found} scan=${scan} saved=${saved} />
     ${choosing && html`<${Choose} s=${s} providers=${providers} engine=${engine} found=${found} scan=${scan} saved=${saved} close=${() => setChoosing(false)} />`}`;
+}
+
+function SystemBackup({ s, saved }: { s: PublicSettings; saved: (p: PublicSettings) => void }) {
+  const enabled = s.asr.system_asr;
+  const [state, setState] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    setState("");
+    Library.systemASRStatus(s.language, false).then((v) => { if (current) setState(v); })
+      .catch(() => { if (current) setState("failed"); });
+    return () => { current = false; };
+  }, [enabled, s.language]);
+  const toggle = async () => {
+    setBusy(true);
+    try { saved(await Library.setSystemASR(!enabled)); toast(tr("已保存")); }
+    catch (e) { fail(e); }
+    finally { setBusy(false); }
+  };
+  const prepare = async () => {
+    setBusy(true);
+    try {
+      const result = await Library.systemASRStatus(s.language, true);
+      if (result !== "ready") toast(tr("系统转写尚未就绪"));
+      setState(result === "failed" ? state : result);
+    } catch (e) { fail(e); }
+    finally { setBusy(false); }
+  };
+  const note = !enabled ? tr("仅使用所选服务")
+    : !state ? tr("检测中")
+    : state === "download" || state === "missing" ? tr("缺少离线语音包")
+    : state === "permission" ? tr("需要语音识别权限")
+    : state === "denied" ? tr("请在系统设置中允许语音识别")
+    : state === "english" ? tr("PocketSphinx 仅支持英文转写")
+    : state === "pocketsphinx" ? tr("未安装 PocketSphinx 或英文语音包")
+    : state !== "ready" ? tr("系统转写不可用")
+    : s.language === "auto" ? tr("服务不可用时，按系统语言离线转写")
+    : s.asr.provider ? tr("服务不可用时，在本机离线转写") : tr("录音将在本机离线转写");
+  return html`<label class="lbl" for="system-asr">${tr("系统转写")}</label>
+    <div class="row"><input id="system-asr" type="checkbox" class="toggle" checked=${enabled} disabled=${busy} onChange=${toggle} />
+      <div class="form-acts grow"><span class="dim" role="status">${note}</span>
+      ${enabled && (state === "download" || state === "permission") && html`<button class="btn sm" disabled=${busy} onClick=${prepare}>
+        ${busy && html`<${Icon} of=${I.loader} spin />`}${state === "download" ? tr("下载语音包") : tr("授权")}</button>`}</div>
+    </div>`;
 }
 
 const LANGUAGES: [string, string][] = [["Chinese", tr("中文")], ["English", tr("英文")], ["Cantonese", tr("粤语")], ["Japanese", tr("日语")], ["Korean", tr("韩语")], ["auto", tr("自动识别")]];

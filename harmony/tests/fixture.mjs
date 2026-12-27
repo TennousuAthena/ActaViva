@@ -21,6 +21,7 @@ Bun.serve({
   async fetch(req) {
     if (req.method !== 'POST') return denied()
     const path = new URL(req.url).pathname
+    if (path === '/empty/v1/audio/transcriptions') return Response.json({ text: '' })
     if (path === '/v1/audio/transcriptions') {
       const form = await req.formData()
       const audio = form.get('file')

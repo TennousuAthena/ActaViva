@@ -9,7 +9,7 @@
 
 Record a meeting on your Mac or import a recording. ActaViva turns it into a searchable transcript, decisions and to-dos. Ask a question across meetings and follow the answer back to the recording.
 
-- Follow a **Live transcript** while recording with a compatible local oMLX model or a downloaded built-in model. Use the arrow next to **Record** to turn it off. Stopping creates the full, timestamped transcript.
+- Follow a **Live transcript** on your Mac with local oMLX, a downloaded built-in model or Apple’s offline speech recognition. The arrow next to **Record** toggles the preview. Stopping creates the full, timestamped transcript.
 - Double-click to edit a paragraph. Press Return to split two speakers. Timestamps and citations follow your edits.
 - Search by phrase, Chinese homophone or description. Organize recordings with folders, subfolders and tags.
 - Export Markdown with links back to the audio. The interface, notes and answers support English, Simplified Chinese and Traditional Chinese.
@@ -22,9 +22,9 @@ Sign in to GitHub, open the [latest successful build on main](https://github.com
 
 | Package | Platform | What works |
 | --- | --- | --- |
-| `ActaViva-macOS` | Apple silicon · DMG | Microphone and system audio together on macOS 14.2+. On-device transcription and speaker recognition on macOS 15+. |
-| `ActaViva-Windows` | x64 or ARM64 · installer | Experimental. Import media or transcripts and use a transcription service for audio. |
-| `ActaViva-Linux` | x64 or ARM64 · DEB, RPM or tar.gz | Experimental. Same features as Windows. Requires GTK 4.14+ and WebKitGTK 6.0. |
+| `ActaViva-macOS` | Apple silicon · DMG | Record both inputs on macOS 14.2+. Apple speech requires a supported offline language. Built-in Qwen and speaker recognition require macOS 15+. |
+| `ActaViva-Windows` | x64 or ARM64 · installer | Experimental. Import media or transcripts. Offline transcription requires an installed Windows SAPI dictation recognizer and Windows PowerShell. |
+| `ActaViva-Linux` | x64 or ARM64 · DEB, RPM or tar.gz | Experimental. Import media or transcripts. Requires GTK 4.14+ and WebKitGTK 6.0. Optional English recognition on Ubuntu uses `pocketsphinx` and `pocketsphinx-en-us`. |
 
 An experimental [native HarmonyOS PC build](harmony/README.md) runs on ARM64 2-in-1 devices with HarmonyOS 7 (API 26). Build and sign it separately.
 
@@ -39,12 +39,13 @@ ActaViva follows your system appearance by default. Choose Light or Dark in **Se
 Open **Settings → Models** to choose where recordings and text go. The library stays on your computer.
 
 - **Transcription** runs locally on supported Macs using an available oMLX speech model or the built-in Qwen3-ASR model, which downloads on first use. A remote transcription service receives the audio.
+- **System transcription** is on by default. If the selected service fails or returns no text, ActaViva retries the whole file offline. It also works without a configured service. Check the spoken language and any required download or permission in **Settings → Models**. **Test** checks only the selected service.
 - **Notes and Q&A** are optional. Choose GPT, Gemini, Claude, DeepSeek or a custom endpoint. You can assign separate models to notes, questions and insights. These services receive text, including transcripts and notes. Automatic fallback is off by default.
 - **Agents** can read or manage the library through [MCP or the CLI](docs/cli.md). Set MCP permissions and copy the connection details in **Settings → Agent**. The agent's model can see what it reads.
 
 ## Build from source
 
-Use Go 1.27.3+ and Bun 1.3+. macOS builds also require Xcode and the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+Use Go 1.27.3+ and Bun 1.3+. macOS builds also require Xcode 26+ and the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`).
 
 ```sh
 git clone https://github.com/TennousuAthena/ActaViva.git

@@ -2,11 +2,8 @@ package core
 
 // The processing queue: media stages on one goroutine, AI stages on two.
 //
-//	prepare → transcribe → diarize → identify → merge   (ffmpeg, oMLX Qwen3-ASR, Core ML, voiceprints)
+//	prepare → transcribe → diarize → identify → merge   (media, selected or offline ASR, Core ML, voiceprints)
 //	notes → index                                        (the AI service, search index, export)
-//
-// The media stages run the machine-wide mlx-audio-transcription skill scripts,
-// so every agent on this Mac gets the same transcripts.
 
 import (
 	"actaviva/internal/i18n"
@@ -331,34 +328,6 @@ func ensureOMLX(ctx context.Context) error {
 	return &waiting{tr("oMLX 未运行，启动后自动继续")}
 }
 
-// failedTranscript is an error when every chunk of a transcription failed:
-// TranscribeFile lists failed chunks and goes on, as the skill did.
-func failedTranscript(path string) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return i18n.Error("转写未产生结果")
-	}
-	var t struct {
-		Segments []struct {
-			Text string `json:"text"`
-		} `json:"segments"`
-		Errors []string `json:"errors"`
-	}
-	if json.Unmarshal(raw, &t) != nil || len(t.Errors) == 0 {
-		return nil
-	}
-	for _, seg := range t.Segments {
-		if strings.TrimSpace(seg.Text) != "" {
-			return nil
-		}
-	}
-	msg := t.Errors[0]
-	if i := strings.Index(msg, ": "); strings.HasPrefix(msg, "chunk ") && i > 0 {
-		msg = msg[i+2:]
-	}
-	return i18n.Error("转写失败：%s", asrReason(msg))
-}
-
 var asrStatus = regexp.MustCompile(`\bHTTP (\d{3}) from`)
 
 // asrReason says why a service didn't transcribe, from what the transcript's
@@ -389,8 +358,7 @@ func asrReason(msg string) string {
 //go:embed asr-test.wav
 var testSpeech []byte
 
-// TestASR transcribes a short spoken clip with the given settings: the whole
-// way a recording goes, so a pass means recordings will go through too.
+// TestASR transcribes a short spoken clip using only the selected service.
 func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 	tmp, err := os.MkdirTemp("", "actaviva-asr-")
 	if err != nil {
@@ -405,23 +373,16 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 		return 0, "", i18n.Error("无法生成测试录音")
 	}
 	start := time.Now()
-	if a.Provider == "builtin" {
-		err = transcribeBuiltin(ctx, a, wav, lang, tmp, nil)
-	} else if err = TranscribeFile(once(ctx), a, wav, lang, tmp, nil); err == nil {
-		err = failedTranscript(filepath.Join(tmp, "test.json"))
-	}
+	// A successful backup must never make a broken service pass its test.
+	t, err := primaryTranscript(once(ctx), a, wav, lang, nil)
 	if err != nil {
 		return 0, "", err
 	}
-	raw, err := os.ReadFile(filepath.Join(tmp, "test.txt"))
-	if err != nil {
-		return 0, "", err
+	var parts []string
+	for _, segment := range t.Segments {
+		parts = append(parts, segment.Text)
 	}
-	text := strings.TrimSpace(string(raw))
-	if text == "" {
-		return 0, "", i18n.Error("未识别到文字")
-	}
-	return time.Since(start).Seconds(), text, nil
+	return time.Since(start).Seconds(), strings.TrimSpace(strings.Join(parts, "\n")), nil
 }
 
 func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
@@ -429,42 +390,22 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 		return "imported", nil
 	}
 	a := LoadSettings().ASR
-	if a.Provider == "" {
-		return "", i18n.Error("请在设置的模型页面选择转写服务")
-	}
-	if a.Provider == "omlx" && ProviderOf("omlx").AtDefault(a.BaseURL) {
-		if err := ensureOMLX(ctx); err != nil {
-			return "", err
-		}
-	}
 	wav, err := wav16k(ctx, rec)
 	if err != nil {
 		return "", err
 	}
-	out := filepath.Join(RecDir(rec.ID), "asr")
-	_ = os.MkdirAll(out, 0o755)
-	lang := rec.Language
-	if lang == "" {
-		lang = "Chinese"
-	}
-	if a.Provider == "builtin" {
-		if err := transcribeBuiltin(ctx, a, wav, lang, out, progress); err != nil {
-			return "", err
-		}
-		return "done", nil
-	}
-	if !ASRLocal(a) {
-		logf("%s: transcribing with %s (uploads the audio)", rec.ID, ASRName(a))
-	}
-	err = TranscribeFile(ctx, a, wav, lang, out, func(done, total int) {
-		if total > 0 {
-			progress(float64(done) / float64(total))
-		}
-	})
+	lang := cmp.Or(rec.Language, "Chinese")
+	t, err := recordingTranscript(ctx, a, wav, lang, progress)
 	if err != nil {
 		return "", err
 	}
-	if err := failedTranscript(filepath.Join(out, "audio16k.json")); err != nil {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	out := filepath.Join(RecDir(rec.ID), "asr")
+	// Storage errors are not recognition failures. Write only the winning
+	// result, so an empty reply cannot overwrite the previous transcript.
+	if err := WriteTranscript(out, asrStem(wav, out), t); err != nil {
 		return "", err
 	}
 	return "done", nil
@@ -1030,6 +971,15 @@ var stageTrouble = map[string]string{"prepare": "无法读取此文件的音频"
 // failureText is what a failed step shows: its own words when they're words
 // (the AI service's reason, a missing file), otherwise a line for the step.
 func failureText(st string, err error) string {
+	var failure *backupFailure
+	if errors.As(err, &failure) {
+		// Only the system recognizer's own messages are safe to append.
+		var detail *i18n.Text
+		if errors.As(failure.backup, &detail) {
+			return tr("%s。%s", failureText(st, failure.primary), detail)
+		}
+		return failureText(st, failure.primary)
+	}
 	msg := err.Error()
 	var le *LLMError
 	var own *i18n.Text

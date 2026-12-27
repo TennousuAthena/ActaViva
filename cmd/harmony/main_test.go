@@ -72,6 +72,23 @@ func TestEndpointIsolation(t *testing.T) {
 		t.Fatal("clearing settings left a service")
 	}
 }
+func TestSystemFallbackSetting(t *testing.T) {
+	testLibrary(t)
+	if config()["disableSystem"] != false {
+		t.Fatal("a new library should allow offline fallback")
+	}
+	in := request{ASR: service{URL: "https://service.invalid/v1", Model: "speech"}}
+	for _, off := range []bool{true, false} {
+		in.DisableSystem = off
+		if _, err := saveConfig(in); err != nil {
+			t.Fatal(err)
+		}
+		if config()["disableSystem"] != off || core.LoadSettings().ASR.BaseURL != in.ASR.URL {
+			t.Fatal("fallback switch changed the selected endpoint or was not saved")
+		}
+	}
+}
+
 func TestOfflineTranscript(t *testing.T) {
 	testLibrary(t)
 	path := filepath.Join(core.Home, "incoming.json")

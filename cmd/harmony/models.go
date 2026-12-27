@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -38,7 +37,7 @@ func config() core.F {
 		m := s.LLMs[0]
 		llm = viewService(m.BaseURL, m.Model, m.APIKey)
 	}
-	return core.F{"asr": asr, "llm": llm}
+	return core.F{"asr": asr, "llm": llm, "disableSystem": s.ASR.DisableSystem}
 }
 
 func (v *service) validate() error {
@@ -74,6 +73,7 @@ func saveConfig(r request) (any, error) {
 		if a.URL != "" {
 			s.ASR = core.ASRSettings{Provider: "custom", BaseURL: a.URL, Model: a.Model, APIKey: a.Key}
 		}
+		s.ASR.DisableSystem = r.DisableSystem
 		if m.URL == "" {
 			s.DropService("main")
 			return
@@ -90,33 +90,40 @@ func saveConfig(r request) (any, error) {
 	return config(), nil
 }
 
-func transcribe(ctx context.Context, rec *core.Recording) ([]core.Line, error) {
+// The service was explicitly confirmed in the UI. Only a recognition
+// failure can delegate to ArkUI's offline engine, never a failed write.
+func transcribe(ctx context.Context, rec *core.Recording, canFallback bool) (any, error) {
 	a := core.LoadSettings().ASR
 	if a.Provider != "custom" || a.BaseURL == "" {
 		return nil, i18n.Error("未设置转写服务")
 	}
-	if rec.AudioFile != "audio.wav" {
+	wav := filepath.Join(core.RecDir(rec.ID), "audio.wav")
+	if fi, err := os.Stat(wav); rec.AudioFile != "audio.wav" || err != nil || !fi.Mode().IsRegular() {
 		return nil, i18n.Error("无法读取此音频")
 	}
-	dir := core.RecDir(rec.ID)
-	out := filepath.Join(dir, "asr")
-	if err := core.TranscribeFile(ctx, a, filepath.Join(dir, "audio.wav"), "auto", out, nil); err != nil {
-		return nil, err
-	}
-	raw, err := os.ReadFile(filepath.Join(out, "audio.json"))
-	if err != nil {
-		return nil, err
-	}
-	var result core.Transcript
-	if err = json.Unmarshal(raw, &result); err != nil {
-		return nil, err
-	}
-	if len(result.Errors) > 0 {
-		return nil, i18n.Error("转写失败：%s", result.Errors[0])
+	result, err := core.RecognizeService(ctx, a, wav, "auto", false, nil)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	var lines []core.Line
 	for _, s := range result.Segments {
 		lines = append(lines, core.Line{Start: s.Start, End: s.End, Speaker: -1, Text: s.Text})
 	}
-	return lines, nil
+	lines = validLines(lines, rec.Duration)
+	if err != nil || len(lines) == 0 {
+		if canFallback && !a.DisableSystem {
+			return core.F{"system": true}, nil
+		}
+		if err != nil {
+			return nil, i18n.Error("转写失败")
+		}
+		return nil, i18n.Error("录音中未识别到语音")
+	}
+	if len(core.GetLines(rec.ID)) != 0 {
+		return nil, i18n.Error("原文已变化，请重试")
+	}
+	if err := core.WriteTranscript(filepath.Join(core.RecDir(rec.ID), "asr"), "audio", result); err != nil {
+		return nil, err
+	}
+	return core.F{"system": false}, core.ReplaceLines(rec.ID, lines)
 }

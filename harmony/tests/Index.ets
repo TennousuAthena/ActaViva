@@ -1,7 +1,7 @@
 // Test-only entry point. No microphone, real library, service keys or audible playback.
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { Track, Player } from '../Audio'
-import { LocalSpeech } from '../Speech'
+import { LocalSpeech, transcribeWithFallback } from '../Speech'
 import { decodeAudio } from '../Documents'
 import { Store, Shelf, Detail, Models, Answer } from '../Store'
 
@@ -105,6 +105,25 @@ struct Index {
     fs.copyFileSync(rec.audio, db.home + '/incoming.wav')
     const imported = await db.call<string>('import', { value: 'Copy.wav' })
     this.check((await db.call<Detail>('detail', { id: imported })).item.duration === rec.item.duration, 'wave')
+    const emptyURL = 'http://127.0.0.1:31682/empty/v1'
+    const config: Models = { asr: { url: emptyURL, model: 'fixture' }, llm: { url: '', model: '' }, disableSystem: true }
+    await db.call<Models>('settings', config)
+    let rejected = false
+    let attempts = 0
+    try { await transcribeWithFallback(db, imported, async () => { attempts++ }) }
+    catch (_) { rejected = true }
+    this.check(rejected && attempts === 0, 'disabled system fallback')
+    config.disableSystem = false
+    await db.call<Models>('settings', config)
+    await transcribeWithFallback(db, imported, async () => {
+      attempts++
+      const backup = new LocalSpeech(() => {})
+      const audio = (await db.call<Detail>('detail', { id: imported })).audio
+      await db.call<boolean>('lines', { id: imported, lines: await backup.file(audio) })
+    })
+    const retried = await db.call<Detail>('detail', { id: imported })
+    this.check(attempts === 1 && retried.lines.some(l => l.text.includes('图书馆')), 'system fallback')
+    this.report('PASS service failure to offline transcript')
     await db.call<boolean>('delete', { id: imported })
     const file = fs.openSync(db.home + '/incoming.json', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY)
     fs.writeSync(file.fd, '{"source_file":"ignored.wav","segments":[{"text":"Offline","start":0,"end":2}]}')
@@ -118,7 +137,7 @@ struct Index {
     const url = 'http://127.0.0.1:31682/v1'
     await db.call<Models>('settings', { asr: { url: url, model: 'Qwen3-ASR-1.7B-8bit' }, llm: { url: url, model: 'fixture' } })
     this.report('ASR')
-    await db.call<boolean>('transcribe', { id: id })
+    await transcribeWithFallback(db, id, async () => { throw new Error('unexpected local retry') })
     rec = await db.call<Detail>('detail', { id: id })
     this.check(rec.lines.some(l => l.text.includes('图书馆')), 'ASR keyword')
     this.report('recognized ' + rec.lines.length)

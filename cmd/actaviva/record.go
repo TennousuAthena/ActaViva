@@ -95,7 +95,7 @@ type RecordOptions struct {
 // "unknown" (not asked yet).
 type RecordAccess struct {
 	Supported bool `json:"supported"`
-	// Preview is available only for local oMLX and the built-in recognizer.
+	// Preview can use local oMLX, the built-in model or offline system speech.
 	Preview    bool   `json:"preview"`
 	Microphone string `json:"microphone"`
 	System     string `json:"system"`

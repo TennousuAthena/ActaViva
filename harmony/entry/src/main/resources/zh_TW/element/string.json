@@ -170,7 +170,7 @@
     },
     {
       "name": "asr_failed",
-      "value": "本機辨識無法使用，可在設定中設定轉寫服務。"
+      "value": "本機轉寫失敗，請檢查國語語音套件或更換轉寫服務。"
     },
     {
       "name": "transcribe",
@@ -315,6 +315,14 @@
     {
       "name": "format_error",
       "value": "系統無法解碼此音訊"
+    },
+    {
+      "name": "system_fallback",
+      "value": "服務無法使用時，使用系統離線轉寫國語"
+    },
+    {
+      "name": "using_system",
+      "value": "已切換至系統轉寫"
     }
   ]
 }

@@ -38,19 +38,21 @@ func main() {
 }
 
 type request struct {
-	UTCOffset int
-	Home      string
-	Locale    string
-	ID        string
-	Value     string
-	Was       string
-	Index     int
-	Folder    string
-	Mic       bool
-	System    bool
-	ASR       service
-	LLM       service
-	Lines     []core.Line
+	UTCOffset     int
+	Home          string
+	Locale        string
+	ID            string
+	Value         string
+	Was           string
+	Index         int
+	Folder        string
+	Mic           bool
+	System        bool
+	DisableSystem bool
+	CanFallback   bool
+	ASR           service
+	LLM           service
+	Lines         []core.Line
 }
 
 func openLibrary(r request) error {

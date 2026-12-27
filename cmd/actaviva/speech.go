@@ -28,6 +28,7 @@ var newEngine = speech.NewEngine
 // diarizing, and voiceprints and the built-in transcription say so. Call it
 // once the app is ready, not from init, where making the engine hangs.
 func startSpeech() {
+	core.SystemASR = platformSpeech()
 	e, err := newEngine()
 	if err != nil {
 		log.Printf("speech: no engine: %v", err)

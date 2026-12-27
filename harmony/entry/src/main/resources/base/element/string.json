@@ -170,7 +170,7 @@
     },
     {
       "name": "asr_failed",
-      "value": "本机识别不可用，可在设置中配置转写服务。"
+      "value": "本机转写失败，请检查普通话语音包或更换转写服务。"
     },
     {
       "name": "transcribe",
@@ -315,6 +315,14 @@
     {
       "name": "format_error",
       "value": "系统无法解码此音频"
+    },
+    {
+      "name": "system_fallback",
+      "value": "服务不可用时，使用系统离线转写普通话"
+    },
+    {
+      "name": "using_system",
+      "value": "已切换至系统转写"
     }
   ]
 }

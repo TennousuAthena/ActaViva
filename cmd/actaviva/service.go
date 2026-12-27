@@ -116,8 +116,8 @@ type LLMStatus struct {
 	Provider   string `json:"provider"`
 }
 
-// ASRStatus says which service transcribes. Up is checked for oMLX only;
-// another service is taken to be there until a recording says otherwise.
+// ASRStatus reports the selected service. With no service, a ready system
+// recognizer is enough for a recording to go through.
 type ASRStatus struct {
 	Provider string `json:"provider"`
 	Name     string `json:"name"`
@@ -157,6 +157,9 @@ func (Library) Status() Status {
 		Kinds: kinds, KindList: core.KindList(), Stages: stageNames(), Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
 	if row != nil {
 		st.Total, st.Failed, st.Seconds = int(row.I("total")), int(row.I("failed")), row.F("seconds")
+	}
+	if s.ASR.Provider == "" && !s.ASR.DisableSystem && systemReady(s.Language) {
+		st.ASR.Name, st.ASR.Local, st.ASR.Up = tr("系统转写"), true, true
 	}
 	if todos != nil {
 		st.TodosOpen, st.TodosAll, st.TodosMine = int(todos.I("c")), int(todos.I("n")), int(todos.I("mine"))
@@ -238,6 +241,7 @@ type CorrectionInfo struct {
 
 // Detail is one recording with everything the page shows.
 type Detail struct {
+	SystemASR   bool              `json:"system_asr"`
 	ID          string            `json:"id"`
 	Title       string            `json:"title"`
 	TitleLocked bool              `json:"title_locked"`
@@ -290,7 +294,7 @@ func (Library) Recording(id string) (Detail, error) {
 	}
 	owner := core.LoadSettings().OwnerName
 	lines := core.GetLines(id)
-	out := Detail{ID: rec.ID, Title: rec.Title, TitleLocked: rec.TitleLocked, Kind: rec.Kind, Status: rec.Status,
+	out := Detail{SystemASR: rec.Stages["transcribe"] == "done" && core.UsedSystemASR(id), ID: rec.ID, Title: rec.Title, TitleLocked: rec.TitleLocked, Kind: rec.Kind, Status: rec.Status,
 		Stage: rec.Stage, StageLabel: stageLabel(rec), Progress: rec.Progress, Error: rec.Error, Duration: rec.Duration,
 		RecordedAt: rec.RecordedAt, CreatedAt: rec.CreatedAt, Language: rec.Language, Notes: core.UnquoteMe(rec.Notes),
 		NotesStatus: rec.NotesStatus, NotesModel: rec.NotesModel, NotesAt: rec.NotesAt, Tags: rec.Tags, Summary: core.UnquoteMeIn(rec.Summary),
@@ -589,11 +593,12 @@ type PublicLLM struct {
 
 // PublicASR are the transcription settings without the key.
 type PublicASR struct {
-	Provider string `json:"provider"`
-	BaseURL  string `json:"base_url"`
-	Model    string `json:"model"`
-	HasKey   bool   `json:"has_key"`
-	KeyHint  string `json:"key_hint"`
+	SystemASR bool   `json:"system_asr"`
+	Provider  string `json:"provider"`
+	BaseURL   string `json:"base_url"`
+	Model     string `json:"model"`
+	HasKey    bool   `json:"has_key"`
+	KeyHint   string `json:"key_hint"`
 	// Local tells whether the audio stays on this Mac.
 	Local bool `json:"local"`
 	// Reach is where the audio goes.
@@ -661,7 +666,7 @@ func publicSettings() PublicSettings {
 	return PublicSettings{OwnerName: s.OwnerName, OwnerAliases: s.OwnerAliases, Language: s.Language, Shown: pickedLanguage(),
 		Appearance: string(mygo.Theme.Source()),
 		LLMs:       llms, LLMUses: s.LLMUses, LLMBackup: s.LLMBackup,
-		ASR: PublicASR{Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
+		ASR: PublicASR{SystemASR: !s.ASR.DisableSystem, Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
 			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR),
 			Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model)},
 		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),

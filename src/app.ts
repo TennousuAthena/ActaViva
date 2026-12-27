@@ -506,7 +506,7 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
     rename: () => { titleRef.current?.focus(); titleRef.current?.select(); }, setKind: (k) => setKindOf(id, k, load), newKind: () => setNewKind(true),
     newTag: () => setNewTag(true), newFolder: () => setNewFolder(true), reload: load,
   });
-  const meta = [longDate(rec.recorded_at), minutes(rec.duration), rec.has_audio ? "" : tr("无音频")].filter(Boolean).join(" · ");
+  const meta = [longDate(rec.recorded_at), minutes(rec.duration), rec.system_asr ? tr("系统转写") : "", rec.has_audio ? "" : tr("无音频")].filter(Boolean).join(" · ");
   const kindItems: MenuItem[] = [
     ...kindList().map((k) => ({ label: k.name, icon: kindIconOf(k.icon || "folder"), checked: rec.kind === k.id, run: () => { if (rec.kind !== k.id) setKindOf(id, k.id, load); } })),
     { label: tr("新类型…"), icon: I.add, gap: true, run: () => setNewKind(true) },

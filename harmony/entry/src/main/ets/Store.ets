@@ -20,7 +20,7 @@ export interface Detail {
 }
 interface Reach { where: string; host: string; plain: boolean }
 export interface Model { url: string; model: string; key?: string; saved?: boolean; clear?: boolean; reach?: Reach }
-export interface Models { asr: Model; llm: Model }
+export interface Models { asr: Model; llm: Model; disableSystem?: boolean }
 export interface Shelf { records: Item[]; folders: Folder[]; todos: Todo[]; pending: string[]; config: Models }
 interface Payload {
   utcOffset?: number
@@ -33,6 +33,8 @@ interface Payload {
   folder?: string
   mic?: boolean
   system?: boolean
+  canFallback?: boolean
+  disableSystem?: boolean
   asr?: Model
   llm?: Model
   lines?: Line[]

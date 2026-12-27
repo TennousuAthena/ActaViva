@@ -8,15 +8,17 @@ import (
 	"unicode/utf8"
 
 	"actaviva/internal/core"
+	"actaviva/modules/media"
 	"actaviva/modules/speech"
 )
 
 // LivePreview is only the latest part of a recording. The saved audio always
 // goes through the full pipeline, including speaker identification and timing.
 type LivePreview struct {
-	State string `json:"state"` // connecting, listening, missing, failed or changed
-	Text  string `json:"text"`
-	Draft string `json:"draft"`
+	System bool   `json:"system"`
+	State  string `json:"state"` // connecting, listening, missing, system_unavailable, failed or changed
+	Text   string `json:"text"`
+	Draft  string `json:"draft"`
 }
 
 // The preview belongs to a single recording and a single ASR destination.
@@ -30,8 +32,13 @@ type previewSession struct {
 	cancel   context.CancelFunc
 }
 
+type systemListener interface {
+	Listen(ctx context.Context, locale string) (media.DictationStream, error)
+}
+
 func canPreview(a core.ASRSettings) bool {
-	return core.LocalPreview(a) && (a.Provider != "builtin" || engine != nil)
+	_, system := core.SystemASR.(systemListener)
+	return (core.LocalPreview(a) && (a.Provider != "builtin" || engine != nil)) || (system && !a.DisableSystem)
 }
 
 func startPreview(s core.Settings) *previewSession {
@@ -73,7 +80,7 @@ func (p *previewSession) finish() {
 	if p == nil {
 		return
 	}
-	if p.asr.Provider == "omlx" && p.view.State == "listening" {
+	if p.asr.Provider == "omlx" && !p.view.System && p.view.State == "listening" {
 		// Send the protocol's stop and drain the acknowledgement off the UI path.
 		close(p.frames)
 		time.AfterFunc(2*time.Second, p.cancel)
@@ -114,14 +121,62 @@ func (p *previewSession) update(fn func(*LivePreview)) {
 
 func (p *previewSession) run(ctx context.Context) {
 	defer p.cancel()
+	sys, available := core.SystemASR.(systemListener)
+	backup := available && !p.asr.DisableSystem
 	ready := func() { p.update(func(v *LivePreview) { v.State = "listening" }) }
-	var err error
-	if p.asr.Provider == "omlx" {
-		err = core.StreamOMLX(ctx, p.asr, p.language, p.frames, ready, func(delta string) {
+	err := errors.ErrUnsupported
+	if p.asr.Provider == "omlx" && core.LocalPreview(p.asr) {
+		// Leave room in the eight-second audio buffer for the local
+		// recognizer if the server never acknowledges the handshake.
+		primary, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var timeout *time.Timer
+		if backup {
+			timeout = time.AfterFunc(5*time.Second, cancel)
+			defer timeout.Stop()
+		}
+		err = core.StreamOMLX(primary, p.asr, p.language, p.frames, func() {
+			if timeout != nil {
+				timeout.Stop()
+			}
+			ready()
+		}, func(delta string) {
 			p.update(func(v *LivePreview) { v.add(delta, true) })
 		})
-	} else {
+	} else if p.asr.Provider == "builtin" && engine != nil {
 		err = p.builtin(ctx, ready)
+	}
+	// A remote service is never opened for preview. If the selected local
+	// stream breaks, continue with new frames and retain its final words.
+	if backup && err != nil && ctx.Err() == nil {
+		p.update(func(v *LivePreview) { v.State = "connecting"; v.Draft = "" })
+		stream, openErr := sys.Listen(ctx, core.SystemLocale(p.language))
+		if openErr != nil && !errors.Is(err, speech.ErrDownload) {
+			if ctx.Err() == nil {
+				p.update(func(v *LivePreview) { v.State = "system_unavailable" })
+			}
+			return
+		}
+		if openErr == nil {
+			defer stream.Close()
+			p.update(func(v *LivePreview) {
+				v.System = true
+				v.State = "listening"
+				if v.Text != "" && !strings.HasSuffix(v.Text, "\n") {
+					v.add("\n", true)
+				}
+			})
+			err = p.feed(ctx, func(pcm []byte) error {
+				captions, err := stream.Feed(ctx, pcm)
+				if err != nil {
+					return err
+				}
+				for _, c := range captions {
+					p.caption(c.Text, c.Final)
+				}
+				return nil
+			})
+		}
 	}
 	if err != nil && ctx.Err() == nil {
 		p.update(func(v *LivePreview) {
@@ -140,6 +195,26 @@ func (p *previewSession) builtin(ctx context.Context, ready func()) error {
 	}
 	defer stream.Close()
 	ready()
+	return p.feed(ctx, func(pcm []byte) error {
+		captions, err := stream.Feed(ctx, pcm)
+		if err != nil {
+			return err
+		}
+		for _, c := range captions {
+			p.caption(c.Text, c.Final)
+		}
+		return nil
+	})
+}
+
+func (p *previewSession) caption(text string, final bool) {
+	if final && text != "" {
+		text += "\n"
+	}
+	p.update(func(v *LivePreview) { v.add(text, final) })
+}
+
+func (p *previewSession) feed(ctx context.Context, feed func([]byte) error) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -148,18 +223,8 @@ func (p *previewSession) builtin(ctx context.Context, ready func()) error {
 			if !ok {
 				return nil
 			}
-			captions, err := stream.Feed(ctx, pcm)
-			if err != nil {
+			if err := feed(pcm); err != nil {
 				return err
-			}
-			for _, c := range captions {
-				p.update(func(v *LivePreview) {
-					text := c.Text
-					if c.Final && text != "" {
-						text += "\n"
-					}
-					v.add(text, c.Final)
-				})
 			}
 		}
 	}
@@ -172,7 +237,7 @@ func (Library) RetryLivePreview() {
 	live.Lock()
 	defer live.Unlock()
 	p := live.preview
-	if live.dir == "" || live.paused || p == nil || (p.view.State != "failed" && p.view.State != "missing") || p.asr != s.ASR || !canPreview(s.ASR) {
+	if live.dir == "" || live.paused || p == nil || p.active() || p.view.State == "changed" || p.asr != s.ASR || !canPreview(s.ASR) {
 		return
 	}
 	p.cancel()

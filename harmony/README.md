@@ -6,6 +6,7 @@ Experimental native build for ARM64 2-in-1 devices running HarmonyOS 7 (API 26).
 
 - Select **Record**, choose the microphone and/or supported system audio, then **Start recording**. Allow the system prompts for the chosen inputs. Pause and resume control capture. Keep the app open during a recording. If interrupted, use **Recover recording** in the library.
 - The live Mandarin transcript uses offline Core Speech Kit. With both inputs enabled the preview follows the microphone. **Finish** saves the mixed audio. Select **On device · Mandarin** for a full transcript of the saved file. A compatible offline engine must be present. The preview is never submitted to a service.
+- If you confirm transcription through a configured service and it fails or returns no text, ActaViva retries the saved recording with offline Mandarin dictation. Turn this off under the transcription service in **Settings**. The switch only controls automatic retries.
 - Import WAV, M4A, MP3, AAC, MP4 or transcript JSON with `segments`. Media imports store the first audio track as 16 kHz mono PCM, about 115 MB per hour. Keep the original for full fidelity. JSON imports ignore `source_file`.
 - Click timestamps to listen. Double-click text to edit, use the recording menu to undo, and export Markdown from the toolbar. Search covers titles, transcripts and indexed notes. Folders support one level of subfolders.
 - **Settings** follows the system appearance and language by default. It also accepts one OpenAI-compatible base URL and model for transcription, and another for notes and questions. Include the API prefix, usually `/v1`. No service is preconfigured. Review the destination before confirming. A transcription service receives the audio, while a text service can read transcripts, notes and questions. Use HTTPS. Keys are stored in the sandbox, never returned to the UI.
@@ -52,7 +53,7 @@ hdc -t "$TARGET" shell aa start -a EntryAbility -b dev.actaviva.app
 hdc -t "$TARGET" shell hilog -x | grep 'ActaViva TEST'
 ```
 
-4. After `PASS recording through Markdown`, force-stop and reopen this test app. Check for `PASS restart and cleanup`. The test checks live partial results, offline file recognition, pause and resume with injected audio, muted playback and seeking, decoding and import, search, edits, citations, tasks and Markdown generation. It does not grant permissions, record the room, automate the file picker or evaluate the quality of a text model.
+4. Check for `PASS service failure to offline transcript`. The empty reply fixture must fail with fallback off and produce “图书馆” with fallback on. A successful service response must skip offline recognition. After `PASS recording through Markdown`, force-stop and reopen this test app. Check for `PASS restart and cleanup`. The test also covers live partial results, pause and resume with injected audio, muted playback and seeking, decoding and import, search, edits, citations, tasks and Markdown generation. It does not grant permissions, record the room, automate the file picker or evaluate the quality of a text model.
 5. Stop the fixture server and remove only the forwarding rule created for this test. Restore the ordinary package.
 
 ```sh

@@ -14,8 +14,8 @@ export interface ASRInput {
 }
 
 /**
- * ASRStatus says which service transcribes. Up is checked for oMLX only;
- * another service is taken to be there until a recording says otherwise.
+ * ASRStatus reports the selected service. With no service, a ready system
+ * recognizer is enough for a recording to go through.
  */
 export interface ASRStatus {
   provider: string;
@@ -110,6 +110,7 @@ export interface CorrectionInfo {
 
 /** Detail is one recording with everything the page shows. */
 export interface Detail {
+  system_asr: boolean;
   id: string;
   title: string;
   title_locked: boolean;
@@ -338,7 +339,8 @@ export interface LiveEnding {
  * goes through the full pipeline, including speaker identification and timing.
  */
 export interface LivePreview {
-  /** connecting, listening, missing, failed or changed */
+  system: boolean;
+  /** connecting, listening, missing, system_unavailable, failed or changed */
   state: string;
   text: string;
   draft: string;
@@ -507,6 +509,7 @@ export interface Provider {
 
 /** PublicASR are the transcription settings without the key. */
 export interface PublicASR {
+  system_asr: boolean;
   provider: string;
   base_url: string;
   model: string;
@@ -595,7 +598,7 @@ export interface Recalled {
  */
 export interface RecordAccess {
   supported: boolean;
-  /** Preview is available only for local oMLX and the built-in recognizer. */
+  /** Preview can use local oMLX, the built-in model or offline system speech. */
   preview: boolean;
   microphone: string;
   system: string;
@@ -1185,6 +1188,8 @@ export const Library = {
   setLanguage: bind<[string], void>("Library.SetLanguage", (lang: string) => [lang]),
   /** SetOpenAtLogin starts the app when the user logs in, so the queue keeps running. */
   setOpenAtLogin: bind<[boolean], void>("Library.SetOpenAtLogin", (on: boolean) => [on]),
+  /** SetSystemASR changes only the offline backup, never the primary service. */
+  setSystemASR: bind<[boolean], PublicSettings>("Library.SetSystemASR", (enabled: boolean) => [enabled]),
   /** SetTagColor gives a tag another color. */
   setTagColor: bind<[string, string], void>("Library.SetTagColor", (name: string, color: string) => [name, color]),
   /** SetTags gives a recording its tags. */
@@ -1224,6 +1229,11 @@ export const Library = {
   stopReidentify: bind<[], void>("Library.StopReidentify", () => []),
   /** StopSpeechDownload stops a download DownloadSpeechModel started. */
   stopSpeechDownload: bind<[string], void>("Library.StopSpeechDownload", (name: string) => [name]),
+  /**
+   * SystemASRStatus only checks for installed offline support unless the user
+   * explicitly selects Download or Allow. A probe never reads a recording.
+   */
+  systemASRStatus: bind<[string, boolean], string>("Library.SystemASRStatus", (language: string, prepare: boolean) => [language, prepare]),
   /** Tags are the tags in use, the most used first. */
   tags: bind<[], TagInfo[]>("Library.Tags", () => []),
   /** TakeNavigation returns the route waiting for the page to subscribe. */

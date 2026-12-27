@@ -91,7 +91,7 @@ func applyASR(s *core.Settings, in ASRInput) {
 	if !p.ASR {
 		p = core.ProviderOf("omlx")
 	}
-	a := core.ASRSettings{Provider: p.ID}
+	a := core.ASRSettings{Provider: p.ID, DisableSystem: s.ASR.DisableSystem}
 	a.BaseURL = strings.TrimSpace(in.BaseURL)
 	if a.BaseURL == "" {
 		a.BaseURL = p.BaseURL
@@ -199,6 +199,65 @@ func (Library) SaveASR(in ASRInput) (PublicSettings, error) {
 	}
 	previewSettingsChanged(saved.ASR)
 	return publicSettings(), nil
+}
+
+// SetSystemASR changes only the offline backup, never the primary service.
+func (Library) SetSystemASR(enabled bool) (PublicSettings, error) {
+	s, err := core.UpdateSettings(func(s *core.Settings) { s.ASR.DisableSystem = !enabled })
+	if err != nil {
+		return PublicSettings{}, err
+	}
+	previewSettingsChanged(s.ASR)
+	return publicSettings(), nil
+}
+
+// The sidebar polls frequently. When there is no selected service, remember
+// the check instead of starting Windows PowerShell for every refresh. Actual
+// transcription and the settings page always check the current installation.
+var offlineStatus struct {
+	sync.Mutex
+	locale string
+	ready  bool
+	at     time.Time
+}
+
+func systemReady(language string) bool {
+	if core.SystemASR == nil {
+		return false
+	}
+	offlineStatus.Lock()
+	defer offlineStatus.Unlock()
+	locale := core.SystemLocale(language)
+	if offlineStatus.locale != locale || time.Since(offlineStatus.at) > 5*time.Minute {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		state, err := core.SystemASR.Status(ctx, locale, false)
+		offlineStatus.locale, offlineStatus.ready, offlineStatus.at = locale, err == nil && state == "ready", time.Now()
+	}
+	return offlineStatus.ready
+}
+
+// SystemASRStatus only checks for installed offline support unless the user
+// explicitly selects Download or Allow. A probe never reads a recording.
+func (Library) SystemASRStatus(ctx context.Context, language string, prepare bool) string {
+	if core.SystemASR == nil {
+		return "unsupported"
+	}
+	timeout := 12 * time.Second
+	if prepare {
+		timeout = 15 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	locale := core.SystemLocale(language)
+	state, err := core.SystemASR.Status(ctx, locale, prepare)
+	offlineStatus.Lock()
+	offlineStatus.locale, offlineStatus.ready, offlineStatus.at = locale, err == nil && state == "ready", time.Now()
+	offlineStatus.Unlock()
+	if err != nil {
+		return "failed"
+	}
+	return state
 }
 
 // TestResult says whether a service answered.

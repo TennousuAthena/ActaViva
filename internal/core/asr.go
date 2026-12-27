@@ -18,6 +18,7 @@ package core
 // same way here, so timestamps match to the millisecond.
 
 import (
+	"actaviva/internal/i18n"
 	"bytes"
 	"cmp"
 	"context"
@@ -109,30 +110,38 @@ type Segment struct {
 // oMLX key, oMLX not healthy, audio it can't read), a cancelled ctx and files
 // that can't be written return an error, the files unwritten.
 func TranscribeFile(ctx context.Context, a ASRSettings, wav, lang, outDir string, progress func(done, total int)) error {
-	j, err := newASRJob(ctx, a)
+	t, err := RecognizeService(ctx, a, wav, lang, true, progress)
 	if err != nil {
 		return err
+	}
+	if outDir == "" {
+		outDir = filepath.Join(filepath.Dir(t.SourceFile), "transcripts")
+	}
+	return WriteTranscript(outDir, asrStem(t.SourceFile, outDir), t)
+}
+
+// RecognizeService does not write any files. A caller with a backup can
+// stop at the first unrecoverable chunk instead of retrying a failed service
+// for every minute of a meeting. The low-level exporter retains partials.
+func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allowPartial bool, progress func(done, total int)) (Transcript, error) {
+	j, err := newASRJob(ctx, a)
+	if err != nil {
+		return Transcript{}, err
 	}
 	j.language = normalizeLanguage(lang)
 	src := resolvePath(wav)
-	if outDir == "" {
-		outDir = filepath.Join(filepath.Dir(src), "transcripts")
-	}
 	w, err := openWAV(src)
 	if err != nil {
-		return err
+		return Transcript{}, err
 	}
 	defer w.f.Close()
 	duration := w.duration()
 	if duration <= 0 {
-		return fmt.Errorf("%s: could not read duration", filepath.Base(src))
-	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return err
+		return Transcript{}, fmt.Errorf("%s: could not read duration", filepath.Base(src))
 	}
 	runs, err := w.silences(vadQuiet, int64(math.Round(vadMinSilence*float64(w.rate))))
 	if err != nil {
-		return err
+		return Transcript{}, err
 	}
 	chunks := buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, vadMaxChunk, vadMinSpeech)
 	lengths := make([]float64, len(chunks))
@@ -145,12 +154,15 @@ func TranscribeFile(ctx context.Context, a ASRSettings, wav, lang, outDir string
 	for i, c := range chunks {
 		frames, err := w.cut(c[0], c[1])
 		if err != nil {
-			return err
+			return Transcript{}, err
 		}
 		text, err := j.transcribe(ctx, frames, w.rate, estimateMaxTokens(c[1]-c[0]))
 		if err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return Transcript{}, ctx.Err()
+			}
+			if !allowPartial {
+				return Transcript{}, i18n.Error("转写失败：%s", asrReason(err.Error()))
 			}
 			failed = append(failed, fmt.Sprintf("chunk %d: %v", i, err))
 			logf("transcribe: %s chunk %d: %v", filepath.Base(src), i, err)
@@ -161,11 +173,11 @@ func TranscribeFile(ctx context.Context, a ASRSettings, wav, lang, outDir string
 		}
 	}
 
-	return WriteTranscript(outDir, asrStem(src, outDir), Transcript{
+	return Transcript{
 		SourceFile: src, Engine: "oMLX / " + j.model, Model: j.model, Language: j.language,
 		Duration: duration, Speech: pySum(lengths), Chunks: len(chunks),
 		Segments: chunkSegments(chunks, answers), Errors: failed,
-	})
+	}, nil
 }
 
 // MARK: - The service

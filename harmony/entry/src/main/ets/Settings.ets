@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { Model, Models, Store } from './Store'
+import { LocalSpeech } from './Speech'
 import { readTheme, theme, preferred, setLanguage } from './Theme'
 import { action, heading, caption } from './Controls'
 
@@ -13,11 +14,13 @@ export struct Settings {
   @State appearance: number = -1
   @State asr: Model = { url: '', model: '' }
   @State llm: Model = { url: '', model: '' }
+  @State disableSystem: boolean = false
   @State saving: boolean = false
   @State message: ResourceStr = ''
   private ctx(): common.UIAbilityContext { return this.getUIContext().getHostContext() as common.UIAbilityContext }
   aboutToAppear(): void {
     this.appearance = readTheme(this.ctx())
+    this.disableSystem = !!this.config.disableSystem
     this.asr = this.config.asr
     this.llm = this.config.llm
   }
@@ -25,7 +28,7 @@ export struct Settings {
     if (this.saving) { return }
     this.saving = true
     try {
-      const next = await this.store.call<Models>('settings', { asr: this.asr, llm: this.llm })
+      const next = await this.store.call<Models>('settings', { asr: this.asr, llm: this.llm, disableSystem: this.disableSystem })
       this.asr = next.asr
       this.llm = next.llm
       this.saved(next)
@@ -83,6 +86,13 @@ export struct Settings {
       if (this.model(isASR).url.trim()) {
         caption(isASR ? $r('app.string.warn_asr') : $r('app.string.warn_llm'))
         if (this.model(isASR).url.startsWith('http://')) { caption($r('app.string.warn_http')) }
+        if (isASR && LocalSpeech.supported()) {
+          Row({ space: 12 }) {
+            Toggle({ type: ToggleType.Switch, isOn: !this.disableSystem }).selectedColor($r('app.color.accent'))
+              .onChange((enabled: boolean) => { this.disableSystem = !enabled; this.message = '' })
+            Text($r('app.string.system_fallback')).fontSize(14).fontColor($r('app.color.ink')).layoutWeight(1)
+          }.width('100%')
+        }
         if (/^https?:\/\/(localhost|127\.|\[::1\])/.test(this.model(isASR).url)) { caption($r('app.string.warn_local')) }
       }
     }.width('100%').alignItems(HorizontalAlign.Start).enabled(!this.saving)

@@ -170,7 +170,7 @@
     },
     {
       "name": "asr_failed",
-      "value": "On-device recognition unavailable. Choose a service in Settings."
+      "value": "On-device transcription failed. Check the Mandarin speech pack or choose a different service."
     },
     {
       "name": "transcribe",
@@ -315,6 +315,14 @@
     {
       "name": "format_error",
       "value": "This device cannot decode the audio."
+    },
+    {
+      "name": "system_fallback",
+      "value": "Use offline Mandarin dictation if the service fails"
+    },
+    {
+      "name": "using_system",
+      "value": "Switched to offline Mandarin dictation"
     }
   ]
 }

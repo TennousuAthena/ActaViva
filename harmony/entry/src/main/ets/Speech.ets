@@ -1,6 +1,6 @@
 import { speechRecognizer } from '@kit.CoreSpeechKit'
 import { fileIo as fs } from '@kit.CoreFileKit'
-import { Line } from './Store'
+import { Line, Store } from './Store'
 
 // Core Speech Kit accepts raw mono 16 kHz audio in 20 or 40 ms packets.
 // It is offline, including for the rolling preview. A saved recording is
@@ -104,4 +104,13 @@ export class LocalSpeech {
       try { e.shutdown() } catch (_) {}
     }
   }
+}
+
+interface ServiceResult { system: boolean }
+
+// Called only after the user approves the selected service. LocalSpeech
+// cannot upload, and cancelling it never retries the external service.
+export async function transcribeWithFallback(store: Store, id: string, offline: () => Promise<void>): Promise<void> {
+  const result = await store.call<ServiceResult>('transcribe', { id: id, canFallback: LocalSpeech.supported() })
+  if (result.system) { await offline() }
 }

@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { Player } from './Audio'
-import { LocalSpeech } from './Speech'
+import { LocalSpeech, transcribeWithFallback } from './Speech'
 import { Store, Models, Detail, Folder, Line, Topic, Point, Answer, Reference, clock } from './Store'
 import { exportDocument } from './Documents'
 import { action, caption, heading, icon } from './Controls'
@@ -46,6 +46,7 @@ export struct Recording {
   aboutToDisappear(): void {
     this.gone = true
     this.local?.close()
+    this.local = undefined
     this.player.close()
   }
   private async refresh(): Promise<void> {
@@ -76,7 +77,7 @@ export struct Recording {
     this.recognizing = true
     try {
       const lines = await local.file(this.detail!.audio)
-      if (this.local && lines.length > 0) {
+      if (!this.gone && this.local === local && lines.length > 0) {
         await this.store.call<boolean>('lines', { id: this.recID, lines: lines })
         await this.refresh()
       } else if (this.local) { this.error = $r('app.string.asr_failed') }
@@ -129,6 +130,13 @@ export struct Recording {
             const result = await this.store.call<Answer>('ask', { id: this.recID, value: this.question.trim() })
             this.sources = Object.keys(result.refs).map((k: string) => result.refs[k])
             this.answer = result.answer.replace(/\[\[cite:[^\]]+\]\]/g, '').trim()
+          } else if (asr) {
+            await transcribeWithFallback(this.store, this.recID, async () => {
+              if (this.gone) { return }
+              this.getUIContext().getPromptAction().showToast({ message: $r('app.string.using_system') })
+              await this.recognize()
+            })
+            if (!this.gone) { await this.refresh() }
           } else {
             await this.store.call<boolean>(method, { id: this.recID })
             await this.refresh()

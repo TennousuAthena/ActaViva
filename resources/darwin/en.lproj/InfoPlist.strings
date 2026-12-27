@@ -3,3 +3,4 @@
 "NSAudioCaptureUsageDescription" = "ActaViva records what other apps play, such as the far side of a meeting.";
 "录音" = "Recording";
 "视频" = "Video";
+"NSSpeechRecognitionUsageDescription" = "ActaViva transcribes recordings offline on this Mac.";

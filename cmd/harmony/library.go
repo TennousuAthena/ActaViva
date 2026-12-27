@@ -119,11 +119,7 @@ func run(method string, r request) (any, error) {
 			return nil, i18n.Error("原文已变化，请重试")
 		}
 		if method == "transcribe" {
-			lines, err := transcribe(ctx, rec)
-			if err != nil {
-				return nil, err
-			}
-			r.Lines = lines
+			return transcribe(ctx, rec, r.CanFallback)
 		}
 		lines := validLines(r.Lines, rec.Duration)
 		if len(lines) == 0 {
