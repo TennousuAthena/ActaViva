@@ -292,6 +292,12 @@ func PrepareExportFolder(folder string) (string, error) {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return "", err
 	}
+	probe, err := os.CreateTemp(folder, ".actaviva-*")
+	if err != nil {
+		return "", err
+	}
+	probe.Close()
+	_ = os.Remove(probe.Name())
 	return folder, nil
 }
 

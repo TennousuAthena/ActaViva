@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 )
 
@@ -38,6 +40,14 @@ func TestCutPacketsAsFFmpeg(t *testing.T) {
 	for range 60 {
 		a := rnd.Float64() * end
 		cuts = append(cuts, [2]float64{math.Round(a*1000) / 1000, math.Round((a+rnd.Float64()*4)*1000) / 1000})
+	}
+	// Older ffmpeg cuts copied packets at other samples.
+	if v, _ := exec.Command("ffmpeg", "-version").Output(); len(v) > 0 {
+		if m := regexp.MustCompile(`ffmpeg version n?(\d+)\.`).FindSubmatch(v); m != nil {
+			if major, _ := strconv.Atoi(string(m[1])); major < 5 {
+				t.Skipf("ffmpeg %d cuts differently", major)
+			}
+		}
 	}
 	differ := 0
 	for i, c := range cuts {

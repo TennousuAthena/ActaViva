@@ -226,7 +226,7 @@ func AddTranscript(path, kind string) (string, error) {
 		lines = append(lines, Line{Start: s.Start, End: s.End, Speaker: sp, Conf: s.SpeakerConf, Text: text})
 	}
 	if len(lines) == 0 {
-		return "", nil
+		return "", i18n.Error("原文不能为空")
 	}
 	key := t.SourceFile
 	if key == "" {
@@ -282,6 +282,19 @@ func AddTranscript(path, kind string) (string, error) {
 	_ = os.MkdirAll(d, 0o755)
 	_ = copyFile(path, filepath.Join(d, filepath.Base(path)))
 	return id, ReplaceLines(id, lines)
+}
+
+// BadTranscripts are the folder's JSON files that can't be read as JSON.
+func BadTranscripts(folder string) []string {
+	entries, _ := filepath.Glob(filepath.Join(folder, "*.json"))
+	sort.Strings(entries)
+	bad := []string{}
+	for _, p := range entries {
+		if raw, err := os.ReadFile(p); err != nil || !json.Valid(raw) {
+			bad = append(bad, p)
+		}
+	}
+	return bad
 }
 
 // ScanTranscripts picks one transcript per recording in a folder, preferring

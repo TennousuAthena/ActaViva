@@ -1044,5 +1044,16 @@
  "大模型已设置": "The language model is set up",
  "选择生成纪要的大模型，可直接使用：{0}": "Choose the language model that writes notes. Ready to use: {0}",
  "选择生成纪要的大模型，并填写 API Key": "Choose the language model that writes notes, and enter its API key",
- "前往设置": "Open settings"
+ "前往设置": "Open settings",
+ "未知的命令：%s": "Unknown command: %s",
+ "未知的参数：--%s": "Unknown option: --%s",
+ "参数 --%s 的值无效：%s": "Invalid value for --%s: %s",
+ "找不到文件夹：%s": "Folder not found: %s",
+ "无法读取": "Couldn’t read",
+ "未找到可导入的转写": "No transcripts to import",
+ "已导出 %d 条，其余导出失败：%s": "Exported %d; the rest failed: %s",
+ "设置失败：%s": "Couldn’t change this: %s",
+ "服务可用，未验证识别": "The service answers; recognition wasn’t checked",
+ "无法播放：请安装 GStreamer 解码器（gstreamer1.0-libav）": "Can’t play: install the GStreamer decoders (gstreamer1.0-libav)",
+ "无法播放此音频": "Can’t play this audio"
 }

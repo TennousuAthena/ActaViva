@@ -9,6 +9,7 @@ import { lang, locales, tr } from "./i18n";
 
 export const onMac = /Macintosh/.test(navigator.userAgent);
 export const onWindows = /Windows/.test(navigator.userAgent);
+export const onLinux = !onMac && !onWindows && /Linux|X11/.test(navigator.userAgent);
 
 // MARK: - Formatting
 

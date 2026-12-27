@@ -12,7 +12,7 @@ import { Menu, type MenuItem } from "./menu";
 import { Avatar } from "./avatar";
 import {
   back, backLabel, baseKind, clock, confirmBox, ContextHost, Confirm, copyText, debounce, dueLabel, errText, fail, kindList, kindName, listed,
-  loadPeople, loadStatus, longDate, marked, md, minutes, Modal, monthOf, nav, onMac, openContext, parseDate, overall, pct, personHash, score, seconds,
+  loadPeople, loadStatus, longDate, marked, md, minutes, Modal, monthOf, nav, onLinux, onMac, openContext, parseDate, overall, pct, personHash, score, seconds,
   selectionItems, shortDate, soundClass, status as statusStore, takeRestore, Toast, toast, trunc, useDismiss,
   usePeople, useRoute, value, weekday, type Route,
 } from "./ui";
@@ -1225,7 +1225,8 @@ function Player({ src, duration, topics, audioRef, onTick, recId, lines }: {
     <audio ref=${audioRef} src=${src} preload="metadata"
       onTimeUpdate=${(e: Event) => { const el = e.target as HTMLAudioElement; setTime(el.currentTime); onTick(el.currentTime); }}
       onLoadedMetadata=${(e: Event) => { const el = e.target as HTMLAudioElement; if (isFinite(el.duration)) setDur(el.duration); el.playbackRate = rate; }}
-      onPlay=${() => { setPlaying(true); setStarted(true); }} onPause=${() => setPlaying(false)} />
+      onPlay=${() => { setPlaying(true); setStarted(true); }} onPause=${() => setPlaying(false)}
+      onError=${() => { if (src) toast(onLinux ? tr("无法播放：请安装 GStreamer 解码器（gstreamer1.0-libav）") : tr("无法播放此音频")); }} />
     <button class="ibtn skip" aria-label=${tr("后退 15 秒")} title=${onMac ? tr("后退 15 秒（⌥←）") : tr("后退 15 秒（Alt+←）")} onClick=${() => { a().currentTime -= 15; }}><${Icon} of=${I.back15} /></button>
     <button class="play" aria-label=${playing ? tr("暂停") : tr("播放")} onClick=${() => (a().paused ? a().play() : a().pause())}><${Icon} of=${playing ? I.pause : I.play} filled /></button>
     <button class="ibtn skip" aria-label=${tr("前进 15 秒")} title=${onMac ? tr("前进 15 秒（⌥→）") : tr("前进 15 秒（Alt+→）")} onClick=${() => { a().currentTime += 15; }}><${Icon} of=${I.ahead15} /></button>

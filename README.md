@@ -81,6 +81,8 @@
 
 每次提交都会在 CI 里构建三个平台的安装包。Windows 和 Linux 版能装、能打开，但要用云端服务转写，还要自己装 ffmpeg。
 
+Linux 版需要 GTK 4.14 和 WebKitGTK 6.0 以上（Ubuntu 24.04、Debian 13、Fedora 40 起；Ubuntu 22.04 的 GTK 过旧，无法运行）。播放录音要用 GStreamer 的 AAC 解码器：`.deb` 会一并安装 `gstreamer1.0-libav` 等，`.rpm` 和 `.tar.gz` 请自行安装（Fedora：`gstreamer1-plugin-libav`）。
+
 ## 安装
 
 ### 下载

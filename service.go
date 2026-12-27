@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -726,16 +727,23 @@ func (Library) ExportAll(folder string) (int, error) {
 		return 0, err
 	}
 	n := 0
+	var failed error
 	for _, r := range core.AllRecs("WHERE status='ready'") {
 		p, err := core.WriteFolder(r.ID)
 		if err != nil {
-			return n, err
+			if failed == nil {
+				failed = err
+			}
+			continue
 		}
 		if p != "" {
 			n++
 		}
 	}
-	return n, nil
+	if failed != nil && n > 0 {
+		return n, i18n.Error("已导出 %d 条，其余导出失败：%s", n, failed.Error())
+	}
+	return n, failed
 }
 
 // SaveMarkdown asks where to save a recording as Markdown; "" when canceled.
@@ -813,7 +821,10 @@ func (Library) OpenInbox() error { return mygo.Shell.OpenPath(core.InboxDir()) }
 func (Library) SetOpenAtLogin(on bool) error {
 	if err := mygo.App.SetOpenAtLogin(on); err != nil {
 		log.Printf("open at login: %v", err)
-		return i18n.Error("设置失败：请从「应用程序」中打开 ActaViva")
+		if runtime.GOOS == "darwin" {
+			return i18n.Error("设置失败：请从「应用程序」中打开 ActaViva")
+		}
+		return i18n.Error("设置失败：%s", err.Error())
 	}
 	return nil
 }

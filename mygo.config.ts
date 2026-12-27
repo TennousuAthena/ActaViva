@@ -42,6 +42,14 @@ export default defineConfig({
     signingIdentity: signingIdentity(), icon: "resources/AppIcon.icon",
     infoPlist: { CFBundleDevelopmentRegion: "zh-Hans", CFBundleLocalizations: ["zh-Hans", "zh-Hant", "en"] },
   },
+  // WebKitGTK plays the library's AAC through GStreamer, whose decoders the
+  // distributions only suggest.
+  linux: {
+    depends: {
+      deb: ["gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav"],
+      arch: ["gst-plugins-good", "gst-plugins-bad", "gst-libav"],
+    },
+  },
   // "Open With" and the Dock icon take recordings and videos to import.
   fileAssociations: [
     { ext: ["m4a", "mp3", "wav", "aac", "flac", "ogg", "opus", "amr", "caf", "aiff"], name: "录音", role: "Viewer", platforms: ["darwin"] },

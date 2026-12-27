@@ -8,7 +8,6 @@ package main
 import (
 	"actaviva/internal/i18n"
 	"context"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -93,14 +92,22 @@ func applyASR(s *core.Settings, in ASRInput) {
 	if !p.ASR {
 		p = core.ProviderOf("omlx")
 	}
+	base := strings.TrimSpace(in.BaseURL)
+	if base == "" {
+		base = p.BaseURL
+	}
+	// A saved key stays with the address it was saved for.
+	key := strings.TrimSpace(in.APIKey)
+	if in.ClearKey || (key != "" && !strings.HasPrefix(key, "•")) {
+		key = keyFor(s, p.ID, in.APIKey, in.ClearKey)
+	} else {
+		key = s.SavedKey(p.ID, base)
+	}
 	a := &s.ASR
 	a.Provider = p.ID
-	a.BaseURL = strings.TrimSpace(in.BaseURL)
-	if a.BaseURL == "" {
-		a.BaseURL = p.BaseURL
-	}
+	a.BaseURL = base
 	a.Model = strings.TrimSpace(in.Model)
-	a.APIKey = keyFor(s, p.ID, in.APIKey, in.ClearKey)
+	a.APIKey = key
 }
 
 // SaveLLM adds an AI service, or changes the one with its ID.
@@ -225,12 +232,16 @@ func (Library) TestASR(ctx context.Context, in ASRInput) TestResult {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	secs, text, err := core.TestASR(cctx, s.ASR)
+	secs, text, spoken, err := core.TestASR(cctx, s.ASR)
 	if err != nil {
 		return TestResult{Error: firstLine(err.Error())}
 	}
-	if text == "" && runtime.GOOS == "darwin" {
+	if text == "" && spoken {
 		return TestResult{Error: tr("未识别到文字")}
+	}
+	if !spoken {
+		// Only a tone could be sent: the service answers, what it hears is untried.
+		text = tr("服务可用，未验证识别")
 	}
 	return TestResult{OK: true, Seconds: tenths(secs), Reply: text}
 }
@@ -276,7 +287,7 @@ func (Library) ListModels(ctx context.Context, provider, baseURL, key string) Mo
 	remember(&s)
 	key = strings.TrimSpace(key)
 	if key == "" || strings.HasPrefix(key, "•") {
-		key = s.Keys[provider]
+		key = s.SavedKey(provider, baseURL)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

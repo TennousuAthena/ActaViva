@@ -590,7 +590,7 @@ func TestASRWithService(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeASR{answer: func(int, asrRequest) (int, string) { return tc.status, tc.body }}
 			a := ASRSettings{Provider: "custom", BaseURL: f.start(t) + "/v1", Model: "test"}
-			_, got, err := TestASR(context.Background(), a)
+			_, got, _, err := TestASR(context.Background(), a)
 			if got != tc.reply || (err == nil) != (tc.status == http.StatusOK) {
 				t.Fatalf("got %q, %v", got, err)
 			}

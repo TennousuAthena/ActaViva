@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -217,6 +218,10 @@ func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (
 		}
 		return "skipped", nil
 	}
+	// A transcript imported without its recording is kept by its own path: it has no sound.
+	if strings.EqualFold(filepath.Ext(src), ".json") && !needsASR(rec) {
+		return "skipped", nil
+	}
 	if err := os.MkdirAll(RecDir(rec.ID), 0o755); err != nil {
 		return "", err
 	}
@@ -375,37 +380,63 @@ func asrReason(msg string) string {
 }
 
 // TestASR sends a short clip through the same transcription path as a recording.
-func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
+//
+// spoken tells whether the clip is speech: where the system has no voice it
+// is a tone, which shows only that the service answers.
+func TestASR(ctx context.Context, a ASRSettings) (secs float64, text string, spoken bool, err error) {
 	tmp, err := os.MkdirTemp("", "actaviva-asr-")
 	if err != nil {
-		return 0, "", err
+		return 0, "", false, err
 	}
 	defer os.RemoveAll(tmp)
 	wav := filepath.Join(tmp, "test.wav")
 	say := func(args ...string) error {
 		return exec.CommandContext(ctx, "say", append([]string{"-o", wav, "--data-format=LEI16@16000"}, args...)...).Run()
 	}
-	if runtime.GOOS != "darwin" || say("-v", "Tingting", "你好，这是一段转写测试。") != nil && say("Hello, this is a transcription test.") != nil { // i18n:off
+	const hello = "Hello, this is a transcription test." // i18n:off
+	switch runtime.GOOS {
+	case "darwin":
+		spoken = say("-v", "Tingting", "你好，这是一段转写测试。") == nil || say(hello) == nil // i18n:off
+	case "windows":
+		script := "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
+			"$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono); " +
+			"$s.SetOutputToWaveFile($env:ACTAVIVA_WAV, $f); $s.Speak($env:ACTAVIVA_TEXT); $s.Dispose()"
+		cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+		cmd.Env = append(os.Environ(), "ACTAVIVA_WAV="+wav, "ACTAVIVA_TEXT="+hello)
+		hideWindow(cmd)
+		spoken = cmd.Run() == nil
+	default:
+		for _, voice := range []string{"espeak-ng", "espeak"} {
+			if exec.CommandContext(ctx, voice, "-w", wav, hello).Run() == nil {
+				spoken = true
+				break
+			}
+		}
+	}
+	if st, err := os.Stat(wav); err != nil || st.Size() < 1000 {
+		spoken = false
+	}
+	if !spoken {
 		if err := os.WriteFile(wav, asrCheckWAV(), 0o600); err != nil {
-			return 0, "", err
+			return 0, "", false, err
 		}
 	}
 	start := time.Now()
 	if a.Provider == "builtin" {
 		if err := transcribeBuiltin(ctx, a, wav, "Chinese", tmp, nil); err != nil {
-			return 0, "", err
+			return 0, "", spoken, err
 		}
-		text, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
-		return time.Since(start).Seconds(), strings.TrimSpace(string(text)), nil
+		out, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
+		return time.Since(start).Seconds(), strings.TrimSpace(string(out)), spoken, nil
 	}
 	if err := TranscribeFile(once(ctx), a, wav, "Chinese", tmp, nil); err != nil {
-		return 0, "", err
+		return 0, "", spoken, err
 	}
 	if err := failedTranscript(filepath.Join(tmp, "test.json")); err != nil {
-		return 0, "", err
+		return 0, "", spoken, err
 	}
-	text, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
-	return time.Since(start).Seconds(), strings.TrimSpace(string(text)), nil
+	out, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
+	return time.Since(start).Seconds(), strings.TrimSpace(string(out)), spoken, nil
 }
 
 func asrCheckWAV() []byte {
@@ -800,6 +831,7 @@ type Pipeline struct {
 	retryAt  map[string]time.Time
 	lockFile *os.File
 	started  bool
+	scanned  chan struct{}
 }
 
 // mediaMu keeps the heavy audio work (the queue's media stages, telling
@@ -832,8 +864,17 @@ func (p *Pipeline) Start() error {
 	go p.loop(true)
 	go p.loop(false)
 	go p.loop(false)
-	go p.watch()
+	p.scanned = make(chan struct{})
+	go p.watch(p.scanned)
 	return nil
+}
+
+// Scanned is closed once the watch folders have been looked at for the first
+// time, so a run that only empties the queue takes in what waits there.
+func (p *Pipeline) Scanned() <-chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.scanned
 }
 
 // Stop cancels the running stages; they resume on the next start.
@@ -986,7 +1027,7 @@ func failureText(st string, err error) string {
 	return tr("%s失败：%s", StageName(st), msg)
 }
 
-func (p *Pipeline) watch() {
+func (p *Pipeline) watch(first chan struct{}) {
 	refused := map[string]string{}
 	for {
 		s := LoadSettings()
@@ -1036,6 +1077,10 @@ func (p *Pipeline) watch() {
 				}
 			}
 		}
+		if first != nil {
+			close(first)
+			first = nil
+		}
 		interval := time.Duration(max(10, s.Watch.Interval)) * time.Second
 		select {
 		case <-time.After(interval):
@@ -1050,6 +1095,9 @@ func Requeue(id, from string) error {
 	rec := GetRec(id)
 	if rec == nil {
 		return i18n.Error("录音不存在")
+	}
+	if !slices.Contains(Stages, from) {
+		return i18n.Error("未知的步骤")
 	}
 	retranscribe := from == "transcribe" && rec.Stages[from] == "imported"
 	if mediaStage[from] && rec.Stages[from] == "imported" &&

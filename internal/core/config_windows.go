@@ -1,6 +1,16 @@
 package core
 
-import "golang.org/x/sys/windows"
+import (
+	"os/exec"
+	"syscall"
+
+	"golang.org/x/sys/windows"
+)
+
+// hideWindow keeps a helper program from flashing a console.
+func hideWindow(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+}
 
 func restrictSettings(path string) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()

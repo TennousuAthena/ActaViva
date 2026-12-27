@@ -146,7 +146,7 @@ func tr(text string, a ...any) string { return i18n.T(text, a...) }
 
 func main() {
 	extendPath()
-	cli := len(os.Args) > 1 && cliCommands[os.Args[1]]
+	cli := len(os.Args) > 1 && (cliCommands[os.Args[1]] || unknownCommand(os.Args[1]))
 	if os.Getenv("MYGO_GENERATE") == "" {
 		appFolders(!cli)
 	}

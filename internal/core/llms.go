@@ -114,6 +114,38 @@ func (s Settings) KeyFor(v LLMService) string {
 	return ""
 }
 
+// SavedKey is the saved key that may go to a service at an address, for the
+// requests made outside an AI service's own (transcription, listing models):
+// a preset's key to the preset's address, another to where it already goes.
+func (s Settings) SavedKey(provider, base string) string {
+	p := ProviderOf(provider)
+	if strings.TrimSpace(base) == "" {
+		base = p.BaseURL
+	}
+	host := hostOf(base)
+	if host == "" {
+		return ""
+	}
+	if p.Where != "custom" && host == hostOf(p.BaseURL) && s.Keys[p.ID] != "" {
+		return s.Keys[p.ID]
+	}
+	was := func(b string) string {
+		if b == "" {
+			b = p.BaseURL
+		}
+		return hostOf(b)
+	}
+	if s.ASR.Provider == p.ID && s.ASR.APIKey != "" && was(s.ASR.BaseURL) == host {
+		return s.ASR.APIKey
+	}
+	for _, old := range s.LLMs {
+		if old.Provider == p.ID && old.APIKey != "" && was(old.BaseURL) == host {
+			return old.APIKey
+		}
+	}
+	return ""
+}
+
 // With is how to ask a service: its address, key and model, with how
 // requests are made from the settings.
 func (s Settings) With(v LLMService) LLMSettings {
