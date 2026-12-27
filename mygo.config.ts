@@ -19,7 +19,7 @@ export default defineConfig({
   name: "记得",
   slug: "actaviva",
   identifier: "dev.actaviva.app",
-  version: "0.4.0",
+  version: "0.4.1",
   copyright: "© 2026",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.
@@ -29,13 +29,15 @@ export default defineConfig({
   frontendDist: "dist",
   bindings: "src/mygo.ts",
   out: "build",
-  resourcesExclude: ["icon.svg"],
+  resourcesExclude: ["icon.svg", "AppIcon.icon"],
   // actaviva://r/<id>?t=<seconds> opens a recording at a second: exported
   // Markdown links there. jide:// is the same, for Markdown exported while
   // the English name was Jide.
   urlSchemes: ["actaviva", "jide"],
+  // The icon as an Icon Composer document, which macOS draws in its own
+  // shape and in the appearance the user picked; elsewhere, resources/icon.png.
+  macos: { signingIdentity: signingIdentity(), icon: "resources/AppIcon.icon" },
   // "Open With" and the Dock icon take recordings and videos to import.
-  macos: { signingIdentity: signingIdentity() },
   fileAssociations: [
     { ext: ["m4a", "mp3", "wav", "aac", "flac", "ogg", "opus", "amr", "caf", "aiff"], name: "录音", role: "Viewer", platforms: ["darwin"] },
     { ext: ["mp4", "mov", "m4v", "mkv", "webm"], name: "视频", role: "Viewer", platforms: ["darwin"] },

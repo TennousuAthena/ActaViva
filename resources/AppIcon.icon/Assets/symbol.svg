@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The mark of ../../icon.svg on Icon Composer's canvas: 1024 / 560. -->
+  <g fill="#FFFFFF" transform="scale(1.8285714)">
+    <rect x="103" y="206" width="80" height="176" rx="40"/>
+    <rect x="213" y="134" width="80" height="248" rx="40"/>
+    <path d="M359 192H419C443 192 461 210 461 234V306C461 398 388 470 300 470H289C283 470 282 463 287 461C339 441 373 399 389 350H359C335 350 317 332 317 308V234C317 210 335 192 359 192Z"/>
+  </g>
+</svg>

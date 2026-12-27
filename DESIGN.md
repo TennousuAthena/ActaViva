@@ -103,6 +103,13 @@
 - 圆形元素（头像、播放键、开关）的圆角是边长的一半，也落在 8 到 40 之间，所以头像最大 80。
 - 行内文字高亮（命中、正在播放）不是组件，不加圆角。
 
+### 应用图标
+
+- 两条声波加一个逗号：声音变成文字。`#3D61E6` 实底、白色图形，平面，不加渐变、阴影和玻璃效果。
+- 原稿是 `resources/icon.svg`。改了它，另外两份要跟着改：`resources/icon.png`（Windows、Linux 和 README 用，`sips -s format png resources/icon.svg --out resources/icon.png`）和 `resources/AppIcon.icon`（macOS 用，`Assets/symbol.svg` 只放白色图形，底色写在 `icon.json`，用 Icon Composer 打开能看各种外观）。
+- macOS 上的外形、深色、着色和透明外观由系统按 `AppIcon.icon` 生成，不自己画圆角。
+- 界面里不放应用图标。这个蓝只属于图标，界面的强调色仍是 `#0071E3`。
+
 ### 图标
 
 - 只用 Reicon（`reicon-preact` 1.0.0，MIT，https://reicon.dev/docs）。不用 Unicode 符号和 emoji 充当图标。
