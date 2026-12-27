@@ -298,14 +298,19 @@ export interface KindInfo {
   built_in: boolean;
 }
 
-/** LLMInput is a change to the AI settings; an empty key keeps the saved one. */
+/**
+ * LLMInput is an AI service in the form: a new one, or a change to the one
+ * with its ID. An empty key keeps the saved one, as long as the address does.
+ */
 export interface LLMInput {
+  id: string;
   provider: string;
+  name: string;
+  api: string;
   base_url: string;
   model: string;
   reasoning_effort: string;
   api_key: string;
-  clear_key: boolean;
 }
 
 /** LLMStatus says which AI service is set up. */
@@ -406,6 +411,8 @@ export interface ModelsResult {
   chat: ModelInfo[];
   asr: ModelInfo[];
   error: string;
+  /** BaseURL is the address that answered, for a service of the user's own. */
+  base_url: string;
 }
 
 export interface Notes {
@@ -477,6 +484,9 @@ export interface Provider {
   key_url?: string;
   need_key: boolean;
   relay?: boolean;
+  main?: boolean;
+  chat_name?: string;
+  maker?: string;
   chat: boolean;
   asr: boolean;
   models?: string[];
@@ -496,10 +506,17 @@ export interface PublicASR {
   reach: Reach;
 }
 
-/** PublicLLM are the AI settings without the key. */
+/** PublicLLM is one of the AI services set up, without its key. */
 export interface PublicLLM {
+  id: string;
   provider: string;
-  backend: string;
+  /** Title is what it is called, Name what the user called it, if they did. */
+  title: string;
+  name: string;
+  /** Mark is the service whose logo it has. */
+  mark: string;
+  /** API is how a custom one is talked to: "anthropic", or "". */
+  api: string;
   base_url: string;
   model: string;
   reasoning_effort: string;
@@ -516,7 +533,14 @@ export interface PublicSettings {
   language: string;
   /** Shown is the language picked for the app itself, "" for the system's. */
   shown: string;
-  llm: PublicLLM;
+  /**
+   * LLMs are the AI services, the default first; LLMUses the ones that
+   * notes, answers and insights have of their own, by use; LLMBackup
+   * whether the next is asked when one can't answer.
+   */
+  llms: PublicLLM[];
+  llm_uses: Record<string, string>;
+  llm_backup: boolean;
   asr: PublicASR;
   /** Keys are the saved keys by service, masked. */
   keys: Record<string, string>;
@@ -958,6 +982,11 @@ export const Library = {
   keepRecording: bind<[], LiveState>("Library.KeepRecording", () => []),
   /** Kinds are the kinds of recording, with how many recordings each has. */
   kinds: bind<[], KindInfo[]>("Library.Kinds", () => []),
+  /**
+   * LLMModels asks the AI service in the form for its models. BaseURL is the
+   * address that answered, which may be the one given with /v1 at its end.
+   */
+  llmModels: bind<[LLMInput], ModelsResult>("Library.LLMModels", (in_: LLMInput) => [in_]),
   /** ListModels asks a service for its models; without a key typed in, the saved one is used. */
   listModels: bind<[string, string, string], ModelsResult>("Library.ListModels", (provider: string, baseURL: string, key: string) => [provider, baseURL, key]),
   /** LiveState says how recording goes. */
@@ -1047,6 +1076,11 @@ export const Library = {
    * which the user picks; nothing when they cancel.
    */
   rememberVoiceFile: bind<[string], VoiceResult>("Library.RememberVoiceFile", (name: string) => [name]),
+  /**
+   * RemoveLLM removes an AI service with its key; what went to it goes to the
+   * default.
+   */
+  removeLLM: bind<[string], PublicSettings>("Library.RemoveLLM", (id: string) => [id]),
   /** RemoveSample takes a clip off its voiceprint; it returns the voiceprint's length. */
   removeSample: bind<[string], number>("Library.RemoveSample", (id: string) => [id]),
   /** Rename gives a recording its own title, which later notes keep. */
@@ -1082,9 +1116,9 @@ export const Library = {
    */
   saveASR: bind<[ASRInput], PublicSettings>("Library.SaveASR", (in_: ASRInput) => [in_]),
   /**
-   * SaveLLM saves which service writes notes and answers.
+   * SaveLLM adds an AI service, or changes the one with its ID.
    *
-   * The first one chosen writes the notes of what was transcribed without one.
+   * The first one writes the notes of what was transcribed without one.
    */
   saveLLM: bind<[LLMInput], PublicSettings>("Library.SaveLLM", (in_: LLMInput) => [in_]),
   /** SaveMarkdown asks where to save a recording as Markdown; "" when canceled. */
@@ -1113,6 +1147,13 @@ export const Library = {
   setKind: bind<[string, string], void>("Library.SetKind", (id: string, kind: string) => [id, kind]),
   /** SetKindLook gives a kind another icon or color. */
   setKindLook: bind<[string, string, string], void>("Library.SetKindLook", (id: string, icon: string, color: string) => [id, icon, color]),
+  /** SetLLMBackup says whether the next service is asked when one can't answer. */
+  setLLMBackup: bind<[boolean], PublicSettings>("Library.SetLLMBackup", (on: boolean) => [on]),
+  /**
+   * SetLLMUse gives a use ("notes", "ask" or "insight") a service of its own,
+   * or, with "", the default.
+   */
+  setLLMUse: bind<[string, string], PublicSettings>("Library.SetLLMUse", (use: string, id: string) => [use, id]),
   /**
    * SetLanguage has the app shown in one of its languages, or, with "", in the
    * system's. The page loads again.
@@ -1132,6 +1173,8 @@ export const Library = {
   setVocabNote: bind<[string, string], void>("Library.SetVocabNote", (word: string, note: string) => [word, note]),
   /** Settings are the current settings. */
   settings: bind<[], PublicSettings>("Library.Settings", () => []),
+  /** SortLLMs puts the AI services in order; the first is the default. */
+  sortLLMs: bind<[string[]], PublicSettings>("Library.SortLLMs", (ids: string[]) => [ids]),
   /**
    * Speakers are the voices of recordings with audio that speak 20 seconds or
    * more, the newest recording first and its most talkative voice first.

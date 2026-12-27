@@ -82,7 +82,7 @@ There is nothing else to install. A short guide walks through a sample recording
    | High accuracy (Qwen3-ASR 1.7B) | 2.2 GB | slightly fewer errors, more memory |
 
    The models that tell speakers apart and recognize them, about 50 MB, download when first needed. Models come from Hugging Face, or from the mirror hf-mirror.com when it can't be reached; the settings can fix either.
-2. **The AI service that writes the notes**: a local one (oMLX, Ollama, llama.cpp, LM Studio, Claude Code) or a cloud one (OpenAI, Claude, DeepSeek…, with its API key). Recording and transcribing work without one, and the missing notes are written once you pick it.
+2. **The AI service that writes the notes**: GPT, Claude, Gemini or DeepSeek (with an API key), one running on your computer (oMLX, Ollama, llama.cpp, LM Studio, Claude Code), or any service with an OpenAI or Anthropic compatible API. You can set up several, give notes, questions and insights one each, and let the next take over when one is unavailable (off by default). Recording and transcribing work without one, and the missing notes are written once you pick it.
 
 m4a, mp3, wav, aac, flac, aiff, mp4 and mov are decoded by macOS. Formats it can't read, such as mkv, webm and wma, need ffmpeg (`brew install ffmpeg`).
 
@@ -153,8 +153,8 @@ Agents without MCP can read [`skills/actaviva/SKILL.md`](skills/actaviva/SKILL.m
 The library is in `~/Library/Application Support/ActaViva` (`ACTAVIVA_HOME` moves it): a SQLite database, `settings.json` (readable only by you), the recordings and the voiceprints' clips.
 
 - Transcription runs on your Mac by default, in your oMLX or in the app: the audio stays there. Before a service in the cloud or on another computer gets it, the settings say who, and that they can read it.
-- Notes and answers send only text (transcripts and notes), to the one service you picked, which the settings explain in the same way. Programs on your Mac that pass it on to the cloud, such as magpie and Claude Code, count as uploading.
-- Each service's key is kept only in `settings.json` and sent only to that service; the interface only ever shows it masked.
+- Notes and answers send only text (transcripts and notes), to the service you picked for them, which the settings explain in the same way. Another gets them only if you turn on Automatic fallback. Programs on your Mac that pass it on to the cloud, such as magpie and Claude Code, count as uploading.
+- Each service's key is kept only in `settings.json` and sent only to the address it was saved with; the interface only ever shows it masked.
 - Before remembering a new person's voice, the app asks you to confirm that they agreed.
 
 ## Build from source

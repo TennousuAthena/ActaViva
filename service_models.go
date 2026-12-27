@@ -8,6 +8,7 @@ package main
 import (
 	"actaviva/internal/i18n"
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,14 +19,17 @@ import (
 	"actaviva/modules/speech"
 )
 
-// LLMInput is a change to the AI settings; an empty key keeps the saved one.
+// LLMInput is an AI service in the form: a new one, or a change to the one
+// with its ID. An empty key keeps the saved one, as long as the address does.
 type LLMInput struct {
+	ID              string `json:"id"`
 	Provider        string `json:"provider"`
+	Name            string `json:"name"`
+	API             string `json:"api"`
 	BaseURL         string `json:"base_url"`
 	Model           string `json:"model"`
 	ReasoningEffort string `json:"reasoning_effort"`
 	APIKey          string `json:"api_key"`
-	ClearKey        bool   `json:"clear_key"`
 }
 
 // ASRInput is a change to the transcription settings; an empty key keeps the saved one.
@@ -53,33 +57,33 @@ func keyFor(s *core.Settings, provider, typed string, clear bool) string {
 
 // remember keeps a key saved before keys were kept by service.
 func remember(s *core.Settings) {
-	if p := core.LLMProvider(s.LLM); s.LLM.APIKey != "" && s.Keys[p] == "" {
-		s.Keys[p] = s.LLM.APIKey
+	for _, v := range s.LLMs {
+		if v.Provider != "custom" && v.APIKey != "" && s.Keys[v.Provider] == "" {
+			s.Keys[v.Provider] = v.APIKey
+		}
 	}
 	if s.ASR.APIKey != "" && s.Keys[s.ASR.Provider] == "" {
 		s.Keys[s.ASR.Provider] = s.ASR.APIKey
 	}
 }
 
-func applyLLM(s *core.Settings, in LLMInput) {
+// serviceOf is the service in the form, with the key it is used with.
+func serviceOf(s *core.Settings, in LLMInput) core.LLMService {
 	remember(s)
 	p := core.ProviderOf(in.Provider)
-	l := &s.LLM
-	l.Provider, l.Backend = p.ID, p.API
-	l.BaseURL = strings.TrimSpace(in.BaseURL)
-	if l.BaseURL == "" {
-		l.BaseURL = p.BaseURL
+	v := core.LLMService{ID: in.ID, Provider: p.ID, Name: strings.TrimSpace(in.Name), BaseURL: core.FixBase(in.BaseURL),
+		Model: strings.TrimSpace(in.Model), ReasoningEffort: in.ReasoningEffort}
+	if p.Where == "custom" && in.API == "anthropic" {
+		v.API = "anthropic"
 	}
-	l.Model = strings.TrimSpace(in.Model)
-	l.ReasoningEffort = in.ReasoningEffort
-	if p.API == "claude-cli" {
-		l.ClaudeModel = l.Model
-		if l.ClaudeModel == "" {
-			l.ClaudeModel = "sonnet"
-		}
+	if v.BaseURL == "" {
+		v.BaseURL = p.BaseURL
 	}
-	l.APIKey = keyFor(s, p.ID, in.APIKey, in.ClearKey)
-	l.UseOMLXKey = p.ID == "omlx" && l.APIKey == ""
+	v.APIKey = strings.TrimSpace(in.APIKey)
+	if v.APIKey == "" || strings.HasPrefix(v.APIKey, "•") {
+		v.APIKey = s.KeyFor(v)
+	}
+	return v
 }
 
 func applyASR(s *core.Settings, in ASRInput) {
@@ -98,16 +102,76 @@ func applyASR(s *core.Settings, in ASRInput) {
 	a.APIKey = keyFor(s, p.ID, in.APIKey, in.ClearKey)
 }
 
-// SaveLLM saves which service writes notes and answers.
+// SaveLLM adds an AI service, or changes the one with its ID.
 //
-// The first one chosen writes the notes of what was transcribed without one.
+// The first one writes the notes of what was transcribed without one.
 func (Library) SaveLLM(in LLMInput) (PublicSettings, error) {
-	had := core.LLMConfigured(core.LoadSettings().LLM)
-	s, err := core.UpdateSettings(func(s *core.Settings) { applyLLM(s, in) })
-	if err != nil {
+	return changeLLMs(func(s *core.Settings) error {
+		v := serviceOf(s, in)
+		if v.ID == "" {
+			v.ID = core.NewServiceID()
+		}
+		if v.Provider != "custom" && v.APIKey != "" && in.APIKey != "" {
+			s.Keys[v.Provider] = v.APIKey // transcription may use it too
+		}
+		s.PutService(v)
+		return nil
+	})
+}
+
+// RemoveLLM removes an AI service with its key; what went to it goes to the
+// default.
+func (Library) RemoveLLM(id string) (PublicSettings, error) {
+	return changeLLMs(func(s *core.Settings) error {
+		if !s.DropService(id) {
+			return errNoService
+		}
+		return nil
+	})
+}
+
+// SortLLMs puts the AI services in order; the first is the default.
+func (Library) SortLLMs(ids []string) (PublicSettings, error) {
+	return changeLLMs(func(s *core.Settings) error { s.SortServices(ids); return nil })
+}
+
+// SetLLMUse gives a use ("notes", "ask" or "insight") a service of its own,
+// or, with "", the default.
+func (Library) SetLLMUse(use, id string) (PublicSettings, error) {
+	return changeLLMs(func(s *core.Settings) error {
+		if !slices.Contains(core.LLMUses, use) {
+			return i18n.Error("未知的用途")
+		}
+		if id == "" {
+			delete(s.LLMUses, use)
+			return nil
+		}
+		if !slices.ContainsFunc(s.LLMs, func(v core.LLMService) bool { return v.ID == id }) {
+			return errNoService
+		}
+		s.LLMUses[use] = id
+		return nil
+	})
+}
+
+// SetLLMBackup says whether the next service is asked when one can't answer.
+func (Library) SetLLMBackup(on bool) (PublicSettings, error) {
+	return changeLLMs(func(s *core.Settings) error { s.LLMBackup = on; return nil })
+}
+
+var errNoService = i18n.Error("大模型服务不存在")
+
+// changeLLMs saves a change to the AI services.
+func changeLLMs(fn func(*core.Settings) error) (PublicSettings, error) {
+	had := core.RouteFor(core.UseNotes).Ready()
+	var failed error
+	if _, err := core.UpdateSettings(func(s *core.Settings) { failed = fn(s) }); err != nil {
 		return PublicSettings{}, err
 	}
-	if !had && core.LLMConfigured(s.LLM) {
+	if failed != nil {
+		return PublicSettings{}, failed
+	}
+	if !had && core.RouteFor(core.UseNotes).Ready() {
 		core.WriteMissingNotes()
 	}
 	return publicSettings(), nil
@@ -138,8 +202,7 @@ func tenths(s float64) float64 { return float64(int(s*10+0.5)) / 10 }
 // TestLLM tries the AI settings in the form without saving them.
 func (Library) TestLLM(ctx context.Context, in LLMInput) TestResult {
 	s := core.LoadSettings()
-	applyLLM(&s, in)
-	secs, reply, err := core.TestLLM(ctx, s.LLM)
+	secs, reply, err := core.TestLLM(ctx, s.With(serviceOf(&s, in)))
 	if err != nil {
 		return TestResult{Error: err.Error()}
 	}
@@ -202,6 +265,8 @@ func (Library) DetectServices(ctx context.Context) []core.Found {
 type ModelsResult struct {
 	core.ModelList
 	Error string `json:"error"`
+	// BaseURL is the address that answered, for a service of the user's own.
+	BaseURL string `json:"base_url"`
 }
 
 // ListModels asks a service for its models; without a key typed in, the saved one is used.
@@ -222,10 +287,25 @@ func (Library) ListModels(ctx context.Context, provider, baseURL, key string) Mo
 	return out
 }
 
+// LLMModels asks the AI service in the form for its models. BaseURL is the
+// address that answered, which may be the one given with /v1 at its end.
+func (Library) LLMModels(ctx context.Context, in LLMInput) ModelsResult {
+	s := core.LoadSettings()
+	v := serviceOf(&s, in)
+	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	list, base, err := core.FindModels(cctx, v.Service(), v.BaseURL, v.APIKey)
+	out := ModelsResult{ModelList: list, BaseURL: base}
+	if err != nil {
+		out.Error = err.Error()
+	}
+	return out
+}
+
 // ReachOf says where what a service gets goes, with the address and model
 // in the form.
 func (Library) ReachOf(provider, baseURL, model string) core.Reach {
-	return core.ReachOf(core.ProviderOf(provider), baseURL, model)
+	return core.ReachOf(core.ProviderOf(provider), core.FixBase(baseURL), model)
 }
 
 // GuessKey names the services a pasted key may belong to.

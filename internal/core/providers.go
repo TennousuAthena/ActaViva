@@ -38,8 +38,16 @@ type Provider struct {
 	// Relay is one on this computer that hands what it gets to others: a
 	// gateway, or a command of a cloud service.
 	Relay bool `json:"relay,omitempty"`
-	Chat  bool `json:"chat"`
-	ASR   bool `json:"asr"`
+	// Main is one of the four the settings offer for notes and answers; any
+	// other is set up as a custom one. The rest stay here for settings that
+	// have them, for transcription, and to tell whose an address is.
+	Main bool `json:"main,omitempty"`
+	// ChatName is what its models are called, where that isn't the
+	// company's name; Maker is the company.
+	ChatName string `json:"chat_name,omitempty"`
+	Maker    string `json:"maker,omitempty"`
+	Chat     bool   `json:"chat"`
+	ASR      bool   `json:"asr"`
 	// Models and ASRModels are offered while the service's own list isn't in.
 	Models    []string `json:"models,omitempty"`
 	ASRModels []string `json:"asr_models,omitempty"`
@@ -70,20 +78,22 @@ var providers = []Provider{
 		ASRModels: []string{"whisper-1"}, asrPath: "/inference"},
 	{ID: "claude-cli", Name: "Claude Code", Where: "cli", API: "claude-cli", Relay: true, Chat: true, Models: []string{"sonnet", "opus", "haiku"}},
 
-	{ID: "openai", Name: "OpenAI", Where: "cloud", API: "openai", BaseURL: "https://api.openai.com/v1",
+	{ID: "openai", Name: "OpenAI", Where: "cloud", API: "openai", BaseURL: "https://api.openai.com/v1", Main: true, ChatName: "GPT", Maker: "OpenAI",
 		KeyURL: "https://platform.openai.com/api-keys", NeedKey: true, Chat: true, ASR: true,
+		Models:    []string{"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"},
 		ASRModels: []string{"gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"},
 		key:       keyRe(`^sk-(proj|svcacct|admin)-|^sk-.*T3BlbkFJ`), hosts: []string{"api.openai.com"}},
-	{ID: "anthropic", Name: "Claude", Where: "cloud", API: "anthropic", BaseURL: "https://api.anthropic.com/v1",
+	{ID: "anthropic", Name: "Claude", Where: "cloud", API: "anthropic", BaseURL: "https://api.anthropic.com/v1", Main: true, Maker: "Anthropic",
 		KeyURL: "https://console.anthropic.com/settings/keys", NeedKey: true, Chat: true,
-		Models: []string{"claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"},
+		Models: []string{"claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2"},
 		key:    keyRe(`^sk-ant-`), hosts: []string{"api.anthropic.com"}},
-	{ID: "gemini", Name: "Gemini", Where: "cloud", API: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+	{ID: "gemini", Name: "Gemini", Where: "cloud", API: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Main: true, Maker: "Google",
 		KeyURL: "https://aistudio.google.com/apikey", NeedKey: true, Chat: true,
-		key: keyRe(`^AIza[0-9A-Za-z_-]{30,}$`), hosts: []string{"generativelanguage.googleapis.com"}},
-	{ID: "deepseek", Name: "DeepSeek", Where: "cloud", API: "openai", BaseURL: "https://api.deepseek.com/v1",
+		Models: []string{"gemini-3.8-flash", "gemini-4-carbon", "gemini-4-neon", "gemini-helium"},
+		key:    keyRe(`^AIza[0-9A-Za-z_-]{30,}$`), hosts: []string{"generativelanguage.googleapis.com"}},
+	{ID: "deepseek", Name: "DeepSeek", Where: "cloud", API: "openai", BaseURL: "https://api.deepseek.com", Main: true, Maker: "DeepSeek",
 		KeyURL: "https://platform.deepseek.com/api_keys", NeedKey: true, Chat: true,
-		Models: []string{"deepseek-chat", "deepseek-reasoner"},
+		Models: []string{"deepseek-flash", "deepseek-v4-pro"},
 		key:    keyRe(`^sk-[0-9a-f]{32}$`), hosts: []string{"api.deepseek.com"}},
 	{ID: "qwen", Name: "通义千问", Where: "cloud", API: "openai", BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
 		KeyURL: "https://bailian.console.aliyun.com/?tab=model#/api-key", NeedKey: true, Chat: true,
@@ -132,6 +142,14 @@ func Providers() []Provider {
 		out[i].Name = tr(out[i].Name)
 	}
 	return out
+}
+
+// ChatTitle is what a service is called where it writes text.
+func (p Provider) ChatTitle() string {
+	if p.ChatName != "" {
+		return p.ChatName
+	}
+	return p.Name
 }
 
 // ProviderOf finds a service by its id; unknown ids are the custom one.
@@ -251,6 +269,7 @@ var _, sharedNet, _ = net.ParseCIDR("100.64.0.0/10")
 type ModelInfo struct {
 	ID    string `json:"id"`
 	Label string `json:"label,omitempty"`
+	made  int64  // when it came out, where the service says
 }
 
 // ModelList splits a service's models into those that chat and those that transcribe.
@@ -284,10 +303,17 @@ func sortModels(ms []ModelInfo, first []string) []ModelInfo {
 		if a != 0 {
 			return false
 		}
+		if ms[i].made != ms[j].made {
+			return ms[i].made > ms[j].made
+		}
 		return ms[i].ID < ms[j].ID
 	})
 	return ms
 }
+
+// oldRe are what OpenAI lists besides its models: dated copies of them, and
+// ones that only finish a text or don't take a chat.
+var oldRe = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$|-\d{4}$|^(babbage|davinci|gpt-3)|instruct|-search|-pro$|codex|deep-research`)
 
 func suggested(ids []string) []ModelInfo {
 	out := []ModelInfo{}
@@ -302,7 +328,8 @@ func classify(p Provider, data []map[string]any) ModelList {
 	out := ModelList{Chat: []ModelInfo{}, ASR: []ModelInfo{}}
 	for _, m := range data {
 		id, _ := m["id"].(string)
-		if id == "" {
+		id = strings.TrimPrefix(id, "models/") // as Gemini lists its own
+		if id == "" || p.ID == "openai" && oldRe.MatchString(id) {
 			continue
 		}
 		label := ""
@@ -313,6 +340,9 @@ func classify(p Provider, data []map[string]any) ModelList {
 			}
 		}
 		info := ModelInfo{ID: id, Label: label}
+		if made, ok := m["created"].(float64); ok && p.Main {
+			info.made = int64(made)
+		}
 		kind, _ := m["model_type"].(string) // oMLX says what each model is
 		switch {
 		case kind == "audio_stt" || asrModelRe.MatchString(id):
@@ -393,7 +423,11 @@ func ListModels(ctx context.Context, p Provider, base, key string) (ModelList, e
 	var data struct {
 		Data []map[string]any `json:"data"`
 	}
-	if err := getJSON(ctx, p, strings.TrimRight(base, "/")+"/models", key, &data); err != nil {
+	base = strings.TrimRight(base, "/")
+	if p.API == "anthropic" {
+		base = anthropicBase(base)
+	}
+	if err := getJSON(ctx, p, base+"/models", key, &data); err != nil {
 		return fallback, err
 	}
 	got := classify(p, data.Data)
@@ -404,6 +438,35 @@ func ListModels(ctx context.Context, p Provider, base, key string) (ModelList, e
 		got.ASR = fallback.ASR
 	}
 	return got, nil
+}
+
+// endpointRe is what people paste along with an address: the call itself.
+var endpointRe = regexp.MustCompile(`(/chat/completions|/messages|/models|/responses)/?$`)
+
+// FixBase is an address as requests go to it: without the call at its end,
+// and with http where the scheme is missing for this computer, else https.
+func FixBase(raw string) string {
+	raw = strings.TrimRight(endpointRe.ReplaceAllString(strings.TrimSpace(raw), ""), "/")
+	if raw != "" && !strings.Contains(raw, "://") {
+		if IsLocalURL("http://" + raw) {
+			return "http://" + raw
+		}
+		return "https://" + raw
+	}
+	return raw
+}
+
+// FindModels lists the models of a service the user gave the address of, and
+// the address that worked: many are given without the /v1 they need.
+func FindModels(ctx context.Context, p Provider, base, key string) (ModelList, string, error) {
+	base = FixBase(base)
+	list, err := ListModels(ctx, p, base, key)
+	if err != nil && p.Where == "custom" && p.API == "openai" && base != "" && !versioned.MatchString(base) {
+		if again, err2 := ListModels(ctx, p, base+"/v1", key); err2 == nil {
+			return again, base + "/v1", nil
+		}
+	}
+	return list, base, err
 }
 
 // MARK: - Finding the services on this Mac

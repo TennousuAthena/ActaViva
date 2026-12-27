@@ -587,7 +587,7 @@ func ApplyNotes(id string, n *Notes) error {
 }
 
 func stageNotes(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
-	if !LLMConfigured(LoadSettings().LLM) {
+	if !RouteFor(UseNotes).Ready() {
 		_ = UpdateRec(rec.ID, F{"notes_status": "none"})
 		return "skipped", nil
 	}

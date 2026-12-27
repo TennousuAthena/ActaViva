@@ -384,6 +384,11 @@ func catalog(exclude string) (string, map[string]*Recording) {
 
 // Recall asks the model which recordings match a description.
 func Recall(ctx context.Context, query, exclude string, limit int) (FindResult, error) {
+	return recall(ctx, RouteFor(UseAsk), query, exclude, limit)
+}
+
+// recall is Recall by the service of the work it is part of.
+func recall(ctx context.Context, route *Route, query, exclude string, limit int) (FindResult, error) {
 	res := FindResult{Recordings: []Recalled{}, Keywords: []string{}}
 	text, aliases := catalog(exclude)
 	if len(aliases) == 0 {
@@ -391,11 +396,11 @@ func Recall(ctx context.Context, query, exclude string, limit int) (FindResult, 
 	}
 	system := fmt.Sprintf("You help the user find recordings in their personal library from a vague description: the people, "+
 		"the event, what was concluded, roughly when. Today is %s. %s.\n\nLibrary catalog (newest first):\n%s\n\n"+
-		`Return JSON only: {"recordings": [{"id": "R3", "why": "one short line in Chinese"}], "keywords": ["..."]}`+"\n"+
+		`Return JSON only: {"recordings": [{"id": "R3", "why": "one short line in `+writeIn()+`"}], "keywords": ["..."]}`+"\n"+
 		"- recordings: the ones that match, best first, at most %d; [] when none really matches.\n"+
 		"- keywords: 2-6 short words or names likely said in the transcripts (synonyms included) "+
 		"to find the exact moments.\n"+SystemTail, today(), OwnerLine(owner()), text, limit)
-	data, err := ChatJSON(ctx, LoadSettings().LLM, system, "The user is looking for: "+query, ChatOptions{Effort: "low", MaxTokens: 3000})
+	data, err := ChatJSON(ctx, route, system, "The user is looking for: "+query, ChatOptions{Effort: "low", MaxTokens: 3000})
 	if err != nil {
 		return res, err
 	}
@@ -497,13 +502,13 @@ func AskRecording(ctx context.Context, id, question string, history []Turn) (Ans
 		"line ids in square brackets, like [L12] or [L12-L14].\n\nRecording: %s\n"+
 		"%s. Speakers are told apart by voice and may be wrong.\n\n%s\n\nTranscript (id, mm:ss, speaker, text):\n%s\n\n%s",
 		writeIn(), head(rec), OwnerLine(owner()), notesText(rec, true), transcriptText(rec, lines, ""), SystemTail)
-	ls := LoadSettings().LLM
-	answer, err := Chat(ctx, ls, system, withHistory(question, history), ChatOptions{MaxTokens: 4000, Effort: "low"})
+	route := RouteFor(UseAsk)
+	answer, err := Chat(ctx, route, system, withHistory(question, history), ChatOptions{MaxTokens: 4000, Effort: "low"})
 	if err != nil {
 		return Answer{}, err
 	}
 	text, refs := Cite(answer, nil, func(string) []Line { return lines })
-	return Answer{Answer: text, Refs: refs, Recordings: []Recalled{}, Keywords: []string{}, Model: LLMLabel(ls)}, nil
+	return Answer{Answer: text, Refs: refs, Recordings: []Recalled{}, Keywords: []string{}, Model: route.Label()}, nil
 }
 
 // AskLibrary answers from the recordings Recall picks.
@@ -512,7 +517,8 @@ func AskLibrary(ctx context.Context, question string, history []Turn) (Answer, e
 	if len(history) > 0 {
 		q = withHistory(question, history)
 	}
-	r, err := Recall(ctx, q, "", 6)
+	route := RouteFor(UseAsk)
+	r, err := recall(ctx, route, q, "", 6)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -582,20 +588,19 @@ func AskLibrary(ctx context.Context, question string, history []Turn) (Answer, e
 		}
 		parts = append(parts, fmt.Sprintf("## %s | %s\nPeople: %s\n%s\n\nTranscript:\n%s", a, head(rec), who, notesText(rec, true), body))
 	}
-	ls := LoadSettings().LLM
 	if len(parts) == 0 {
-		return Answer{Answer: tr("录音库中未找到与此问题相关的录音。"), Refs: map[string]Ref{}, Recordings: []Recalled{}, Keywords: r.Keywords, Model: LLMLabel(ls)}, nil
+		return Answer{Answer: tr("录音库中未找到与此问题相关的录音。"), Refs: map[string]Ref{}, Recordings: []Recalled{}, Keywords: r.Keywords, Model: route.Label()}, nil
 	}
 	system := fmt.Sprintf("You answer the user's questions from their own recordings. Today is %s. %s. "+
 		"Answer in %s, concisely, in Markdown. Use only the material below; when it doesn't say, "+
 		"say so. After each claim cite the recording and line ids in square brackets, like [R1 L12] or "+
 		"[R2 L3-L5]; cite a recording as a whole like [R1].\n\n%s\n\n%s", today(), OwnerLine(o), writeIn(), strings.Join(parts, "\n\n"), SystemTail)
-	answer, err := Chat(ctx, ls, system, withHistory(question, history), ChatOptions{MaxTokens: 5000, Effort: "low"})
+	answer, err := Chat(ctx, route, system, withHistory(question, history), ChatOptions{MaxTokens: 5000, Effort: "low"})
 	if err != nil {
 		return Answer{}, err
 	}
 	text, refs := Cite(answer, aliases, linesOf)
-	return Answer{Answer: text, Refs: refs, Recordings: picked, Keywords: r.Keywords, Model: LLMLabel(ls)}, nil
+	return Answer{Answer: text, Refs: refs, Recordings: picked, Keywords: r.Keywords, Model: route.Label()}, nil
 }
 
 // MARK: - Insights
@@ -668,10 +673,11 @@ func MakeInsight(ctx context.Context, id, kind string) (Insight, error) {
 			rule = polishRules["default"]
 		}
 	}
+	route := RouteFor(UseInsight)
 	aliases := map[string]*Recording{}
 	related := ""
 	if kind == "sprout" {
-		r, err := Recall(ctx, "Other recordings related to this one: "+rec.Title+". "+rec.Summary, id, 5)
+		r, err := recall(ctx, route, "Other recordings related to this one: "+rec.Title+". "+rec.Summary, id, 5)
 		if err != nil {
 			return Insight{}, err
 		}
@@ -707,8 +713,7 @@ func MakeInsight(ctx context.Context, id, kind string) (Insight, error) {
 	} else {
 		instruction += "."
 	}
-	ls := LoadSettings().LLM
-	content, err := Chat(ctx, ls, system, instruction, ChatOptions{MaxTokens: 6000, Effort: "high"})
+	content, err := Chat(ctx, route, system, instruction, ChatOptions{MaxTokens: 6000, Effort: "high"})
 	if err != nil {
 		return Insight{}, err
 	}
@@ -729,12 +734,12 @@ func MakeInsight(ctx context.Context, id, kind string) (Insight, error) {
 	raw, _ := json.Marshal(refs)
 	now := NowISO()
 	res, err := DB.X("INSERT INTO insights(rec_id, kind, content, refs, model, created_at) VALUES(?,?,?,?,?,?)",
-		id, kind, text, string(raw), LLMLabel(ls), now)
+		id, kind, text, string(raw), route.Label(), now)
 	if err != nil {
 		return Insight{}, err
 	}
 	changed(id)
-	return Insight{ID: res.LastInsertID, RecID: id, Kind: kind, Content: text, Refs: refs, Model: LLMLabel(ls), CreatedAt: now}, nil
+	return Insight{ID: res.LastInsertID, RecID: id, Kind: kind, Content: text, Refs: refs, Model: route.Label(), CreatedAt: now}, nil
 }
 
 // InsightsOf are a recording's saved insights, newest first.

@@ -60,8 +60,7 @@ var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
 // LLMConfigured tells whether notes and answers can be written.
 func LLMConfigured(s LLMSettings) bool {
 	if s.Backend == "claude-cli" {
-		_, err := exec.LookPath("claude")
-		return err == nil
+		return hasClaude()
 	}
 	if s.Backend == "anthropic" && s.APIKey == "" {
 		return false
@@ -115,39 +114,17 @@ type ChatOptions struct {
 	Timeout   time.Duration
 }
 
-type onceKey struct{}
+// roomToThink is what the four presets' models may think on top of their
+// answer: their limit counts both.
+const roomToThink = 8000
 
-// once has a request go out one time, without trying again: someone is
-// waiting for a test's answer.
-func once(ctx context.Context) context.Context { return context.WithValue(ctx, onceKey{}, true) }
-
-func tries(ctx context.Context) int {
-	if ctx.Value(onceKey{}) != nil {
-		return 1
-	}
-	return 3
-}
-
-// waitRetry waits before the next try, if there is one, longer each time.
-func waitRetry(ctx context.Context, attempt int, step time.Duration) {
-	if attempt+1 < tries(ctx) {
-		sleepCtx(ctx, time.Duration(attempt+1)*step)
-	}
-}
-
-// Chat asks the configured AI service; system carries the material, user the instruction.
-func Chat(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (string, error) {
-	if !LLMConfigured(s) {
-		return "", ErrNoLLM
-	}
-	select {
-	case llmGate <- struct{}{}:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	defer func() { <-llmGate }()
+// chatWith asks one service.
+func chatWith(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (string, error) {
 	if o.MaxTokens == 0 {
 		o.MaxTokens = 8000
+	}
+	if ProviderOf(s.Provider).Main {
+		o.MaxTokens += roomToThink
 	}
 	if o.Timeout == 0 {
 		o.Timeout = time.Duration(s.Timeout) * time.Second
@@ -170,6 +147,12 @@ var optional = []string{"response_format", "reasoning_effort", "chat_template_kw
 // dropRefused removes the optional field a 400 names, or all of them when it
 // names none. It tells whether anything is left to try.
 func dropRefused(body map[string]any, reply string) bool {
+	// A gateway to OpenAI's models may want the newer name.
+	if n, ok := body["max_tokens"]; ok && strings.Contains(reply, "max_completion_tokens") {
+		delete(body, "max_tokens")
+		body["max_completion_tokens"] = n
+		return true
+	}
 	for _, k := range optional {
 		if _, ok := body[k]; ok && strings.Contains(reply, k) {
 			delete(body, k)
@@ -186,11 +169,20 @@ func dropRefused(body map[string]any, reply string) bool {
 	return dropped
 }
 
+// limitField is what the most a model may write is called. OpenAI's own
+// models take only the newer name; other services may not know it.
+func limitField(s LLMSettings) string {
+	if hostOf(s.BaseURL) == "api.openai.com" {
+		return "max_completion_tokens"
+	}
+	return "max_tokens"
+}
+
 func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (string, error) {
 	body := map[string]any{
-		"model":      s.Model,
-		"messages":   []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
-		"max_tokens": o.MaxTokens,
+		"model":       s.Model,
+		"messages":    []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
+		limitField(s): o.MaxTokens,
 	}
 	if o.JSON && s.JSONMode {
 		body["response_format"] = map[string]string{"type": "json_object"}
@@ -283,6 +275,18 @@ func textOf(raw json.RawMessage) string {
 	return ""
 }
 
+var versioned = regexp.MustCompile(`/v\d+\w*$`)
+
+// anthropicBase is the address up to the version. Services that speak
+// Anthropic's way are given without it (https://api.deepseek.com/anthropic).
+func anthropicBase(base string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if !versioned.MatchString(base) {
+		base += "/v1"
+	}
+	return base
+}
+
 // chatAnthropic asks Claude through Anthropic's Messages API.
 func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (string, error) {
 	body := map[string]any{
@@ -290,7 +294,7 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 		"messages": []map[string]string{{"role": "user", "content": user}},
 	}
 	raw, _ := json.Marshal(body)
-	url := strings.TrimRight(s.BaseURL, "/") + "/messages"
+	url := anthropicBase(s.BaseURL) + "/messages"
 	var last error
 	for attempt := 0; attempt < tries(ctx); attempt++ {
 		cctx, cancel := context.WithTimeout(ctx, o.Timeout)
@@ -411,10 +415,10 @@ func ParseJSONObject(raw string) map[string]any {
 }
 
 // ChatJSON asks for a JSON object and retries when the reply isn't one.
-func ChatJSON(ctx context.Context, s LLMSettings, system, user string, o ChatOptions) (map[string]any, error) {
+func ChatJSON(ctx context.Context, r *Route, system, user string, o ChatOptions) (map[string]any, error) {
 	o.JSON = true
 	for i := 0; i < 2; i++ {
-		raw, err := Chat(ctx, s, system, user, o)
+		raw, err := Chat(ctx, r, system, user, o)
 		if err != nil {
 			return nil, err
 		}
@@ -427,8 +431,12 @@ func ChatJSON(ctx context.Context, s LLMSettings, system, user string, o ChatOpt
 
 // TestLLM checks that the service answers.
 func TestLLM(ctx context.Context, s LLMSettings) (float64, string, error) {
+	if !LLMConfigured(s) {
+		return 0, "", ErrNoLLM
+	}
 	start := time.Now()
-	out, err := Chat(once(ctx), s, "Reply with exactly: OK", "ping", ChatOptions{MaxTokens: 50, Effort: "low", Timeout: 60 * time.Second})
+	// Room enough for a model that thinks first.
+	out, err := Chat(once(ctx), RouteTo(s), "Reply with exactly: OK", "ping", ChatOptions{MaxTokens: 1000, Effort: "low", Timeout: 60 * time.Second})
 	if err != nil {
 		return 0, "", err
 	}

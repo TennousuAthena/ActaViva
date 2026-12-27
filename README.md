@@ -62,7 +62,8 @@
 | 头像 | 插画（Notion 式，「我」默认用它）、简笔、首字、照片四种，底色和五官可以逐项换。播放录音时，说话的人的头像跟着声音动嘴 |
 | 词表 | 一个正确写法加几个误识写法，生成纪要时交给模型，新录音的原文先按词表自动更正；更正文字时自动加入；支持粘贴导入、一次更正整个录音库 |
 | 类型和标签 | 内置会议、课堂、速记、通话、访谈、视频/播客、其他，每个类型一个图标一种颜色，可以新增（选择纪要格式，再写一句要求）、改名、排序；录音还能打标签，列表按类型、标签、人筛选 |
-| 模型 | 转写和大模型都能换。本机：oMLX、内置、whisper.cpp（转写），magpie、oMLX、Ollama、llama.cpp、LM Studio、Claude Code（大模型）；云端：OpenAI、Groq、硅基流动、Mistral（转写），OpenAI、Claude、Gemini、DeepSeek、通义千问、豆包、智谱、Kimi、MiniMax、硅基流动、腾讯混元、OpenRouter、Groq、xAI、Mistral（大模型）；也能填自定义的 OpenAI 兼容地址。选服务时自动扫描本机在运行的；云端的填好 API Key 就列出模型，测试通过后直接换上 |
+| 转写服务 | 本机：oMLX、内置、whisper.cpp；云端：OpenAI、Groq、硅基流动、Mistral；也能填自定义的 OpenAI 兼容地址 |
+| 大模型 | 可以同时配多个：GPT、Claude、Gemini、DeepSeek 填好 API Key 就列出模型；其他服务用自定义添加（OpenAI 或 Anthropic 兼容接口，数量不限）；本机在运行的（oMLX、Ollama、llama.cpp、LM Studio、magpie、Claude Code）自动列出来。纪要、问答、洞察可以各用一个；打开「自动切换」后，一个不可用时换下一个 |
 | 新手引导 | 新录音库里有一条示例录音，声音由你的 Mac 当场念出来；几步看完录音页、待办和录音，再选好转写和大模型。「帮助 › 新手引导」能再看 |
 | 系统 | 写完纪要发通知；Dock 图标上显示处理中的数量；关掉窗口后队列在后台继续；可以设成登录时打开 |
 | 链接 | `actaviva://r/<id>?t=<秒>` 打开某条录音的某一秒；导出的 Markdown 里就是这种链接，在 Obsidian 里点就能听 |
@@ -106,7 +107,7 @@
    | 高精度（Qwen3-ASR 1.7B） | 2.2 GB | 错字略少，占更多内存 |
 
    区分说话人和认人的模型共约 50 MB，第一次用到时自动下载。模型从 Hugging Face 下载，连不上时自动换国内镜像 hf-mirror.com，也可以在设置里固定用哪个。
-2. **写纪要的大模型**：本机的（oMLX、Ollama、llama.cpp、LM Studio、Claude Code）或者云端的（OpenAI、Claude、DeepSeek……，填上 API Key）。没选也能录音和转写，选好后会自动补写纪要。
+2. **写纪要的大模型**：GPT、Claude、Gemini 或 DeepSeek（填上 API Key），本机在运行的（oMLX、Ollama、llama.cpp、LM Studio、Claude Code），或者任何兼容 OpenAI、Anthropic 接口的服务。可以配多个。没选也能录音和转写，选好后会自动补写纪要。
 
 m4a、mp3、wav、aac、flac、aiff、mp4、mov 由系统解码，直接能导入。mkv、webm、wma 这类系统读不了的格式要先装 ffmpeg（`brew install ffmpeg`）。
 
@@ -198,8 +199,8 @@ actaviva mcp                               # stdio MCP 服务
 ```
 
 - 转写默认在本机（你的 oMLX，或者应用内置的），音频不离开这台 Mac；换成云端或别的电脑上的服务时，设置里会先写明录音会上传给谁、谁能读取。
-- 写纪要和问答只把文字（原文和纪要）发给你在设置里选的那一家；选之前同样会说明。magpie、Claude Code 这类装在本机、但会转发到云端的服务，也按上传来说明。
-- 每家的 key 只存在 `settings.json`，只发给对应的那一家；页面上只显示遮住的样子。
+- 写纪要和问答只把文字（原文和纪要）发给你在设置里给它选的那个服务；添加之前同样会说明。只有打开「自动切换」，才会在它不可用时发给下一个。magpie、Claude Code 这类装在本机、但会转发到云端的服务，也按上传来说明。
+- 每个服务的 key 只存在 `settings.json`，只发给对应的地址，改了地址要重新填；页面上只显示遮住的样子。
 - 给 Agent 的网络接口默认只监听 127.0.0.1，每次请求都要密钥，不接受网页发来的请求；在「设置 › Agent」里可以关掉。
 - 播放器的音频由一个只监听 127.0.0.1、路径里带随机口令的小服务器提供。
 

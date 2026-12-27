@@ -619,6 +619,25 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .using > .grow > .dim { display: block; }
 .using > .icon:last-child { color: var(--ink-2); }
 .using-more { margin-top: 16px; }
+/* The AI services, one row each, with a menu of its own. */
+.llms { display: flex; flex-direction: column; gap: 8px; }
+.llm { display: flex; align-items: center; padding-right: 12px; border-radius: 16px; background: var(--fill); transition: background .12s; }
+.llm:hover { background: var(--fill-2); }
+.llm > .using { flex: 1; min-width: 0; background: none; }
+.using b > .trim { min-width: 0; }
+.llm > .using > .grow > b { display: flex; align-items: center; gap: 8px; }
+.llm-first { flex: none; padding: 0 8px; border-radius: 8px; background: var(--fill-2); color: var(--ink-2); font: 500 12px/20px var(--font); }
+.llm:hover .llm-first { background: var(--bg); }
+.llm .where { max-width: 60%; }
+.where > .icon { flex: none; }
+/* In a small window where it goes is a line of its own, under the name. */
+@media (max-width: 860px) {
+  .llm > .using { flex-wrap: wrap; row-gap: 0; }
+  .llm > .using > .grow { max-width: calc(100% - 36px); }
+  .llm > .using > .where, .llm > .using > .warn { flex-basis: 100%; max-width: 100%; margin-left: 36px; }
+}
+.llm-add { margin-top: 12px; }
+.llm-add + .using-more { margin-top: 32px; }
 .where { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--ink-2); }
 .where.out { color: var(--ink); }
 /* Choosing: the services by where they run, then one at a time. */
@@ -626,6 +645,9 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .svc-h > .icon { color: var(--ink-2); }
 .svcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .svcs + .svc-h { margin-top: 24px; }
+.svcs.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.svcs.one { grid-template-columns: minmax(0, 1fr); margin-top: 8px; }
+.svc-has { color: var(--ink-2); }
 .svc { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; border: 0; border-radius: 12px; background: var(--fill); color: var(--ink); text-align: left; transition: background .12s; }
 .svc:hover { background: var(--fill-2); }
 .svc b, .svc .dim { display: block; }

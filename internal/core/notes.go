@@ -698,12 +698,12 @@ func thinned(topics []Topic, count int, end float64) []Topic {
 
 // MARK: - Generate
 
-func noteOne(ctx context.Context, ls LLMSettings, rec *Recording, lines []Line, start, end int, part [2]int,
+func noteOne(ctx context.Context, route *Route, rec *Recording, lines []Line, start, end int, part [2]int,
 	owner string, terms []string, times []float64, effort string) (*Notes, map[string]any, error) {
 	p := notesPrompt(rec, lines, start, end, part, owner, terms)
 	last := tr("大模型未能生成纪要")
 	for attempt := 0; attempt < 2; attempt++ {
-		raw, err := Chat(ctx, ls, p+"\n\n"+SystemTail, "Write the notes now. Return JSON only, in "+writeIn()+".", ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
+		raw, err := Chat(ctx, route, p+"\n\n"+SystemTail, "Write the notes now. Return JSON only, in "+writeIn()+".", ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -732,7 +732,8 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 		return nil, i18n.Error("此录音暂无原文")
 	}
 	s := LoadSettings()
-	ls := s.LLM
+	route := s.route(UseNotes)
+	ls := route.Settings()
 	owner := s.OwnerName
 	terms := Glossary(40)
 	times := make([]float64, len(lines))
@@ -753,7 +754,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 	ranges := Parts(lines, split, partMin)
 	var notes *Notes
 	if len(ranges) == 1 {
-		n, _, err := noteOne(ctx, ls, rec, lines, 0, len(lines), [2]int{}, owner, terms, times, effort)
+		n, _, err := noteOne(ctx, route, rec, lines, 0, len(lines), [2]int{}, owner, terms, times, effort)
 		if err != nil {
 			return nil, err
 		}
@@ -776,7 +777,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				n, data, err := noteOne(ctx, ls, rec, lines, ranges[k][0], ranges[k][1], [2]int{k + 1, len(ranges)}, owner, terms, times, effort)
+				n, data, err := noteOne(ctx, route, rec, lines, ranges[k][0], ranges[k][1], [2]int{k + 1, len(ranges)}, owner, terms, times, effort)
 				results[k] = result{n, data, err}
 				mu.Lock()
 				done++
@@ -807,7 +808,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 		mp := mergePrompt(rec, raws, span, owner, hasVoices(lines))
 		var merged *Notes
 		for attempt := 0; attempt < 2 && merged == nil; attempt++ {
-			raw, err := Chat(ctx, ls, mp+"\n\n"+SystemTail, "Merge the notes now. Return JSON only, in "+writeIn()+".",
+			raw, err := Chat(ctx, route, mp+"\n\n"+SystemTail, "Merge the notes now. Return JSON only, in "+writeIn()+".",
 				ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
 			if err != nil {
 				return nil, err
@@ -840,7 +841,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 		}
 	}
 	notes.Terms = heardAsSaid(notes.Terms, lines)
-	notes.Model = LLMLabel(ls)
+	notes.Model = route.Label()
 	notes.At = NowISO()
 	notes.Parts = len(ranges)
 	return notes, nil

@@ -149,7 +149,7 @@ func (Library) Status() Status {
 		kinds[k.ID] = k.Name
 	}
 	st := Status{Queue: queue, OMLX: omlxCache.up, Speech: core.Speech != nil, Voiceprints: names,
-		LLM: LLMStatus{Configured: core.LLMConfigured(s.LLM), Model: core.LLMLabel(s.LLM), Backend: s.LLM.Backend,
+		LLM: LLMStatus{Configured: core.RouteFor("").Ready(), Model: core.LLMLabel(s.LLM), Backend: s.LLM.Backend,
 			Provider: core.LLMProvider(s.LLM)},
 		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),
 			Up: s.ASR.Provider != "omlx" || omlxCache.up},
@@ -566,10 +566,17 @@ func (Library) Todos(status string) []core.TodoRow { return core.AllTodos(status
 // SetTodo ticks a to-do off ("done") or opens it again ("open").
 func (Library) SetTodo(id int64, status string) error { return core.SetTodo(id, status) }
 
-// PublicLLM are the AI settings without the key.
+// PublicLLM is one of the AI services set up, without its key.
 type PublicLLM struct {
-	Provider        string `json:"provider"`
-	Backend         string `json:"backend"`
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	// Title is what it is called, Name what the user called it, if they did.
+	Title string `json:"title"`
+	Name  string `json:"name"`
+	// Mark is the service whose logo it has.
+	Mark string `json:"mark"`
+	// API is how a custom one is talked to: "anthropic", or "".
+	API             string `json:"api"`
 	BaseURL         string `json:"base_url"`
 	Model           string `json:"model"`
 	ReasoningEffort string `json:"reasoning_effort"`
@@ -598,9 +605,14 @@ type PublicSettings struct {
 	OwnerAliases []string `json:"owner_aliases"`
 	Language     string   `json:"language"`
 	// Shown is the language picked for the app itself, "" for the system's.
-	Shown string    `json:"shown"`
-	LLM   PublicLLM `json:"llm"`
-	ASR   PublicASR `json:"asr"`
+	Shown string `json:"shown"`
+	// LLMs are the AI services, the default first; LLMUses the ones that
+	// notes, answers and insights have of their own, by use; LLMBackup
+	// whether the next is asked when one can't answer.
+	LLMs      []PublicLLM       `json:"llms"`
+	LLMUses   map[string]string `json:"llm_uses"`
+	LLMBackup bool              `json:"llm_backup"`
+	ASR       PublicASR         `json:"asr"`
 	// Keys are the saved keys by service, masked.
 	Keys         map[string]string `json:"keys"`
 	ExportFolder string            `json:"export_folder"`
@@ -633,14 +645,18 @@ func publicSettings() PublicSettings {
 			keys[id] = core.MaskKey(k)
 		}
 	}
-	model := s.LLM.Model
-	if s.LLM.Backend == "claude-cli" {
-		model = s.LLM.ClaudeModel
+	llms := []PublicLLM{}
+	for _, v := range s.LLMs {
+		mark := v.Provider
+		if id := core.GuessURL(v.BaseURL); mark == "custom" && id != "" {
+			mark = id
+		}
+		llms = append(llms, PublicLLM{ID: v.ID, Provider: v.Provider, Title: v.Title(), Name: v.Name, Mark: mark, API: v.API,
+			BaseURL: v.BaseURL, Model: v.Model, ReasoningEffort: v.ReasoningEffort, HasKey: v.APIKey != "", KeyHint: core.MaskKey(v.APIKey),
+			Reach: core.ReachOf(v.Service(), v.BaseURL, v.Model)})
 	}
 	return PublicSettings{OwnerName: s.OwnerName, OwnerAliases: s.OwnerAliases, Language: s.Language, Shown: pickedLanguage(),
-		LLM: PublicLLM{Provider: core.LLMProvider(s.LLM), Backend: s.LLM.Backend, BaseURL: s.LLM.BaseURL, Model: model,
-			ReasoningEffort: s.LLM.ReasoningEffort, HasKey: s.LLM.APIKey != "", KeyHint: core.MaskKey(s.LLM.APIKey),
-			Reach: core.ReachOf(core.ProviderOf(core.LLMProvider(s.LLM)), s.LLM.BaseURL, model)},
+		LLMs: llms, LLMUses: s.LLMUses, LLMBackup: s.LLMBackup,
 		ASR: PublicASR{Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
 			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR),
 			Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model)},

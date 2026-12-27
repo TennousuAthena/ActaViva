@@ -136,7 +136,7 @@ func MoveLibrary(from, to string) error {
 	return nil
 }
 
-// LLMSettings say which AI service writes notes and answers.
+// LLMSettings say how to ask an AI service: which one, and how requests are made.
 type LLMSettings struct {
 	// Provider is one of Providers(); "" for settings saved before there were any.
 	Provider        string  `json:"provider,omitempty"`
@@ -168,11 +168,21 @@ type ASRSettings struct {
 
 // Settings are kept, with any key, in one 0600 JSON file of the library.
 type Settings struct {
-	OwnerName    string      `json:"owner_name"`
-	OwnerAliases []string    `json:"owner_aliases"`
-	Language     string      `json:"language"`
-	LLM          LLMSettings `json:"llm"`
-	ASR          ASRSettings `json:"asr"`
+	OwnerName    string   `json:"owner_name"`
+	OwnerAliases []string `json:"owner_aliases"`
+	Language     string   `json:"language"`
+	// LLM is how AI services are asked, with a copy of the first of LLMs,
+	// the only one versions before 0.6 know.
+	LLM LLMSettings `json:"llm"`
+	// LLMs are the AI services set up, the default first; nil in settings
+	// from before there could be several (llms.go).
+	LLMs []LLMService `json:"llms"`
+	// LLMUses are the services that uses other than the default have, by use.
+	LLMUses map[string]string `json:"llm_uses,omitempty"`
+	// LLMBackup asks the next of LLMs when one can't answer. Off unless the
+	// user turns it on: it changes who gets the text.
+	LLMBackup bool        `json:"llm_backup,omitempty"`
+	ASR       ASRSettings `json:"asr"`
 	// Keys are the API keys the user gave, by service, so switching back
 	// and forth doesn't ask for them again.
 	Keys       map[string]string `json:"keys,omitempty"`
@@ -301,11 +311,16 @@ func LoadSettings() Settings {
 	if s.LLM.Provider == "" {
 		s.LLM.Provider = LLMProvider(s.LLM)
 	}
+	if s.LLMUses == nil {
+		s.LLMUses = map[string]string{}
+	}
+	s.gather()
 	return s
 }
 
 // SaveSettings writes the settings atomically, readable only by this user.
 func SaveSettings(s Settings) error {
+	s.mirror()
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
 	if err := EnsureDirs(); err != nil {
