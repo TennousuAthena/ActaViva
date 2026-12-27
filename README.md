@@ -26,7 +26,7 @@
 - **问答**：就一条录音或整个录音库提问，回答带引用；还能发芽、点评、拷问、润色。
 - **待办**：会上的承诺、负责人和截止日子汇总在一处，默认只看你自己的。
 - **文件夹**：一个项目、一门课一个文件夹，拖过去就归好；和类型、标签一起用。
-- **给 Agent 用**：MCP 服务和命令行，Claude Code、Codex 这类 Agent 能查阅原文和纪要，也能整理录音、修改原文；权限在设置里定，Agent 不能删除录音。
+- **给 Agent 用**：MCP 服务（命令行和网络两种接法）和命令行，Claude Code、Codex 这类 Agent 能查阅原文和纪要，也能整理录音、修改原文；权限在设置里定，Agent 不能删除录音。
 - **隐私**：音频默认不离开这台 Mac；写纪要只把文字发给你选的那一家 AI 服务。
 
 <table>
@@ -118,12 +118,29 @@ m4a、mp3、wav、aac、flac、aiff、mp4、mov 由系统解码，直接能导�
 
 ### 让 Agent 使用录音库
 
-「设置 › Agent」里有连接命令，复制到终端执行一次即可：
+记得自带 MCP 服务，有两种接法，工具和权限完全一样。「设置 › Agent」里有写好的命令，点「复制」即可。
+
+**命令行**（stdio）：由 Agent 自己启动，应用不开着也能用。
 
 ```bash
 claude mcp add --scope user actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp   # Claude Code
 codex mcp add actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp                  # Codex
 ```
+
+**网络**（Streamable HTTP）：应用开着时在 `http://127.0.0.1:17373/mcp`，用密钥访问，多个 Agent 可以同时连。
+
+```bash
+claude mcp add --scope user --transport http actaviva http://127.0.0.1:17373/mcp --header "Authorization: Bearer <密钥>"
+```
+
+```toml
+# Codex：~/.codex/config.toml
+[mcp_servers.actaviva]
+url = "http://127.0.0.1:17373/mcp"
+http_headers = { Authorization = "Bearer <密钥>" }
+```
+
+默认只有本机能连；要让其他电脑上的 Agent 使用，把「访问范围」改成「局域网」。局域网内是未加密的 HTTP，只在可信的网络（家里、VPN）里打开。端口可以改，密钥可以随时更换，换了以后旧的立即失效。
 
 | | 工具（都以 `actaviva_` 开头） |
 |---|---|
@@ -131,7 +148,9 @@ codex mcp add actaviva -- /Applications/记得.app/Contents/MacOS/记得 mcp    
 | 管理 | `import` 导入、`update` 改标题/类型/标签/文件夹（可以一次多条）、`folder` 管理文件夹、`edit_transcript` 修改原文和说话人、`correct` 更正一个词、`rename_speaker` 命名说话人、`undo` 撤销、`set_todo` 更新待办、`reprocess` 重新生成纪要、`add_word` 加词表 |
 
 - 权限在同一页：查阅和管理（默认）、仅查阅、停用，改了立即生效。没有删除录音的工具。
-- 服务走标准输入输出（stdio），不开网络端口，只有本机的 Agent 能用。Agent 读到的原文和纪要会发给它自己用的模型。
+- Agent 读到的原文和纪要会发给它自己用的模型。
+- `import` 的文件路径是记得所在的这台电脑上的路径，从其他电脑连过来时也一样。
+- 支持 MCP 2026-07-28 和之前的各版（2024-11-05 起）。
 - 改原文前要先读，带上读到的版本号（`rev`）；期间原文变过就会被拒绝，不会盖掉别人的修改。
 
 ### 命令行
@@ -173,6 +192,7 @@ actaviva mcp                               # stdio MCP 服务
 - 转写默认在本机（你的 oMLX，或者应用内置的），音频不离开这台 Mac；换成云端服务时设置页会写明「上传音频」。
 - 写纪要和问答只把转写出来的文字发给你在设置里选的那一家。
 - 每家的 key 只存在 `settings.json`，只发给对应的那一家；页面上只显示遮住的样子。
+- 给 Agent 的网络接口默认只监听 127.0.0.1，每次请求都要密钥，不接受网页发来的请求；在「设置 › Agent」里可以关掉。
 - 播放器的音频由一个只监听 127.0.0.1、路径里带随机口令的小服务器提供。
 
 ## 处理流程

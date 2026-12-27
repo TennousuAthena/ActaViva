@@ -19,7 +19,7 @@ export default defineConfig({
   name: "记得",
   slug: "actaviva",
   identifier: "dev.actaviva.app",
-  version: "0.3.0",
+  version: "0.4.0",
   copyright: "© 2026",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.

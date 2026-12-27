@@ -1,14 +1,8 @@
 package main
 
-// Folders and what agents may do, for the page.
+// Folders, for the page.
 
 import (
-	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
-	"strings"
-
 	"github.com/egoist/mygo"
 
 	"actaviva/internal/core"
@@ -35,47 +29,3 @@ func (Library) RestoreFolder(name string, ids []string) error { return core.Rest
 
 // MoveToFolder puts recordings in a folder, or in none ("").
 func (Library) MoveToFolder(ids []string, folder string) error { return core.MoveToFolder(ids, folder) }
-
-// SetAgentAccess says what agents may do: "" reads and manages, "read" only
-// reads, "off" neither.
-func (Library) SetAgentAccess(mode string) error {
-	if mode != "" && mode != "read" && mode != "off" {
-		return errors.New("未知的权限")
-	}
-	_, err := core.UpdateSettings(func(s *core.Settings) { s.Agent = mode })
-	return err
-}
-
-// AgentSetup is how to connect an agent to the library's MCP server.
-type AgentSetup struct {
-	Claude string `json:"claude"`
-	Codex  string `json:"codex"`
-	JSON   string `json:"json"`
-}
-
-// AgentSetup gives the commands that connect Claude Code and Codex, and the
-// configuration other agents take.
-func (Library) AgentSetup() (AgentSetup, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return AgentSetup{}, err
-	}
-	if p, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = p
-	}
-	command, _ := json.Marshal(exe)
-	config := "{\n  \"mcpServers\": {\n    \"actaviva\": {\n      \"command\": " + string(command) + ",\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
-	return AgentSetup{Claude: "claude mcp add --scope user actaviva -- " + shellQuote(exe) + " mcp",
-		Codex: "codex mcp add actaviva -- " + shellQuote(exe) + " mcp", JSON: config}, nil
-}
-
-// shellQuote quotes a path for a shell when it needs it.
-func shellQuote(s string) string {
-	if strings.ContainsAny(s, " '\"$`\\()&;*?[]#~<>|!") {
-		if os.PathSeparator == '\\' {
-			return `"` + s + `"`
-		}
-		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-	}
-	return s
-}

@@ -27,7 +27,7 @@ type Change struct {
 	NotesStatus string  `json:"notes_status"`
 	Title       string  `json:"title"`
 	Deleted     bool    `json:"deleted"`
-	// Outside says another process changed it: an agent, or the command line.
+	// Outside says the page didn't change it: an agent or the command line did.
 	Outside bool `json:"outside"`
 }
 
@@ -52,10 +52,10 @@ var pending = struct {
 	ids map[string]bool // whether it was outside
 }{ids: map[string]bool{}}
 
-func recordingChanged(id string) { noteChange(id, false) }
+func recordingChanged(id string) { noteChange(id, core.ByAgent()) }
 
 // noteChange has the page told of a change within a moment; outside is one
-// made in another process.
+// not made from it: by an agent, or by the command line.
 func noteChange(id string, outside bool) {
 	pending.Lock()
 	pending.ids[id] = pending.ids[id] || outside

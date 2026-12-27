@@ -82,6 +82,7 @@ func main() {
 	})
 	mygo.App.OnBeforeQuit(holdQuit)
 	mygo.App.OnQuit(func() {
+		stopAgents()
 		core.Queue.Stop()
 		core.Close()
 	})
@@ -105,6 +106,7 @@ func main() {
 			}
 		}
 		serveMedia()
+		serveAgents()
 		if err := core.Queue.Start(); err != nil {
 			log.Printf("queue: %v", err)
 		} else {

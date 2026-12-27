@@ -255,6 +255,14 @@ func swapLines(rec *Recording, all []Line, from, count int, fresh []Line, moved 
 	encode := func(k string, v any) any { return encodeField(k, v) }
 	var id int64
 	err := DB.Tx(func(tx *sqlite.Tx) error {
+		// Someone else, an agent say, may have edited since all was read.
+		now, err := TxQ(tx, "SELECT speaker, text FROM lines WHERE rec_id=? ORDER BY idx", rec.ID)
+		if err != nil {
+			return err
+		}
+		if !slices.EqualFunc(now, all, func(r Row, l Line) bool { return r.S("text") == l.Text && int(r.I("speaker")) == l.Speaker }) {
+			return errStale
+		}
 		if err := replaceLines(tx, rec.ID, next); err != nil {
 			return err
 		}

@@ -24,11 +24,28 @@ export interface ASRStatus {
   up: boolean;
 }
 
-/** AgentSetup is how to connect an agent to the library's MCP server. */
+/** AgentNetwork is how agents reach the library over the network. */
+export interface AgentNetwork {
+  /** Mode is "" for programs of this computer, "lan" for others too, "off". */
+  mode: string;
+  port: number;
+  /** Error says why it doesn't listen although it should. */
+  error: string;
+  /** Hosts are the addresses to reach it by. */
+  hosts: string[];
+  key_hint: string;
+}
+
+/**
+ * AgentSetup is how to connect an agent to the library's MCP server: the
+ * commands for Claude Code and Codex, and the configuration others take.
+ */
 export interface AgentSetup {
   claude: string;
   codex: string;
   json: string;
+  /** URL is the server's address, over the network. */
+  url: string;
 }
 
 export interface Answer {
@@ -86,7 +103,7 @@ export interface Change {
   notes_status: string;
   title: string;
   deleted: boolean;
-  /** Outside says another process changed it: an agent, or the command line. */
+  /** Outside says the page didn't change it: an agent or the command line did. */
   outside: boolean;
 }
 
@@ -813,10 +830,14 @@ export const Library = {
   addKind: bind<[string, string, string], KindDef>("Library.AddKind", (name: string, base: string, hint: string) => [name, base, hint]),
   /** AddVocab adds one line of the word list: "浩然 = 好然、豪然". */
   addVocab: bind<[string], VocabImport>("Library.AddVocab", (line: string) => [line]),
+  /** AgentNetwork says how agents reach the library over the network now. */
+  agentNetwork: bind<[], AgentNetwork>("Library.AgentNetwork", () => []),
   /**
-   * AgentSetup gives the commands that connect Claude Code and Codex, and the
-   * configuration other agents take.
+   * AgentNetworkSetup is how to connect over the network at one of Hosts, with
+   * the key masked; CopyAgentSetup copies it whole.
    */
+  agentNetworkSetup: bind<[string], AgentSetup>("Library.AgentNetworkSetup", (host: string) => [host]),
+  /** AgentSetup is how to connect by a command: the agent starts it. */
   agentSetup: bind<[], AgentSetup>("Library.AgentSetup", () => []),
   /** ApplyVocab fixes a word's misheard forms in every recording. */
   applyVocab: bind<[string], ApplyResult>("Library.ApplyVocab", (word: string) => [word]),
@@ -848,6 +869,11 @@ export const Library = {
    * voiceprint, this voice becomes one more clip of it.
    */
   confirmVoice: bind<[string, number, string], VoiceResult>("Library.ConfirmVoice", (recID: string, speaker: number, name: string) => [recID, speaker, name]),
+  /**
+   * CopyAgentSetup copies what connects an agent over the network: "claude",
+   * "codex", "json", or the "key" alone. The key never goes to the page.
+   */
+  copyAgentSetup: bind<[string, string], void>("Library.CopyAgentSetup", (host: string, what: string) => [host, what]),
   /**
    * CopyNotes puts a recording's notes on the clipboard as Markdown, without the
    * frontmatter a file keeps, ready to paste into a chat or a document.
@@ -1020,6 +1046,8 @@ export const Library = {
   renameVocab: bind<[string, string], void>("Library.RenameVocab", (old: string, new_: string) => [old, new_]),
   /** Reprocess runs a recording again from a stage ("notes" rewrites the notes). */
   reprocess: bind<[string, string], void>("Library.Reprocess", (id: string, from: string) => [id, from]),
+  /** ResetAgentKey replaces the key; agents connected with the old one are out. */
+  resetAgentKey: bind<[], AgentNetwork>("Library.ResetAgentKey", () => []),
   /** RestoreFolder brings a deleted folder back with its recordings. */
   restoreFolder: bind<[string, string[]], void>("Library.RestoreFolder", (name: string, ids: string[]) => [name, ids]),
   /** RestoreVocab puts back a deleted word. */
@@ -1054,6 +1082,11 @@ export const Library = {
    * reads, "off" neither.
    */
   setAgentAccess: bind<[string], void>("Library.SetAgentAccess", (mode: string) => [mode]),
+  /**
+   * SetAgentNetwork says who reaches the library over the network, and at
+   * which port.
+   */
+  setAgentNetwork: bind<[string, number], AgentNetwork>("Library.SetAgentNetwork", (mode: string, port: number) => [mode, port]),
   /** SetAvatar keeps someone's avatar ("" for the default). */
   setAvatar: bind<[string, string], void>("Library.SetAvatar", (name: string, avatar: string) => [name, avatar]),
   /** SetKind says what kind of recording this is. */

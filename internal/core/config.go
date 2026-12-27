@@ -201,6 +201,13 @@ type Settings struct {
 	// Agent is what agents may do through MCP: "" reads and manages, "read"
 	// only reads, "off" neither.
 	Agent string `json:"agent,omitempty"`
+	// AgentNet is who reaches the MCP server over HTTP: "" programs of this
+	// computer, "lan" other computers too, "off" nobody.
+	AgentNet string `json:"agent_net,omitempty"`
+	// AgentPort is its port; 0 is the constant AgentPort.
+	AgentPort int `json:"agent_port,omitempty"`
+	// AgentKey is what a request over HTTP has to give.
+	AgentKey string `json:"agent_key,omitempty"`
 }
 
 // RecordSettings say what a recording from this Mac records.
@@ -329,6 +336,28 @@ func MediaToken() string {
 	tok := hex.EncodeToString(b)
 	_, _ = UpdateSettings(func(s *Settings) { s.MediaToken = tok })
 	return tok
+}
+
+// AgentPort is the port of the MCP server over HTTP until the user picks one.
+const AgentPort = 17373
+
+// AgentKey is the key agents give over HTTP, made the first time it's asked for.
+func AgentKey() string {
+	if k := LoadSettings().AgentKey; k != "" {
+		return k
+	}
+	return NewAgentKey()
+}
+
+// NewAgentKey replaces the key: agents that have the old one are out.
+func NewAgentKey() string {
+	b := make([]byte, 24)
+	_, _ = rand.Read(b)
+	k := "av_" + hex.EncodeToString(b)
+	if _, err := UpdateSettings(func(s *Settings) { s.AgentKey = k }); err != nil {
+		return ""
+	}
+	return k
 }
 
 // OMLXKey is the key of the shared oMLX service.
