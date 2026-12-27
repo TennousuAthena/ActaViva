@@ -33,7 +33,7 @@ const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 for (const name of Object.keys(pkg.dependencies)) add(name, join("node_modules", name));
 
 // Go: the modules the program links.
-const mods = execSync(`go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' .`, { encoding: "utf8", env: { ...process.env, CGO_ENABLED: "0" } });
+const mods = execSync(`go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' ./cmd/actaviva`, { encoding: "utf8", env: { ...process.env, CGO_ENABLED: "0" } });
 for (const line of [...new Set(mods.trim().split("\n"))].filter(Boolean).sort()) {
   const [path, dir] = line.split(" ") as [string, string];
   add(path, dir);

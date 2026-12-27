@@ -27,7 +27,6 @@ __pycache__/
 *.pfx
 *.pem
 *.key
-.claude/settings.local.json
 
 # Libraries and their copies
 *.db
@@ -36,5 +35,7 @@ __pycache__/
 
 .DS_Store
 
-# Agents' worktrees
-.claude/worktrees/
+# Local development tools and skills
+/.agent/
+/.agents/
+/.claude/

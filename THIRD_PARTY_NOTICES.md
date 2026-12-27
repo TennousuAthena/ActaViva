@@ -7,7 +7,7 @@ ActaViva is licensed under the MIT License ([LICENSE](LICENSE)). It builds on th
 Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), which is licensed under the Apache License 2.0; its full text is in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). They were rewritten for ActaViva, in Go and Swift, and changed to fit it:
 
 - `modules/recorder/`: how it records. The process tap for other apps' sound, the echo-cancelled microphone, writing AAC as it records and keeping the two tracks aligned, and finding the meeting apps that use a microphone.
-- `record.go`: noticing that a meeting has ended.
+- `cmd/actaviva/record.go`: noticing that a meeting has ended.
 - `internal/core/notes.go`: the notes engine, with evidence for every item.
 - `internal/core/vocab.go`, `src/words.ts`: the word list, and when a fix is worth remembering.
 - `internal/core/text.go`: the rule for the names of exported Markdown files.
