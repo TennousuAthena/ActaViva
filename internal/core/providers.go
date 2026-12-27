@@ -357,7 +357,18 @@ func classify(p Provider, data []map[string]any) ModelList {
 	return out
 }
 
-var probe = &http.Client{Timeout: 8 * time.Second}
+// Never follow a redirect with a key, transcript or recording to a
+// different service. Even two ports on localhost may have different owners.
+func serviceRedirect(req *http.Request, via []*http.Request) error {
+	origin := via[0].URL
+	if len(via) >= 10 || !strings.EqualFold(req.URL.Host, origin.Host) || req.URL.Scheme != origin.Scheme {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
+var serviceClient = &http.Client{CheckRedirect: serviceRedirect}
+var probe = &http.Client{Timeout: 8 * time.Second, CheckRedirect: serviceRedirect}
 
 func authorize(req *http.Request, p Provider, key string) {
 	if key == "" {
@@ -414,7 +425,7 @@ func ListModels(ctx context.Context, p Provider, base, key string) (ModelList, e
 	if base == "" {
 		return fallback, i18n.Error("请填写地址")
 	}
-	if key == "" && p.ID == "omlx" {
+	if key == "" && p.ID == "omlx" && p.AtDefault(base) {
 		key = OMLXKey()
 	}
 	if key == "" && p.NeedKey {
@@ -480,7 +491,7 @@ type Found struct {
 	Models   ModelList `json:"models"`
 }
 
-var quick = &http.Client{Timeout: 1200 * time.Millisecond}
+var quick = &http.Client{Timeout: 1200 * time.Millisecond, CheckRedirect: serviceRedirect}
 
 func quickJSON(ctx context.Context, address, key string, out any) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -609,6 +620,39 @@ func DetectLocal(ctx context.Context) []Found {
 // MARK: - Transcription settings
 
 const defaultASRBase = "http://127.0.0.1:8000/v1"
+
+// AtDefault is deliberately strict. A different path can be a different
+// account on the same gateway. Only a preset's own base may use shared keys.
+func (p Provider) AtDefault(base string) bool {
+	return p.BaseURL != "" && (strings.TrimSpace(base) == "" || sameBase(base, p.BaseURL))
+}
+
+func sameBase(a, b string) bool {
+	clean := func(s string) string { return strings.TrimRight(strings.TrimSpace(s), "/") }
+	return clean(a) != "" && clean(a) == clean(b)
+}
+
+// ASRKey returns a key only for the saved endpoint or a preset at its
+// original address. Older versions also kept custom keys by provider alone.
+func (s Settings) ASRKey(p Provider, base string) string {
+	if base == "" {
+		base = p.BaseURL
+	}
+	old := s.ASR
+	if old.Provider == p.ID {
+		if old.BaseURL == "" {
+			old.BaseURL = p.BaseURL
+		}
+		if sameBase(old.BaseURL, base) {
+			return old.APIKey
+		}
+		return ""
+	}
+	if p.AtDefault(base) {
+		return s.Keys[p.ID]
+	}
+	return ""
+}
 
 // ASREndpoint is the address the transcription requests go to.
 func ASREndpoint(a ASRSettings) string {

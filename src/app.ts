@@ -1,7 +1,7 @@
 import { html } from "htm/preact";
 import { render } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { onFileDrop } from "mygo-runtime";
+import { onFileDrop, runtime } from "mygo-runtime";
 import {
   Library, events,
   type Brief, type Detail, type DetailLine, type HitLine, type Insight, type Notes, type Ref,
@@ -463,7 +463,7 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
     if (a && rec?.has_audio) {
       stopAt.current?.();
       a.currentTime = time;
-      if (play) a.play().catch(() => {});
+      if (play) playAudio(a);
       if (until != null) {
         // A jump elsewhere (the seek bar, another line) lets it play on.
         const tick = () => { const t = a.currentTime; if (t < time - 1 || t > until + 1) off(); else if (t >= until) { a.pause(); off(); } };
@@ -1171,6 +1171,20 @@ function SpeakerPop({ rec, who, owner, close, reload, remember, seek }: {
   </div>`;
 }
 
+// A decoder error may arrive during preload, or as a rejected play()
+// after a click, a keyboard shortcut or a jump from a citation.
+function playbackError(a: HTMLAudioElement, cause?: DOMException) {
+  if (!a.isConnected || cause?.name === "AbortError" || a.error?.code === 1) return;
+  const unsupported = a.error?.code === 3 || a.error?.code === 4 || cause?.name === "NotSupportedError";
+  fail(unsupported && runtime().platform === "linux"
+    ? tr("无法播放录音，请检查 GStreamer 的 AAC 解码器")
+    : tr("无法播放录音，请检查音频文件"));
+}
+
+function playAudio(a: HTMLAudioElement) {
+  a.play().catch((e) => playbackError(a, e));
+}
+
 function Player({ src, duration, topics, audioRef, onTick, recId, lines }: {
   src: string; duration: number; topics: Topic[]; audioRef: { current: HTMLAudioElement | null }; onTick: (t: number) => void; recId: string; lines: DetailLine[];
 }) {
@@ -1185,7 +1199,7 @@ function Player({ src, duration, topics, audioRef, onTick, recId, lines }: {
       if ((e.target as HTMLElement).closest("input, textarea, select, button")) return;
       const a = audioRef.current;
       if (!a) return;
-      if (e.code === "Space") { e.preventDefault(); if (a.paused) a.play(); else a.pause(); }
+      if (e.code === "Space") { e.preventDefault(); if (a.paused) playAudio(a); else a.pause(); }
       if (e.code === "ArrowLeft" && e.altKey) a.currentTime = Math.max(0, a.currentTime - 15);
       if (e.code === "ArrowRight" && e.altKey) a.currentTime = a.currentTime + 15;
     };
@@ -1220,11 +1234,12 @@ function Player({ src, duration, topics, audioRef, onTick, recId, lines }: {
   const a = () => audioRef.current!;
   return html`<div class="dock"><div class="player">
     <audio ref=${audioRef} src=${src} preload="metadata"
+      onError=${(e: Event) => { setPlaying(false); playbackError(e.target as HTMLAudioElement); }}
       onTimeUpdate=${(e: Event) => { const el = e.target as HTMLAudioElement; setTime(el.currentTime); onTick(el.currentTime); }}
       onLoadedMetadata=${(e: Event) => { const el = e.target as HTMLAudioElement; if (isFinite(el.duration)) setDur(el.duration); el.playbackRate = rate; }}
       onPlay=${() => { setPlaying(true); setStarted(true); }} onPause=${() => setPlaying(false)} />
     <button class="ibtn skip" aria-label=${tr("后退 15 秒")} title=${tr("后退 15 秒（⌥←）")} onClick=${() => { a().currentTime -= 15; }}><${Icon} of=${I.back15} /></button>
-    <button class="play" aria-label=${playing ? tr("暂停") : tr("播放")} onClick=${() => (a().paused ? a().play() : a().pause())}><${Icon} of=${playing ? I.pause : I.play} filled /></button>
+    <button class="play" aria-label=${playing ? tr("暂停") : tr("播放")} onClick=${() => (a().paused ? playAudio(a()) : a().pause())}><${Icon} of=${playing ? I.pause : I.play} filled /></button>
     <button class="ibtn skip" aria-label=${tr("前进 15 秒")} title=${tr("前进 15 秒（⌥→）")} onClick=${() => { a().currentTime += 15; }}><${Icon} of=${I.ahead15} /></button>
     ${lines.length > 0 && started && html`<span class=${"now-who" + (whoNow ? "" : " quiet")} title=${shown}>${shown
       ? html`<${Avatar} name=${shown} size=${40} talk key=${shown} /><span class="now-name">${shown}</span>`

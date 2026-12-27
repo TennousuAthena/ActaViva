@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -102,8 +101,6 @@ func GuessRecordedAt(name, media, fallback string) string {
 	return localISO(when)
 }
 
-// AddMedia queues a media file. copyIn keeps a copy inside the library
-// (files dropped in the inbox are moved instead).
 // KnownMedia is the recording already made from a file, or "".
 func KnownMedia(path string) string {
 	abs, err := filepath.Abs(path)
@@ -116,6 +113,8 @@ func KnownMedia(path string) string {
 	return ""
 }
 
+// AddMedia queues a media file. copyIn keeps a copy inside the library
+// (files dropped in the inbox are moved instead).
 func AddMedia(path, kind, title string, copyIn bool, numSpeakers int) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -205,13 +204,17 @@ type transcriptFile struct {
 // AddTranscript imports a transcript made by the mlx-audio-transcription
 // skill (.speakers.json or .json); "" when it is already in the library.
 func AddTranscript(path, kind string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
 	var t transcriptFile
 	if err := json.Unmarshal(raw, &t); err != nil {
-		return "", err
+		return "", i18n.Error("转写文件格式无效：%v", err)
 	}
 	lines := []Line{}
 	for _, s := range t.Segments {
@@ -226,14 +229,20 @@ func AddTranscript(path, kind string) (string, error) {
 		lines = append(lines, Line{Start: s.Start, End: s.End, Speaker: sp, Conf: s.SpeakerConf, Text: text})
 	}
 	if len(lines) == 0 {
-		return "", nil
+		return "", i18n.Error("转写文件不含有效文字")
 	}
+	t.SourceFile = strings.TrimSpace(t.SourceFile)
+	if t.SourceFile != "" && !filepath.IsAbs(t.SourceFile) {
+		t.SourceFile = filepath.Join(filepath.Dir(path), t.SourceFile)
+	}
+	// Keep the JSON path as the source for deduplication and Reveal in
+	// Finder. Only an actual media source goes through audio preparation.
 	key := t.SourceFile
 	if key == "" {
 		key = path
 	}
-	if r, _ := DB.Q1("SELECT id FROM recordings WHERE source_path=?", key); r != nil {
-		return "", nil
+	if r, err := DB.Q1("SELECT id FROM recordings WHERE source_path=?", key); err != nil || r != nil {
+		return "", err
 	}
 	name := t.SourceName
 	if name == "" {
@@ -254,6 +263,10 @@ func AddTranscript(path, kind string) (string, error) {
 	for k, v := range importedStages {
 		stages[k] = v
 	}
+	if t.SourceFile == "" || strings.EqualFold(filepath.Ext(key), ".json") {
+		stages["prepare"] = "skipped"
+		t.SourceFile = ""
+	}
 	if !hasVoices(lines) {
 		stages["diarize"], stages["identify"] = "skipped", "skipped"
 	}
@@ -272,47 +285,54 @@ func AddTranscript(path, kind string) (string, error) {
 	if kind == "" {
 		kind = "auto"
 	}
-	id, err := InsertRec(F{"title": name, "kind": kind, "status": "queued", "source_path": key, "source_name": sourceName,
-		"duration": duration, "language": language, "recorded_at": GuessRecordedAt(name, t.SourceFile, path),
-		"speakers": speakers, "stages": stages})
-	if err != nil {
+	id := NewID()
+	if err := os.Mkdir(RecDir(id), 0o755); err != nil {
 		return "", err
 	}
 	d := filepath.Join(RecDir(id), "asr")
-	_ = os.MkdirAll(d, 0o755)
-	_ = copyFile(path, filepath.Join(d, filepath.Base(path)))
-	return id, ReplaceLines(id, lines)
+	if err = os.Mkdir(d, 0o755); err == nil {
+		err = copyFile(path, filepath.Join(d, filepath.Base(path)))
+	}
+	if err == nil {
+		_, err = insertRec(F{"id": id, "title": name, "kind": kind, "status": "queued", "source_path": key, "source_name": sourceName,
+			"duration": duration, "language": language, "recorded_at": GuessRecordedAt(name, t.SourceFile, path),
+			"speakers": speakers, "stages": stages}, lines)
+	}
+	if err != nil {
+		_ = os.RemoveAll(RecDir(id))
+		return "", err
+	}
+	return id, nil
 }
 
 // ScanTranscripts picks one transcript per recording in a folder, preferring
 // <stem>.speakers.json over <stem>.json.
-func ScanTranscripts(folder string) []string {
-	entries, _ := filepath.Glob(filepath.Join(folder, "*.json"))
-	sort.Strings(entries)
-	picks := map[string]string{}
-	order := []string{}
-	for _, p := range entries {
-		base := filepath.Base(p)
-		stem := strings.TrimSuffix(strings.TrimSuffix(base, ".speakers.json"), ".json")
-		if _, ok := picks[stem]; ok && !strings.HasSuffix(base, ".speakers.json") {
-			continue
-		}
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var t transcriptFile
-		if json.Unmarshal(raw, &t) != nil || t.Segments == nil || t.Engine == nil {
-			continue
-		}
-		if _, ok := picks[stem]; !ok {
-			order = append(order, stem)
-		}
-		picks[stem] = p
+func ScanTranscripts(folder string) ([]string, error) {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, err
 	}
-	out := make([]string, 0, len(order))
-	for _, s := range order {
-		out = append(out, picks[s])
+	// Parse in AddTranscript so invalid or empty files are reported by name.
+	var out []string
+	picks := map[string]int{}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.EqualFold(filepath.Ext(e.Name()), ".json") {
+			continue
+		}
+		p := filepath.Join(folder, e.Name())
+		base := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+		stem := strings.TrimSuffix(base, ".speakers")
+		if i, ok := picks[stem]; ok {
+			if stem != base {
+				out[i] = p
+			}
+			continue
+		}
+		picks[stem] = len(out)
+		out = append(out, p)
 	}
-	return out
+	if len(out) == 0 {
+		return nil, i18n.Error("未找到 JSON 转写文件")
+	}
+	return out, nil
 }

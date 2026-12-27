@@ -32,7 +32,7 @@ type LLMInput struct {
 	APIKey          string `json:"api_key"`
 }
 
-// ASRInput is a change to the transcription settings; an empty key keeps the saved one.
+// ASRInput keeps a saved key only if the transcription address still matches.
 type ASRInput struct {
 	Provider string `json:"provider"`
 	BaseURL  string `json:"base_url"`
@@ -41,30 +41,29 @@ type ASRInput struct {
 	ClearKey bool   `json:"clear_key"`
 }
 
-// keyFor is the key to use for a service: one typed in now, else the saved one.
-func keyFor(s *core.Settings, provider, typed string, clear bool) string {
-	typed = strings.TrimSpace(typed)
-	switch {
-	case clear:
-		delete(s.Keys, provider)
-		return ""
-	case typed != "" && !strings.HasPrefix(typed, "•"):
-		s.Keys[provider] = typed
-		return typed
-	}
-	return s.Keys[provider]
-}
-
-// remember keeps a key saved before keys were kept by service.
+// Only a preset at its original address can share a key between services.
+// Remove legacy copies of keys saved for custom or overridden addresses.
 func remember(s *core.Settings) {
-	for _, v := range s.LLMs {
-		if v.Provider != "custom" && v.APIKey != "" && s.Keys[v.Provider] == "" {
-			s.Keys[v.Provider] = v.APIKey
+	if s.Keys == nil {
+		s.Keys = map[string]string{}
+	}
+	delete(s.Keys, "custom")
+	keep := func(id, base, key string) {
+		if key == "" {
+			return
+		}
+		if !core.ProviderOf(id).AtDefault(base) {
+			if s.Keys[id] == key {
+				delete(s.Keys, id)
+			}
+		} else if s.Keys[id] == "" {
+			s.Keys[id] = key
 		}
 	}
-	if s.ASR.APIKey != "" && s.Keys[s.ASR.Provider] == "" {
-		s.Keys[s.ASR.Provider] = s.ASR.APIKey
+	for _, v := range s.LLMs {
+		keep(v.Provider, v.BaseURL, v.APIKey)
 	}
+	keep(s.ASR.Provider, s.ASR.BaseURL, s.ASR.APIKey)
 }
 
 // serviceOf is the service in the form, with the key it is used with.
@@ -92,14 +91,25 @@ func applyASR(s *core.Settings, in ASRInput) {
 	if !p.ASR {
 		p = core.ProviderOf("omlx")
 	}
-	a := &s.ASR
-	a.Provider = p.ID
+	a := core.ASRSettings{Provider: p.ID}
 	a.BaseURL = strings.TrimSpace(in.BaseURL)
 	if a.BaseURL == "" {
 		a.BaseURL = p.BaseURL
 	}
 	a.Model = strings.TrimSpace(in.Model)
-	a.APIKey = keyFor(s, p.ID, in.APIKey, in.ClearKey)
+	a.APIKey = strings.TrimSpace(in.APIKey)
+	switch {
+	case in.ClearKey:
+		a.APIKey = ""
+		if p.AtDefault(a.BaseURL) {
+			delete(s.Keys, p.ID)
+		}
+	case a.APIKey == "" || strings.HasPrefix(a.APIKey, "•"):
+		a.APIKey = s.ASRKey(p, a.BaseURL)
+	case p.AtDefault(a.BaseURL):
+		s.Keys[p.ID] = a.APIKey
+	}
+	s.ASR = a
 }
 
 // SaveLLM adds an AI service, or changes the one with its ID.
@@ -111,7 +121,7 @@ func (Library) SaveLLM(in LLMInput) (PublicSettings, error) {
 		if v.ID == "" {
 			v.ID = core.NewServiceID()
 		}
-		if v.Provider != "custom" && v.APIKey != "" && in.APIKey != "" {
+		if v.Service().AtDefault(v.BaseURL) && v.APIKey != "" && in.APIKey != "" {
 			s.Keys[v.Provider] = v.APIKey // transcription may use it too
 		}
 		s.PutService(v)
@@ -228,9 +238,6 @@ func (Library) TestASR(ctx context.Context, in ASRInput) TestResult {
 	if err != nil {
 		return TestResult{Error: firstLine(err.Error())}
 	}
-	if text == "" {
-		return TestResult{Error: tr("未识别到文字")}
-	}
 	return TestResult{OK: true, Seconds: tenths(secs), Reply: text}
 }
 
@@ -275,7 +282,7 @@ func (Library) ListModels(ctx context.Context, provider, baseURL, key string) Mo
 	remember(&s)
 	key = strings.TrimSpace(key)
 	if key == "" || strings.HasPrefix(key, "•") {
-		key = s.Keys[provider]
+		key = s.ASRKey(core.ProviderOf(provider), strings.TrimSpace(baseURL))
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

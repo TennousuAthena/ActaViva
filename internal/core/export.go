@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 var conclusionsLabel = map[string]string{"meeting": "结论", "call": "结论", "lecture": "要点回顾", "media": "要点回顾",
@@ -280,19 +282,101 @@ func Markdown(id string, transcript bool) string {
 
 func exportIndexPath() string { return filepath.Join(Home, "export-index.json") }
 
-// WriteFolder saves a recording's Markdown into the export folder, if one is set.
-func WriteFolder(id string) (string, error) {
-	folder := strings.TrimSpace(LoadSettings().Export.Folder)
-	if folder == "" {
-		return "", nil
-	}
+// Exports share an index, including when both notes workers finish together.
+var exportMu sync.Mutex
+
+func exportDir(folder string) string {
+	folder = strings.TrimSpace(folder)
 	if strings.HasPrefix(folder, "~/") {
 		home, _ := os.UserHomeDir()
 		folder = filepath.Join(home, folder[2:])
 	}
+	return folder
+}
+
+// CheckExportFolder tests the actual operation, even for an empty library.
+// A read-only share or a file where a directory should be must not become
+// the destination of future recordings.
+func CheckExportFolder(folder string) error {
+	folder = exportDir(folder)
+	if folder == "" {
+		return i18n.Error("请先选择导出文件夹")
+	}
+	if err := os.MkdirAll(folder, 0o755); err == nil {
+		if f, err := os.CreateTemp(folder, ".actaviva-check-*"); err == nil {
+			closeErr := f.Close()
+			if err := os.Remove(f.Name()); err == nil && closeErr == nil {
+				return nil
+			}
+		}
+	}
+	return i18n.Error("无法写入导出文件夹，请检查文件夹权限和磁盘空间")
+}
+
+// WriteFolder saves a recording's Markdown into the export folder, if one is set.
+func WriteFolder(id string) (string, error) {
+	exportMu.Lock()
+	defer exportMu.Unlock()
+	folder := exportDir(LoadSettings().Export.Folder)
+	if folder == "" {
+		return "", nil
+	}
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return "", err
 	}
+	index := exportIndex(folder)
+	path, err := writeMarkdown(id, folder, index)
+	if err != nil || path == "" {
+		return path, err
+	}
+	return path, saveExportIndex(index)
+}
+
+// ExportAll writes to the requested destination before making it automatic.
+// Continue past a failed file and report the number that actually succeeded.
+func ExportAll(folder string) (int, error) {
+	exportMu.Lock()
+	defer exportMu.Unlock()
+	folder = exportDir(folder)
+	if err := CheckExportFolder(folder); err != nil {
+		return 0, err
+	}
+	index := exportIndex(folder)
+	n, failed := 0, 0
+	rows, err := DB.Q("SELECT id FROM recordings WHERE status='ready' ORDER BY created_at,id")
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range rows {
+		id := r.S("id")
+		if path, err := writeMarkdown(id, folder, index); err != nil {
+			failed++
+			log.Printf("%s: export failed: %v", id, err)
+		} else if path != "" {
+			n++
+		}
+	}
+	same := exportDir(LoadSettings().Export.Folder) == folder
+	if failed > 0 {
+		if same {
+			if err := saveExportIndex(index); err != nil {
+				log.Printf("export index: %v", err)
+			}
+		}
+		return n, i18n.Error("已导出 %d 条，%d 条失败，请检查目标文件及写入权限", n, failed)
+	}
+	if err := saveExportIndex(index); err != nil {
+		return n, i18n.Error("已导出 %d 条，无法保存导出索引", n)
+	}
+	if !same {
+		if _, err := UpdateSettings(func(s *Settings) { s.Export.Folder = folder }); err != nil {
+			return n, i18n.Error("已导出 %d 条，无法保存导出设置", n)
+		}
+	}
+	return n, nil
+}
+
+func exportIndex(folder string) map[string]string {
 	index := map[string]string{}
 	if raw, err := os.ReadFile(exportIndexPath()); err == nil {
 		_ = json.Unmarshal(raw, &index)
@@ -300,6 +384,34 @@ func WriteFolder(id string) (string, error) {
 	if index["_folder"] != folder {
 		index = map[string]string{"_folder": folder}
 	}
+	return index
+}
+
+func saveExportIndex(index map[string]string) error {
+	raw, err := json.MarshalIndent(index, "", " ")
+	if err != nil {
+		return err
+	}
+	return replaceExport(exportIndexPath(), raw)
+}
+
+func replaceExport(target string, raw []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(target), ".actaviva-export-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(raw)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), target)
+}
+
+func writeMarkdown(id, folder string, index map[string]string) (string, error) {
 	rec := GetRec(id)
 	if rec == nil {
 		return "", nil
@@ -318,25 +430,28 @@ func WriteFolder(id string) (string, error) {
 			owned[v] = k
 		}
 	}
+	text := Markdown(id, true)
 	taken := func(name string) bool {
 		owner, ok := owned[name]
 		if ok {
 			return owner != id
 		}
-		return isFile(filepath.Join(folder, name))
+		path := filepath.Join(folder, name)
+		if !isFile(path) {
+			return false
+		}
+		// A previous attempt can have written this exact file before a
+		// later recording failed and the folder change was abandoned.
+		old, err := os.ReadFile(path)
+		return err != nil || string(old) != text
 	}
 	name := desired
 	for k := 2; taken(name); k++ {
 		name = fmt.Sprintf("%s %d.md", strings.TrimSuffix(desired, ".md"), k)
 	}
-	text := Markdown(id, true)
 	target := filepath.Join(folder, name)
 	if old, err := os.ReadFile(target); err != nil || string(old) != text {
-		tmp := target + ".tmp"
-		if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
-			return "", err
-		}
-		if err := os.Rename(tmp, target); err != nil {
+		if err := replaceExport(target, []byte(text)); err != nil {
 			return "", err
 		}
 	}
@@ -344,7 +459,5 @@ func WriteFolder(id string) (string, error) {
 		_ = os.Remove(filepath.Join(folder, old))
 	}
 	index[id] = name
-	raw, _ := json.MarshalIndent(index, "", " ")
-	_ = os.WriteFile(exportIndexPath(), raw, 0o644)
 	return target, nil
 }

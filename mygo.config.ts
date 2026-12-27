@@ -19,7 +19,7 @@ export default defineConfig({
   name: "ActaViva",
   slug: "actaviva",
   identifier: "dev.actaviva.app",
-  version: "0.6.0",
+  version: "0.6.1",
   copyright: "© 2026",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.
@@ -41,6 +41,15 @@ export default defineConfig({
   macos: {
     signingIdentity: signingIdentity(), icon: "resources/AppIcon.icon",
     infoPlist: { CFBundleDevelopmentRegion: "zh-Hans", CFBundleLocalizations: ["zh-Hans", "zh-Hant", "en"] },
+  },
+  // WebKitGTK uses GStreamer for M4A playback. The MP4 demuxer is in
+  // plugins-good, the AAC decoder in libav. FFmpeg's CLI stays optional.
+  linux: {
+    command: "actaviva",
+    depends: {
+      deb: ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "gstreamer1.0-libav", "gstreamer1.0-pulseaudio | gstreamer1.0-alsa | gstreamer1.0-pipewire"],
+      arch: ["gst-plugins-base", "gst-plugins-good", "gst-libav"],
+    },
   },
   // "Open With" and the Dock icon take recordings and videos to import.
   fileAssociations: [

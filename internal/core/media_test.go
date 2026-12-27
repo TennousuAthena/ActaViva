@@ -39,10 +39,12 @@ func TestCutPacketsAsFFmpeg(t *testing.T) {
 		a := rnd.Float64() * end
 		cuts = append(cuts, [2]float64{math.Round(a*1000) / 1000, math.Round((a+rnd.Float64()*4)*1000) / 1000})
 	}
+	// Request 1024 mono 16-bit samples per packet. FFmpeg 4.4 defaults to
+	// 4096 bytes while newer releases choose the size from the sample rate.
 	differ := 0
 	for i, c := range cuts {
 		out := filepath.Join(dir, fmt.Sprintf("%d.wav", i))
-		if b, err := exec.Command("ffmpeg", "-y", "-v", "error", "-i", path, "-ss", fmt.Sprintf("%.2f", c[0]), "-to", fmt.Sprintf("%.2f", c[1]),
+		if b, err := exec.Command("ffmpeg", "-y", "-v", "error", "-max_size", "2048", "-i", path, "-ss", fmt.Sprintf("%.2f", c[0]), "-to", fmt.Sprintf("%.2f", c[1]),
 			"-c", "copy", out).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, b)
 		}

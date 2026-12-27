@@ -79,7 +79,11 @@
 | 录音（麦克风 + 系统音频） | ✓ macOS 14.2 起 | — |
 | 内置转写、区分说话人、认人 | ✓ macOS 15 起 | — |
 
-每次提交都会在 CI 里构建三个平台的安装包。Windows 和 Linux 版能装、能打开，但要用云端服务转写，还要自己装 ffmpeg。
+每次提交都会在 CI 里构建三个平台的安装包。Windows 和 Linux 版可接入本机或远程的转写服务。导入音视频和转换格式需要另装 FFmpeg，导入已有文字稿不需要。
+
+**Linux 桌面**需要 GTK 4.14 或更高版本和 WebKitGTK 6.0（`libwebkitgtk-6.0-4`）。Ubuntu 建议使用 **24.04 LTS 或更高版本**。Ubuntu 22.04 LTS 默认软件源不满足桌面依赖，换用压缩包也无法绕过此限制。
+
+在 Ubuntu 上用 `sudo apt install ./actaviva_*.deb` 安装对应架构的单个安装包，APT 会安装 GStreamer 的 MP4 和 AAC 播放组件。若使用压缩包或旧版安装包，可运行 `sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-pulseaudio`，安装后重新打开应用。其他发行版也需要支持 AAC 的 GStreamer 插件和音频输出。
 
 ## 安装
 
@@ -97,7 +101,7 @@
 
 ### 第一次打开
 
-不用另装别的东西。新手引导会带你看一条示例录音，最后选好这两样：
+在支持内置转写的 Mac 上，无需另装软件。新手引导会带你看一条示例录音，最后选好这两样：
 
 1. **转写**：本机开着 [oMLX](https://github.com/jundot/omlx) 并且有语音模型，就直接用它。没有就用内置的，点一下下载模型：
 
@@ -172,17 +176,23 @@ chmod +x ~/.local/bin/actaviva
 ```
 
 ```bash
-actaviva list [--folder 摄影课] | search 关键词 | find "上个月和嘉慧讨论服务器的那次"
+actaviva --version
+actaviva list [--limit 30] [--folder 摄影课] | search 关键词 | find "上个月和嘉慧讨论服务器的那次"
 actaviva show <id> [--transcript]
 actaviva ask "周会上上线时间最后怎么定的？" [--rec <id>]
 actaviva todos [--all]
 actaviva import 录音.m4a [--kind meeting] [--speakers 3] [--folder 摄影课]
 actaviva import-transcripts ~/Downloads/transcripts
-actaviva reprocess <id> --from notes|transcribe
+actaviva reprocess <id> --from notes
+actaviva process
 actaviva call                              # 列出 MCP 的全部工具
 actaviva call transcript '{"id": "<id>"}'  # 在命令行里调用其中一个
 actaviva mcp                               # stdio MCP 服务
 ```
+
+`import-transcripts` 读取文件夹里的 JSON。每份转写至少要有一条含文字的 `segments`。没有 `source_file` 时，只导入文字和时间戳，不解码音频。
+
+桌面应用退出后，运行 `actaviva process` 会先扫描收件箱和监视文件夹，只导入至少 15 秒未修改的文件，再处理队列。退出码 `0` 表示完成，`1` 表示本次处理出错（包括纪要生成失败），`2` 表示命令或参数有误。没配置大模型时会跳过纪要。
 
 不用 MCP 的 Agent 读 [`skills/actaviva/SKILL.md`](skills/actaviva/SKILL.md)。
 

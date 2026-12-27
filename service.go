@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -152,7 +153,7 @@ func (Library) Status() Status {
 		LLM: LLMStatus{Configured: core.RouteFor("").Ready(), Model: core.LLMLabel(s.LLM), Backend: s.LLM.Backend,
 			Provider: core.LLMProvider(s.LLM)},
 		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),
-			Up: s.ASR.Provider != "omlx" || omlxCache.up},
+			Up: s.ASR.Provider != "omlx" || !core.ProviderOf("omlx").AtDefault(s.ASR.BaseURL) || omlxCache.up},
 		Kinds: kinds, KindList: core.KindList(), Stages: stageNames(), Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
 	if row != nil {
 		st.Total, st.Failed, st.Seconds = int(row.I("total")), int(row.I("failed")), row.F("seconds")
@@ -639,6 +640,7 @@ type SettingsInput struct {
 
 func publicSettings() PublicSettings {
 	s := core.LoadSettings()
+	remember(&s)
 	keys := map[string]string{}
 	for id, k := range s.Keys {
 		if k != "" {
@@ -669,7 +671,13 @@ func (Library) Settings() PublicSettings { return publicSettings() }
 
 // SaveSettings saves the general settings form. A new name for the user renames them everywhere.
 func (Library) SaveSettings(in SettingsInput) (PublicSettings, error) {
-	old := core.LoadSettings().OwnerName
+	before := core.LoadSettings()
+	old := before.OwnerName
+	if f := strings.TrimSpace(in.ExportFolder); f != "" && f != before.Export.Folder {
+		if err := core.CheckExportFolder(f); err != nil {
+			return PublicSettings{}, err
+		}
+	}
 	s, err := core.UpdateSettings(func(s *core.Settings) {
 		if n := strings.TrimSpace(in.OwnerName); n != "" {
 			s.OwnerName = n
@@ -715,20 +723,7 @@ func (Library) ChooseFolder(ctx context.Context, title string) (string, error) {
 
 // ExportAll writes every finished recording into the export folder.
 func (Library) ExportAll(folder string) (int, error) {
-	folder = strings.TrimSpace(folder)
-	if folder == "" {
-		return 0, i18n.Error("请先选择导出文件夹")
-	}
-	if _, err := core.UpdateSettings(func(s *core.Settings) { s.Export.Folder = folder }); err != nil {
-		return 0, err
-	}
-	n := 0
-	for _, r := range core.AllRecs("WHERE status='ready'") {
-		if p, err := core.WriteFolder(r.ID); err == nil && p != "" {
-			n++
-		}
-	}
-	return n, nil
+	return core.ExportAll(folder)
 }
 
 // SaveMarkdown asks where to save a recording as Markdown; "" when canceled.
@@ -806,7 +801,14 @@ func (Library) OpenInbox() error { return mygo.Shell.OpenPath(core.InboxDir()) }
 func (Library) SetOpenAtLogin(on bool) error {
 	if err := mygo.App.SetOpenAtLogin(on); err != nil {
 		log.Printf("open at login: %v", err)
-		return i18n.Error("设置失败：请从「应用程序」中打开 ActaViva")
+		switch runtime.GOOS {
+		case "darwin":
+			return i18n.Error("设置失败：请从「应用程序」中打开 ActaViva")
+		case "linux":
+			return i18n.Error("无法更改登录启动设置，请检查 autostart 文件夹的写入权限")
+		default:
+			return i18n.Error("无法更改登录启动设置，请检查系统启动项权限")
+		}
 	}
 	return nil
 }

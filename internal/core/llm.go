@@ -88,7 +88,7 @@ func LLMProvider(s LLMSettings) string {
 
 // llmKey is the key the AI service takes; oMLX's comes from its own settings.
 func llmKey(s LLMSettings) string {
-	if s.APIKey == "" && (s.UseOMLXKey || LLMProvider(s) == "omlx") {
+	if s.APIKey == "" && (s.UseOMLXKey || LLMProvider(s) == "omlx") && ProviderOf("omlx").AtDefault(s.BaseURL) {
 		return OMLXKey()
 	}
 	return s.APIKey
@@ -208,7 +208,7 @@ func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatO
 		if key != "" {
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := serviceClient.Do(req)
 		if err != nil {
 			cancel()
 			if ctx.Err() != nil {
@@ -302,7 +302,7 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("x-api-key", s.APIKey)
 		req.Header.Set("anthropic-version", "2023-06-01")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := serviceClient.Do(req)
 		if err != nil {
 			cancel()
 			if ctx.Err() != nil {

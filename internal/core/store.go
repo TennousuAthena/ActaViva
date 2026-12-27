@@ -443,7 +443,11 @@ func encodeField(k string, v any) any {
 type F map[string]any
 
 // InsertRec adds a recording and returns its id.
-func InsertRec(f F) (string, error) {
+func InsertRec(f F) (string, error) { return insertRec(f, nil) }
+
+// A queued transcript must become visible together with its lines, even
+// if a worker in another process is already running.
+func insertRec(f F, lines []Line) (string, error) {
 	id, _ := f["id"].(string)
 	if id == "" {
 		id = NewID()
@@ -461,8 +465,19 @@ func InsertRec(f F) (string, error) {
 	for i, k := range keys {
 		vals[i] = encodeField(k, f[k])
 	}
-	_, err := DB.X(fmt.Sprintf("INSERT INTO recordings(%s) VALUES(%s)", strings.Join(keys, ","),
-		strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")), vals...)
+	stmt := fmt.Sprintf("INSERT INTO recordings(%s) VALUES(%s)", strings.Join(keys, ","),
+		strings.TrimSuffix(strings.Repeat("?,", len(keys)), ","))
+	var err error
+	if lines == nil {
+		_, err = DB.X(stmt, vals...)
+	} else {
+		err = DB.Tx(func(tx *sqlite.Tx) error {
+			if _, err := TxX(tx, stmt, vals...); err != nil {
+				return err
+			}
+			return replaceLines(tx, id, lines)
+		})
+	}
 	if err == nil {
 		changed(id)
 	}

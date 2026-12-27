@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"log"
@@ -22,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,9 +195,18 @@ func isFile(p string) bool {
 	return err == nil && !st.IsDir()
 }
 
+// A transcript can have a source document but no source audio. This also
+// covers imports queued by earlier versions that have not run prepare yet.
+func transcriptOnly(rec *Recording) bool {
+	return rec.Stages["transcribe"] == "imported" && (rec.SourcePath == "" || strings.EqualFold(filepath.Ext(rec.SourcePath), ".json"))
+}
+
 // MARK: - Stages
 
 func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
+	if transcriptOnly(rec) {
+		return "skipped", nil
+	}
 	src := rec.SourcePath
 	if !isFile(src) {
 		found := Locate(rec.SourceName)
@@ -261,7 +272,7 @@ func wav16k(ctx context.Context, rec *Recording) (string, error) {
 		return wav, nil
 	}
 	src := rec.SourcePath
-	if !isFile(src) {
+	if transcriptOnly(rec) || !isFile(src) {
 		src = filepath.Join(RecDir(rec.ID), "audio.m4a")
 	}
 	if !isFile(src) {
@@ -365,6 +376,13 @@ func asrReason(msg string) string {
 	return msg
 }
 
+// "This is a speech recognition test." Synthetic speech rendered with
+// eSpeak NG 1.50 (-v en-us -s 145), mono signed 16-bit PCM at 16 kHz.
+// No microphone, library recording or speech synthesizer is needed.
+//
+//go:embed asr-test.wav
+var testSpeech []byte
+
 // TestASR transcribes a short spoken clip with the given settings: the whole
 // way a recording goes, so a pass means recordings will go through too.
 func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
@@ -374,28 +392,30 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 	}
 	defer os.RemoveAll(tmp)
 	wav := filepath.Join(tmp, "test.wav")
-	say := func(args ...string) error {
-		return exec.CommandContext(ctx, "say", append([]string{"-o", wav, "--data-format=LEI16@16000"}, args...)...).Run()
-	}
-	if say("-v", "Tingting", "你好，这是一段转写测试。") != nil && say("Hello, this is a transcription test.") != nil { // i18n:off
+	lang := "English"
+	if runtime.GOOS == "darwin" && exec.CommandContext(ctx, "say", "-o", wav, "--data-format=LEI16@16000", "-v", "Tingting", "你好，这是一段转写测试。").Run() == nil { // i18n:off
+		lang = "Chinese"
+	} else if err := os.WriteFile(wav, testSpeech, 0o600); err != nil {
 		return 0, "", i18n.Error("无法生成测试录音")
 	}
 	start := time.Now()
 	if a.Provider == "builtin" {
-		if err := transcribeBuiltin(ctx, a, wav, "Chinese", tmp, nil); err != nil {
-			return 0, "", err
-		}
-		text, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
-		return time.Since(start).Seconds(), strings.TrimSpace(string(text)), nil
+		err = transcribeBuiltin(ctx, a, wav, lang, tmp, nil)
+	} else if err = TranscribeFile(once(ctx), a, wav, lang, tmp, nil); err == nil {
+		err = failedTranscript(filepath.Join(tmp, "test.json"))
 	}
-	if err := TranscribeFile(once(ctx), a, wav, "Chinese", tmp, nil); err != nil {
+	if err != nil {
 		return 0, "", err
 	}
-	if err := failedTranscript(filepath.Join(tmp, "test.json")); err != nil {
+	raw, err := os.ReadFile(filepath.Join(tmp, "test.txt"))
+	if err != nil {
 		return 0, "", err
 	}
-	text, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
-	return time.Since(start).Seconds(), strings.TrimSpace(string(text)), nil
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return 0, "", i18n.Error("未识别到文字")
+	}
+	return time.Since(start).Seconds(), text, nil
 }
 
 func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
@@ -403,7 +423,7 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 		return "imported", nil
 	}
 	a := LoadSettings().ASR
-	if a.Provider == "omlx" {
+	if a.Provider == "omlx" && ProviderOf("omlx").AtDefault(a.BaseURL) {
 		if err := ensureOMLX(ctx); err != nil {
 			return "", err
 		}
@@ -777,6 +797,11 @@ type Pipeline struct {
 	retryAt  map[string]time.Time
 	lockFile *os.File
 	started  bool
+	workers  sync.WaitGroup
+	// Only for a one-shot CLI run. Record claims before releasing the queue
+	// lock so even a job completed before the first progress update counts.
+	batch   map[string]bool
+	scanErr error
 }
 
 // mediaMu keeps the heavy audio work (the queue's media stages, telling
@@ -787,10 +812,19 @@ var mediaMu sync.Mutex
 var Queue = &Pipeline{wake: make(chan struct{}, 8), retryAt: map[string]time.Time{}}
 
 // Start begins processing, unless another program already runs this library's queue.
-func (p *Pipeline) Start() error {
+func (p *Pipeline) Start() error { return p.start(false) }
+
+// StartBatch scans once under the queue lock before any worker starts.
+// The desktop instead scans periodically in the background.
+func (p *Pipeline) StartBatch() error { return p.start(true) }
+
+func (p *Pipeline) start(batch bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.started {
+		if batch {
+			return i18n.Error("另一个 ActaViva 正在处理录音")
+		}
 		return nil
 	}
 	f, err := os.OpenFile(filepath.Join(Home, ".pipeline.lock"), os.O_CREATE|os.O_RDWR, 0o600)
@@ -801,30 +835,62 @@ func (p *Pipeline) Start() error {
 		f.Close()
 		return i18n.Error("另一个 ActaViva 正在处理录音")
 	}
+	if _, err = DB.X("UPDATE recordings SET status='queued' WHERE status='processing'"); err == nil {
+		_, err = DB.X("UPDATE recordings SET notes_status='none' WHERE notes_status='running'")
+	}
+	if err != nil {
+		f.Close()
+		return err
+	}
+	p.batch, p.scanErr = nil, nil
+	p.retryAt = map[string]time.Time{}
+	if batch {
+		p.batch = map[string]bool{}
+		_, p.scanErr = p.scan(map[string]string{})
+	}
 	p.lockFile = f
 	p.started = true
 	p.ctx, p.cancel = context.WithCancel(context.Background())
-	_, _ = DB.X("UPDATE recordings SET status='queued' WHERE status='processing'")
-	_, _ = DB.X("UPDATE recordings SET notes_status='none' WHERE notes_status='running'")
-	go p.loop(true)
-	go p.loop(false)
-	go p.loop(false)
-	go p.watch()
+	p.workers.Go(func() { p.loop(true) })
+	p.workers.Go(func() { p.loop(false) })
+	p.workers.Go(func() { p.loop(false) })
+	if !batch {
+		p.workers.Go(p.watch)
+	}
 	return nil
 }
 
 // Stop cancels the running stages; they resume on the next start.
 func (p *Pipeline) Stop() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.cancel != nil {
-		p.cancel()
+	if !p.started {
+		p.mu.Unlock()
+		return
 	}
+	p.cancel()
+	p.mu.Unlock()
+	p.workers.Wait()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.lockFile != nil {
 		p.lockFile.Close()
 		p.lockFile = nil
 	}
 	p.started = false
+}
+
+// BatchFailures includes usable transcripts whose notes failed, without
+// attributing a previous run's failures to an empty queue.
+func (p *Pipeline) BatchFailures() ([]*Recording, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var failed []*Recording
+	for _, r := range AllRecs("WHERE status='failed' OR notes_status='failed' ORDER BY created_at") {
+		if p.batch[r.ID] {
+			failed = append(failed, r)
+		}
+	}
+	return failed, p.scanErr
 }
 
 // Kick wakes the workers.
@@ -846,6 +912,9 @@ func (p *Pipeline) claim(media bool) *Recording {
 		}
 		st := NextStage(rec)
 		if st == "" {
+			if p.batch != nil {
+				p.batch[rec.ID] = true
+			}
 			_ = UpdateRec(rec.ID, F{"status": "ready", "stage": "", "progress": 1})
 			continue
 		}
@@ -856,6 +925,9 @@ func (p *Pipeline) claim(media bool) *Recording {
 			st, NowISO(), rec.ID)
 		if err != nil || res.Changes == 0 {
 			continue
+		}
+		if p.batch != nil {
+			p.batch[rec.ID] = true
 		}
 		changed(rec.ID)
 		return GetRec(rec.ID)
@@ -963,57 +1035,68 @@ func failureText(st string, err error) string {
 	return tr("%s失败：%s", StageName(st), msg)
 }
 
+func (p *Pipeline) scan(refused map[string]string) (time.Duration, error) {
+	var problems []error
+	s := LoadSettings()
+	folders := []string{InboxDir()}
+	home, _ := os.UserHomeDir()
+	for _, f := range s.Watch.Folders {
+		if f = strings.TrimSpace(f); f != "" {
+			if strings.HasPrefix(f, "~/") {
+				f = filepath.Join(home, f[2:])
+			}
+			folders = append(folders, f)
+		}
+	}
+	for _, folder := range folders {
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || strings.HasPrefix(name, ".") || !MediaExts[strings.ToLower(filepath.Ext(name))] {
+				continue
+			}
+			path := filepath.Join(folder, name)
+			info, err := e.Info()
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
+			if time.Since(info.ModTime()) < 15*time.Second {
+				continue
+			}
+			inbox := folder == InboxDir()
+			if !inbox {
+				if r, _ := DB.Q1("SELECT 1 AS x FROM recordings WHERE source_path=?", path); r != nil {
+					continue
+				}
+			}
+			// A file nothing here reads isn't tried again until it changes
+			// or the app restarts.
+			stamp := info.ModTime().String()
+			if refused[path] == stamp {
+				continue
+			}
+			if id, err := AddMedia(path, "auto", "", inbox, 0); err == nil {
+				logf("watch: queued %s as %s", name, id)
+				p.Kick()
+			} else {
+				problems = append(problems, i18n.Error("%s：%s", name, err))
+				refused[path] = stamp
+				logf("watch: %s: %v", name, err)
+			}
+		}
+	}
+	return time.Duration(max(10, s.Watch.Interval)) * time.Second, errors.Join(problems...)
+}
+
 func (p *Pipeline) watch() {
 	refused := map[string]string{}
 	for {
-		s := LoadSettings()
-		folders := []string{InboxDir()}
-		home, _ := os.UserHomeDir()
-		for _, f := range s.Watch.Folders {
-			if f = strings.TrimSpace(f); f != "" {
-				if strings.HasPrefix(f, "~/") {
-					f = filepath.Join(home, f[2:])
-				}
-				folders = append(folders, f)
-			}
-		}
-		for _, folder := range folders {
-			entries, err := os.ReadDir(folder)
-			if err != nil {
-				continue
-			}
-			for _, e := range entries {
-				name := e.Name()
-				if e.IsDir() || strings.HasPrefix(name, ".") || !MediaExts[strings.ToLower(filepath.Ext(name))] {
-					continue
-				}
-				path := filepath.Join(folder, name)
-				info, err := e.Info()
-				if err != nil || time.Since(info.ModTime()) < 15*time.Second {
-					continue
-				}
-				inbox := folder == InboxDir()
-				if !inbox {
-					if r, _ := DB.Q1("SELECT 1 AS x FROM recordings WHERE source_path=?", path); r != nil {
-						continue
-					}
-				}
-				// A file nothing here reads isn't tried again until it changes
-				// or the app restarts.
-				stamp := info.ModTime().String()
-				if refused[path] == stamp {
-					continue
-				}
-				if id, err := AddMedia(path, "auto", "", inbox, 0); err == nil {
-					logf("watch: queued %s as %s", name, id)
-					p.Kick()
-				} else {
-					refused[path] = stamp
-					logf("watch: %s: %v", name, err)
-				}
-			}
-		}
-		interval := time.Duration(max(10, s.Watch.Interval)) * time.Second
+		interval, _ := p.scan(refused)
 		select {
 		case <-time.After(interval):
 		case <-p.ctx.Done():
@@ -1024,6 +1107,9 @@ func (p *Pipeline) watch() {
 
 // Requeue runs a recording again from a stage.
 func Requeue(id, from string) error {
+	if _, ok := StageLabel[from]; !ok {
+		return i18n.Error("未知的处理阶段：%s", from)
+	}
 	rec := GetRec(id)
 	if rec == nil {
 		return i18n.Error("录音不存在")

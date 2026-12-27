@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
+	_ "github.com/egoist/mygo/locales/zh-Hant"
 
 	"actaviva/internal/core"
 	"actaviva/internal/i18n"
@@ -144,17 +146,34 @@ func (Library) SetLanguage(lang string) error {
 
 func tr(text string, a ...any) string { return i18n.T(text, a...) }
 
+// File associations and deep links are desktop launches. Everything else
+// with an argument belongs to the CLI, including a misspelled command.
+func cliLaunch(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	arg := args[0]
+	if _, ok := cliCommands[arg]; ok {
+		return true
+	}
+	lower := strings.ToLower(arg)
+	for _, prefix := range []string{"actaviva:", "jide:", "file:", "-psn_", "-nsdocumentrevisionsdebugmode", "-applelanguages", "-applelocale"} {
+		if strings.HasPrefix(lower, prefix) {
+			return false
+		}
+	}
+	return !core.MediaExts[filepath.Ext(lower)] || strings.HasPrefix(arg, "-")
+}
+
 func main() {
 	extendPath()
-	cli := len(os.Args) > 1 && cliCommands[os.Args[1]]
+	cli := cliLaunch(os.Args[1:])
 	if os.Getenv("MYGO_GENERATE") == "" {
 		appFolders(!cli)
 	}
 	followLanguage()
 	if cli && os.Getenv("MYGO_GENERATE") == "" {
-		if handled, code := runCLI(os.Args[1:]); handled {
-			os.Exit(code)
-		}
+		os.Exit(runCLI(os.Args[1:]))
 	}
 	mygo.Bind(Library{})
 	if !mygo.App.RequestSingleInstanceLock() {

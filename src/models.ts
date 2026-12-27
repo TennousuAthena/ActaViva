@@ -79,7 +79,7 @@ function Using({ s, providers, engine, found, open }: { s: PublicSettings; provi
   const m = p.where === "builtin" ? engine.models.find((x) => isModel(x, cur.model || engine.default)) : undefined;
   const f = found?.[p.id];
   const note = m ? (m.present ? m.label || m.name : m.download.state === "downloading" ? tr`${m.label || m.name} · 正在下载 ${pct(m.download.fraction)}%` : tr`${m.label || m.name} · 首次转写时下载`) : cur.model || tr("默认模型");
-  const down = (p.where === "local") && f && !f.up && cur.reach.where !== "device" ? tr("未运行") : p.where === "builtin" && !engine.available ? tr("不可用") : p.need_key && !cur.has_key ? tr("未填写 API Key") : "";
+  const down = (p.where === "local") && f && !f.up && (!cur.base_url || cur.base_url === p.base_url) ? tr("未运行") : p.where === "builtin" && !engine.available ? tr("不可用") : p.need_key && !cur.has_key ? tr("未填写 API Key") : "";
   return html`<button class="using" aria-label=${tr`${p.name}，更改`} onClick=${open}><${Mark} p=${p} />
     <span class="grow"><b>${p.name}</b><span class="dim trim">${note}</span></span>
     ${down ? html`<span class="warn"><${Icon} of=${I.alert} />${down}</span>` : html`<${Where} what="asr" reach=${cur.reach} />`}
@@ -100,16 +100,19 @@ function Choose({ s, providers, engine, found, scan, saved, close }: ChooseProps
     return html`<${Modal} wide onClose=${close}><${Connect} key=${pid} p=${p} s=${s} list=${list} engine=${engine} found=${found?.[pid]} scanning=${found === null} scan=${scan}
       pasted=${key} back=${() => { setKey(""); setPid(""); }} pick=${(id: string, k: string) => { setKey(k); setPid(id); }} saved=${saved} close=${close} /></${Modal}>`;
   }
+  // A local preset can point at a server on another computer.
+  const remote = (x: Provider) => x.where === "local" && x.id === cur.provider && !cur.local;
   const tile = (x: Provider) => {
     const f = found?.[x.id], off = x.where === "builtin" && !engine.available;
     const n = f?.models.asr.length || 0;
-    const note = off ? tr("不可用") : x.where === "builtin" ? tr("无需安装") : x.where === "local" ? (found === null ? tr("检测中") : f?.up ? (n ? tr`运行中 · ${n} 个模型` : tr("可用")) : tr("未运行"))
+    const note = remote(x) ? cur.reach.host : off ? tr("不可用") : x.where === "builtin" ? tr("无需安装") : x.where === "local" ? (found === null ? tr("检测中") : f?.up ? (n ? tr`运行中 · ${n} 个模型` : tr("可用")) : tr("未运行"))
       : s.keys[x.id] ? tr("已填写 API Key") : "";
-    const dim = off || (x.where === "local" && found !== null && !f?.up);
+    const dim = off || (x.where === "local" && !remote(x) && found !== null && !f?.up);
     return html`<button class=${"svc" + (x.id === cur.provider ? " on" : "") + (dim ? " off" : "")} aria-disabled=${off || undefined} title=${off ? NO_ENGINE : ""} onClick=${() => { if (!off) setPid(x.id); }}>
       <${Mark} p=${x} /><span class="grow"><b>${x.name}</b>${note && html`<span class="dim">${note}</span>`}</span>${x.id === cur.provider && html`<${Icon} of=${I.check} />`}</button>`;
   };
-  const near = list.filter((x) => x.where === "builtin" || x.where === "local"), far = list.filter((x) => x.where === "cloud" || x.where === "custom");
+  const near = list.filter((x) => x.where === "builtin" || (x.where === "local" && !remote(x)));
+  const far = list.filter((x) => x.where === "cloud" || x.where === "custom" || remote(x));
   // What runs comes before what doesn't.
   const up = (x: Provider) => (x.where === "builtin" ? engine.available : !!found?.[x.id]?.up);
   near.sort((a, b) => Number(up(b)) - Number(up(a)));
@@ -140,10 +143,11 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
   const [reach, setReach] = useState<Reach>(mine ? cur.reach : HERE);
   const [more, setMore] = useState(false);
   const [test, setTest] = useState<{ busy?: boolean; ok?: string; error?: string }>({});
-  const typed = key.trim(), savedKey = s.keys[p.id];
-  // A typed key is tried here only once its shape is known to fit: one that
-  // is another service's is never sent.
-  const known = guess.key === typed, fits = known && (guess.ids.length === 0 || guess.ids.includes(p.id));
+  const address = (v: string) => (v.trim() || p.base_url || "").replace(/\/+$/, "");
+  const typed = key.trim(), endpoint = address(base);
+  const savedKey = mine ? (endpoint && endpoint === address(cur.base_url) ? cur.key_hint : "") : p.base_url && endpoint === address(p.base_url) ? s.keys[p.id] : "";
+  // Check key shapes for presets. Custom gateways can use any format.
+  const known = guess.key === typed, fits = known && (p.where === "custom" || guess.ids.length === 0 || guess.ids.includes(p.id));
   useEffect(() => {
     if (typed.length < 16) { setGuess({ key: typed, ids: [] }); return; }
     let on = true;
@@ -152,17 +156,18 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
     return () => { on = false; };
   }, [typed]);
   const turn = useRef(0), trying = useRef(0);
-  const fetchModels = useMemo(() => debounce((b: string, k: string) => {
-    const n = ++turn.current;
+  const fetchModels = useMemo(() => debounce((b: string, k: string, n: number) => {
+    if (n !== turn.current) return;
     const done = (m: Models) => { if (n === turn.current) setModels(m); };
     Library.listModels(p.id, b, k).then((r) => done({ list: r.asr, error: r.error })).catch((e) => done({ list: [], error: errText(e) }));
   }, 350), []);
   const ready = p.need_key ? !!(typed ? fits : savedKey) : p.where === "custom" ? /^https?:\/\/[^/]/.test(base.trim()) : true;
   const running = p.where !== "local" || !!found?.up || base !== p.base_url;
   useEffect(() => {
-    if (builtin || !ready || !running || scanning) { turn.current++; setModels(null); return; }
+    const n = ++turn.current;
     setModels(null);
-    fetchModels(base, fits ? typed : "");
+    if (!builtin && ready && running && !scanning) fetchModels(base, fits ? typed : "", n);
+    return () => { turn.current++; };
   }, [base, typed, fits, ready, running, scanning]);
   useEffect(() => { if (models && !model && !mine && models.list[0]) setModel(models.list[0].id); }, [models]);
   const ask = useMemo(() => debounce((b: string, m: string) => { Library.reachOf(p.id, b, m).then(setReach).catch(() => {}); }, 120), []);
@@ -203,10 +208,14 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
   const keyBad = !!typed && fits && models?.error === tr("API Key 无效");
   const can = builtin ? engine.available && (dirty || !mine) : ready && running && !keyBad && (!!model.trim() || p.id === "omlx" || p.id === "whispercpp" || mine);
   const others = known && !fits ? guess.ids : [];
-  const serverName = p.where === "custom" ? reach.host : p.name;
+  const serverName = p.where === "custom" || endpoint !== address(p.base_url) ? reach.host : p.name;
 
   const url = (label: string) => html`<label class="lbl" for="svc-url">${label}</label>
-    <input id="svc-url" class="input" placeholder="https://example.com/v1" spellcheck=${false} autofocus=${p.where === "custom"} value=${base} onInput=${(e: Event) => setBase(value(e))} />`;
+    <input id="svc-url" class="input" placeholder="https://example.com/v1" spellcheck=${false} autofocus=${p.where === "custom"} value=${base} onInput=${(e: Event) => {
+      const next = value(e);
+      if (address(next) !== endpoint) setKey("");
+      setBase(next);
+    }} />`;
   return html`<header class="svc-top"><button class="back" onClick=${back}><${Icon} of=${I.back} />${tr("其他服务")}</button>
       <h3><${Mark} p=${p} />${p.name}</h3></header>
     ${p.where === "local" && !running && !scanning ? html`<div class="svc-off"><b>${tr`${p.name} 未运行`}</b>
@@ -214,7 +223,7 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
         <button class="btn" onClick=${scan}><${Icon} of=${I.redo} />${tr("重新检测")}</button></div>`
       : html`<div class="form svc-form">
       ${p.where === "custom" && html`${url(tr("地址"))}${known2 && html`<span></span><div class="guess"><span class="dim">${tr("此地址属于")}</span><button class="btn sm" onClick=${() => pick(known2, key)}><${Logo} id=${known2} />${list.find((x) => x.id === known2)?.name}</button></div>`}`}
-      ${(p.need_key || p.where === "custom") && html`
+      ${(p.need_key || p.where === "custom" || (p.where === "local" && endpoint !== address(p.base_url))) && html`
         <label class="lbl" for="svc-key">API Key</label>
         <div class="row"><input id="svc-key" class=${"input grow" + (keyBad ? " bad" : "")} type="password" autofocus=${p.need_key && !savedKey} placeholder=${savedKey || (p.need_key ? tr("粘贴 API Key") : tr("可不填"))} value=${key} onInput=${(e: Event) => setKey(value(e))} />
           ${p.key_url && html`<button class="btn quiet" title=${tr`在浏览器中打开 ${p.name} 的 API Key 页面`} onClick=${() => Library.openKeyPage(p.id).catch(fail)}><${Icon} of=${I.external} />${tr("获取")}</button>`}</div>

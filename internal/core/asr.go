@@ -11,7 +11,7 @@ package core
 //	requests  a multipart POST per chunk, three tries each, and when the model
 //	          loops, again with a little silence around the chunk
 //	text      repetition loops collapsed, chunks of only fillers dropped, each
-//	          sentence timed by its share of the chunk's characters
+//	          server timings retained when supplied, sentences estimated otherwise
 //	files     <stem>.json, .srt, .md and .txt, as the skill writes them
 //
 // Where Python's arithmetic decides a value (round, sum, int), it is done the
@@ -67,8 +67,6 @@ var (
 	asrRetryWait = 2 * time.Second
 	asrTimeout   = 600 * time.Second
 )
-
-var asrClient = &http.Client{}
 
 // Transcript is a transcription as the skill writes it to <stem>.json, what
 // the importer and the merge stage read.
@@ -142,7 +140,7 @@ func TranscribeFile(ctx context.Context, a ASRSettings, wav, lang, outDir string
 		lengths[i] = c[1] - c[0]
 	}
 
-	texts := make([]string, len(chunks))
+	answers := make([]asrAnswer, len(chunks))
 	var failed []string
 	for i, c := range chunks {
 		frames, err := w.cut(c[0], c[1])
@@ -157,7 +155,7 @@ func TranscribeFile(ctx context.Context, a ASRSettings, wav, lang, outDir string
 			failed = append(failed, fmt.Sprintf("chunk %d: %v", i, err))
 			logf("transcribe: %s chunk %d: %v", filepath.Base(src), i, err)
 		}
-		texts[i] = text
+		answers[i] = text
 		if progress != nil {
 			progress(i+1, len(chunks))
 		}
@@ -166,7 +164,7 @@ func TranscribeFile(ctx context.Context, a ASRSettings, wav, lang, outDir string
 	return WriteTranscript(outDir, asrStem(src, outDir), Transcript{
 		SourceFile: src, Engine: "oMLX / " + j.model, Model: j.model, Language: j.language,
 		Duration: duration, Speech: pySum(lengths), Chunks: len(chunks),
-		Segments: chunkSegments(chunks, texts), Errors: failed,
+		Segments: chunkSegments(chunks, answers), Errors: failed,
 	})
 }
 
@@ -176,22 +174,29 @@ func TranscribeFile(ctx context.Context, a ASRSettings, wav, lang, outDir string
 type asrJob struct {
 	endpoint, key, model, language string
 	// api is an OpenAI-compatible service rather than oMLX: no oMLX key or
-	// max_tokens, ISO language codes, response_format=json.
-	api bool
+	// max_tokens, ISO language codes and a JSON response.
+	api, verbose bool
 }
 
 func newASRJob(ctx context.Context, a ASRSettings) (*asrJob, error) {
 	if a.Provider != "" && a.Provider != "omlx" {
-		return &asrJob{endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: ASRModel(a), api: true}, nil
+		model := ASRModel(a)
+		// Whisper can return timed segments. GPT transcription models only
+		// accept plain JSON. A custom gateway may support either.
+		verbose := strings.Contains(strings.ToLower(model), "whisper") || (a.Provider == "custom" && !strings.HasPrefix(model, "gpt-"))
+		return &asrJob{endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: model, api: true, verbose: verbose}, nil
 	}
 	a.Provider = "omlx"
 	j := &asrJob{endpoint: ASREndpoint(a), model: a.Model}
 	if j.model == "" {
 		j.model = omlxASRModel
 	}
-	var err error
-	if j.key, err = omlxASRKey(); err != nil {
-		return nil, err
+	j.key = pyTrim(a.APIKey)
+	if j.key == "" && ProviderOf("omlx").AtDefault(a.BaseURL) {
+		var err error
+		if j.key, err = omlxASRKey(); err != nil {
+			return nil, err
+		}
 	}
 	if err := omlxHealthy(ctx, j.endpoint); err != nil {
 		return nil, err
@@ -242,7 +247,7 @@ func omlxHealthy(ctx context.Context, endpoint string) error {
 		return fail(err)
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := asrClient.Do(req)
+	resp, err := serviceClient.Do(req)
 	if err != nil {
 		return fail(err)
 	}
@@ -274,26 +279,39 @@ func endpointBase(endpoint string) string {
 	return strings.TrimRight(v, "/")
 }
 
+type asrAnswer struct {
+	text     string
+	segments []Segment
+}
+
 // transcribe sends one chunk, again with silence around it while the answer
 // is a loop (100 characters or more, over half of them repeats the cleanup
 // takes out), and returns the cleaned text of the best answer: one that
 // isn't a loop, else the longest.
-func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens int) (string, error) {
-	best, bestClean, bestLen := "", -1, -1
+func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens int) (asrAnswer, error) {
+	best, bestClean, bestLen := asrAnswer{}, -1, -1
 	for _, p := range loopPads {
 		raw, err := j.request(ctx, wavBytes(frames, rate, p[0], p[1]), maxTokens)
 		if err != nil {
-			return "", err
+			return asrAnswer{}, err
 		}
-		cleaned := cleanChunkText(raw)
-		n, m := runeLen(raw), runeLen(cleaned)
+		cleaned := cleanChunkText(raw.text)
+		n, m := runeLen(raw.text), runeLen(cleaned)
 		severe := n >= 100 && float64(m) < 0.5*float64(n)
 		clean := 1
 		if severe {
 			clean = 0
 		}
 		if clean > bestClean || (clean == bestClean && m > bestLen) {
-			best, bestClean, bestLen = cleaned, clean, m
+			raw.text = cleaned
+			if severe {
+				raw.segments = nil
+			}
+			for i := range raw.segments {
+				raw.segments[i].Start -= p[0]
+				raw.segments[i].End -= p[0]
+			}
+			best, bestClean, bestLen = raw, clean, m
 		}
 		if !severe {
 			break
@@ -303,10 +321,14 @@ func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens 
 }
 
 // request posts a chunk, three tries in all, or one for a test.
-func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (string, error) {
+func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrAnswer, error) {
 	fields := [][2]string{{"model", j.model}}
 	if j.api {
-		fields = append(fields, [2]string{"response_format", "json"})
+		format := "json"
+		if j.verbose {
+			format = "verbose_json"
+		}
+		fields = append(fields, [2]string{"response_format", format})
 		if code := langCodes[j.language]; code != "" {
 			fields = append(fields, [2]string{"language", code})
 		}
@@ -319,66 +341,106 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (stri
 	var last error
 	for attempt := 1; attempt <= tries(ctx); attempt++ {
 		text, err := j.post(ctx, fields, audio)
+		if j.verbose && errors.Is(err, errASRFormat) {
+			j.verbose = false
+			fields[1][1] = "json"
+			text, err = j.post(ctx, fields, audio)
+		}
 		if err == nil {
 			return text, nil
 		}
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return asrAnswer{}, ctx.Err()
 		}
 		last = err
 		if attempt < tries(ctx) {
 			sleepCtx(ctx, time.Duration(attempt)*asrRetryWait)
 			if ctx.Err() != nil {
-				return "", ctx.Err()
+				return asrAnswer{}, ctx.Err()
 			}
 		}
 	}
-	return "", fmt.Errorf("transcription request failed: %v", last)
+	return asrAnswer{}, fmt.Errorf("transcription request failed: %v", last)
 }
 
-func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte) (string, error) {
+var errASRFormat = errors.New("unsupported transcription format")
+
+func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte) (asrAnswer, error) {
 	body, contentType := asrMultipart(fields, audio)
 	ctx, cancel := context.WithTimeout(ctx, asrTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return asrAnswer{}, err
 	}
 	if j.key != "" {
 		req.Header.Set("Authorization", "Bearer "+j.key)
 	}
 	req.Header.Set("Content-Type", contentType)
-	resp, err := asrClient.Do(req)
+	resp, err := serviceClient.Do(req)
 	if err != nil {
-		return "", err
+		return asrAnswer{}, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return "", err
+		return asrAnswer{}, err
+	}
+	if j.verbose && (resp.StatusCode == 400 || resp.StatusCode == 415 || resp.StatusCode == 422) {
+		return asrAnswer{}, errASRFormat
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		who := "oMLX"
 		if j.api {
 			who = "the service"
 		}
-		return "", fmt.Errorf("HTTP %d from %s: %s", resp.StatusCode, who, firstRunes(string(raw), 300))
+		return asrAnswer{}, fmt.Errorf("HTTP %d from %s: %s", resp.StatusCode, who, firstRunes(string(raw), 300))
 	}
-	return transcriptionText(raw)
+	return parseASRAnswer(raw)
 }
 
-// transcriptionText is the text of a transcription answer, trimmed.
-func transcriptionText(raw []byte) (string, error) {
-	var payload any
+// Some servers include segments even for JSON. If any timestamp is
+// missing or malformed, keep the text and estimate times for that chunk.
+func parseASRAnswer(raw []byte) (asrAnswer, error) {
+	var payload *struct {
+		Text     string
+		Segments json.RawMessage
+	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return "", err
+		return asrAnswer{}, err
 	}
-	obj, ok := payload.(map[string]any)
-	if !ok {
-		return "", fmt.Errorf("unexpected answer: %s", firstRunes(string(raw), 100))
+	if payload == nil {
+		return asrAnswer{}, errors.New("empty transcription response")
 	}
-	text, _ := obj["text"].(string)
-	return pyTrim(text), nil
+	out := asrAnswer{text: pyTrim(payload.Text)}
+	var parts []struct {
+		Start, End *float64
+		Text       string
+	}
+	if json.Unmarshal(payload.Segments, &parts) != nil {
+		return out, nil
+	}
+	var words []string
+	valid := true
+	for _, part := range parts {
+		text := pyTrim(part.Text)
+		if text == "" {
+			continue
+		}
+		words = append(words, text)
+		if part.Start == nil || part.End == nil || *part.End <= *part.Start || *part.Start < 0 {
+			valid = false
+			continue
+		}
+		out.segments = append(out.segments, Segment{*part.Start, *part.End, text})
+	}
+	if !valid {
+		out.segments = nil
+	}
+	if out.text == "" {
+		out.text = strings.Join(words, " ")
+	}
+	return out, nil
 }
 
 // asrMultipart is the skill's form: the fields in order, then the chunk as
@@ -892,25 +954,39 @@ func isFiller(s string) bool {
 // chunkSegments are the chunks' texts as timed sentences: each text cleaned
 // (again, as the skill does), fillers dropped, the same sentence on both
 // sides of a chunk boundary joined, in order of time.
-func chunkSegments(chunks [][2]float64, texts []string) []Segment {
-	var segs []Segment
-	for i, c := range chunks {
-		if texts[i] == "" {
-			continue
-		}
-		cleaned := cleanChunkText(texts[i])
-		if runeLen(cleaned) <= 6 && isFiller(cleaned) {
-			continue
-		}
-		segs = append(segs, sentenceSegments(cleaned, c[0], c[1]-c[0])...)
-	}
+func chunkSegments(chunks [][2]float64, answers []asrAnswer) []Segment {
 	var out []Segment
-	for _, s := range segs {
-		if n := len(out); n > 0 && out[n-1].Text == s.Text && s.Start-out[n-1].End < 1.0 {
-			out[n-1].End = s.End
+	previousEstimated := false
+	for i, c := range chunks {
+		a := answers[i]
+		timed := len(a.segments) > 0
+		for _, part := range a.segments {
+			if part.End <= 0 || part.Start >= c[1]-c[0] {
+				timed = false
+				break
+			}
+		}
+		if timed {
+			for _, part := range a.segments {
+				part.Start = pyRound(max(c[0], c[0]+part.Start), 3)
+				part.End = pyRound(min(c[1], c[0]+part.End), 3)
+				out = append(out, part)
+			}
+			previousEstimated = false
 			continue
 		}
-		out = append(out, s)
+		cleaned := cleanChunkText(a.text)
+		if cleaned == "" || runeLen(cleaned) <= 6 && isFiller(cleaned) {
+			continue
+		}
+		for _, s := range sentenceSegments(cleaned, c[0], c[1]-c[0]) {
+			if n := len(out); previousEstimated && n > 0 && out[n-1].Text == s.Text && s.Start-out[n-1].End < 1.0 {
+				out[n-1].End = s.End
+			} else {
+				out = append(out, s)
+			}
+			previousEstimated = true
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	return out

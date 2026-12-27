@@ -682,6 +682,16 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .modal .svc-err { font: 400 14px/20px var(--font); }
 .acts .ok { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; }
 
+/* Keep the action and the privacy notice together on a short display. */
+@media (max-height: 640px) {
+  .modal.wide:has(.svc-top) { padding: 20px 24px; }
+  .svc-top .back { margin-bottom: 4px; }
+  .svc-top h3 { margin-bottom: 12px; }
+  .svc-form { row-gap: 8px; }
+  .svc-top ~ .privacy { margin-top: 12px; padding: 12px; }
+  .svc-top ~ .acts { position: sticky; bottom: -20px; margin: 0 0 -20px; padding: 12px 0 20px; background: var(--bg); }
+}
+
 /* MARK: talking faces — whoever speaks while audio plays (DESIGN.md ›
    说话的头像): a big face swaps between its own mouth, a little open and
    wide open; every face of theirs gets a ring that swells with the voice. */

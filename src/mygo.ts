@@ -4,7 +4,7 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
-/** ASRInput is a change to the transcription settings; an empty key keeps the saved one. */
+/** ASRInput keeps a saved key only if the transcription address still matches. */
 export interface ASRInput {
   provider: string;
   base_url: string;

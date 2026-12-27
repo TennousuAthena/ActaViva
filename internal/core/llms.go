@@ -87,6 +87,14 @@ func hostOf(raw string) string {
 	return strings.ToLower(u.Host)
 }
 
+func schemeOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return u.Scheme
+}
+
 // KeyFor is the saved key that may go to an address: a preset service's to
 // that service, a service's own to where it already goes. Another address
 // needs its key typed in again, so none ends up with someone else.
@@ -101,14 +109,14 @@ func (s Settings) KeyFor(v LLMService) string {
 		if old.ID == v.ID && old.APIKey != "" {
 			was := old.BaseURL
 			if was == "" {
-				was = p.BaseURL
+				was = old.Service().BaseURL
 			}
-			if hostOf(was) == host {
+			if host != "" && hostOf(was) == host && schemeOf(was) == schemeOf(base) {
 				return old.APIKey
 			}
 		}
 	}
-	if p.Where != "custom" && host == hostOf(p.BaseURL) {
+	if p.AtDefault(base) {
 		return s.Keys[p.ID]
 	}
 	return ""

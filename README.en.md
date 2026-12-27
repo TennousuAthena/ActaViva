@@ -54,7 +54,11 @@ The recordings, people and conversations in the screenshots were made up for the
 | Recording (microphone + system sound) | ✓ macOS 14.2 or later | — |
 | Built-in transcription, speakers, voiceprints | ✓ macOS 15 or later | — |
 
-CI builds the installers of all three on every commit. The Windows and Linux apps install and open, but transcribe with a cloud service and need ffmpeg installed.
+CI builds all three platforms on every commit. Windows and Linux use a local or remote transcription service. Install FFmpeg to import or convert media. Importing existing transcripts works without FFmpeg.
+
+**Linux desktops** require GTK 4.14 or later and WebKitGTK 6.0 (`libwebkitgtk-6.0-4`). Use **Ubuntu 24.04 LTS or later**. The default Ubuntu 22.04 LTS repositories lack the required desktop libraries, including for the tarball.
+
+On Ubuntu, install the single package for your architecture with `sudo apt install ./actaviva_*.deb`. APT will install the GStreamer components for MP4 and AAC playback. For a tarball or an older package, run `sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-pulseaudio` and reopen the app. Other distributions also need GStreamer with AAC support and an audio output plugin.
 
 ## Install
 
@@ -72,7 +76,7 @@ They are not signed. On macOS, the first time, right-click the app in Finder and
 
 ### The first time
 
-There is nothing else to install. A short guide walks through a sample recording and ends at two choices:
+On Macs that support built-in transcription, there is nothing else to install. A short guide walks through a sample recording and ends at two choices:
 
 1. **Transcription**: if [oMLX](https://github.com/jundot/omlx) runs here with a speech model, the app uses it. Otherwise the built-in one, after downloading its model:
 
@@ -136,15 +140,23 @@ chmod +x ~/.local/bin/actaviva
 ```
 
 ```bash
-actaviva list | search <words> | find "<a vague description>"
+actaviva --version
+actaviva list [--limit 30] | search <words> | find "<a vague description>"
 actaviva show <id> [--transcript]
 actaviva ask "<a question>" [--rec <id>]
 actaviva todos [--all]
 actaviva import recording.m4a [--kind meeting] [--speakers 3] [--folder <name>]
+actaviva import-transcripts ~/Downloads/transcripts
+actaviva reprocess <id> --from notes
+actaviva process
 actaviva call                              # list the MCP tools
 actaviva call transcript '{"id": "<id>"}'  # call one from the shell
 actaviva mcp                               # stdio MCP server
 ```
+
+`import-transcripts` reads JSON files in a folder. Each transcript needs at least one entry with text in `segments`. Without `source_file`, the app imports the text and timestamps without decoding any audio.
+
+With the desktop app closed, `actaviva process` scans the inbox and watched folders for files unchanged for at least 15 seconds, then processes the queue. Exit code `0` means success, `1` means a task failed during this run (including notes generation), and `2` means an invalid command or argument. Without a language model, the app skips notes.
 
 Agents without MCP can read [`skills/actaviva/SKILL.md`](skills/actaviva/SKILL.md).
 

@@ -144,7 +144,7 @@ function SetupASR() {
     return () => { off(); clearInterval(iv); };
   }, []);
   if (!s || !engine) return html`<b>${tr("选择转写服务")}</b>`;
-  if (s.asr.provider !== "builtin") return html`<b>${s.asr.provider === "omlx" ? tr("将使用本机的 oMLX 转写") : tr("转写服务已设置")}</b>`;
+  if (s.asr.provider !== "builtin") return html`<b>${s.asr.provider === "omlx" && s.asr.local ? tr("将使用本机的 oMLX 转写") : tr("转写服务已设置")}</b>`;
   if (!engine.available) return html`<b>${tr("选择转写服务")}</b>`;
   const m = engine.models.find((x) => x.name === (s.asr.model || engine.default)) || engine.models[0];
   if (!m || m.present) return html`<b>${tr("内置转写已就绪")}</b>`;

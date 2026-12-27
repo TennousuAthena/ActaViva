@@ -233,7 +233,7 @@ func TestSentenceSegmentsLikeTheSkill(t *testing.T) {
 		}
 	}
 	// The same sentence either side of a boundary is joined; fillers go.
-	got := chunkSegments([][2]float64{{0, 2}, {2.5, 4}, {5, 6}}, []string{"好的。", "好的。", "嗯。"})
+	got := chunkSegments([][2]float64{{0, 2}, {2.5, 4}, {5, 6}}, []asrAnswer{{text: "好的。"}, {text: "好的。"}, {text: "嗯。"}})
 	if want := []Segment{{0, 4, "好的。"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("chunk segments %v", got)
 	}
@@ -328,12 +328,12 @@ func TestPythonNumbers(t *testing.T) {
 func TestTranscriptionText(t *testing.T) {
 	for body, want := range map[string]string{`{"text":"  你好。\n"}`: "你好。", `{"text":null}`: "", `{"language":"zh"}`: "",
 		`{"text":"ok","segments":[{"start":0}]}`: "ok"} {
-		if got, err := transcriptionText([]byte(body)); err != nil || got != want {
-			t.Errorf("%s: %q, %v", body, got, err)
+		if got, err := parseASRAnswer([]byte(body)); err != nil || got.text != want {
+			t.Errorf("%s: %q, %v", body, got.text, err)
 		}
 	}
 	for _, body := range []string{`["text"]`, `<html>`, ``} {
-		if _, err := transcriptionText([]byte(body)); err == nil {
+		if _, err := parseASRAnswer([]byte(body)); err == nil {
 			t.Errorf("%s: no error", body)
 		}
 	}
@@ -492,7 +492,7 @@ func TestTranscribeFileOMLX(t *testing.T) {
 	wav := writeWAV(t, pcmOf(threeSpans...))
 	out := filepath.Join(t.TempDir(), "asr")
 	var progress [][2]int
-	err := TranscribeFile(context.Background(), ASRSettings{Provider: "omlx", BaseURL: url + "/v1"}, wav, "zh", out,
+	err := TranscribeFile(context.Background(), ASRSettings{Provider: "omlx", BaseURL: url + "/v1", APIKey: "test-key"}, wav, "zh", out,
 		func(done, total int) { progress = append(progress, [2]int{done, total}) })
 	if err != nil {
 		t.Fatal(err)
@@ -545,6 +545,63 @@ func TestTranscribeFileOMLX(t *testing.T) {
 	}
 	if txt, _ := os.ReadFile(filepath.Join(out, "audio16k.txt")); string(txt) != "大家好，今天开个短会。\n第一件事是发布。\n第二件事是测试！\n" {
 		t.Errorf("txt %q", txt)
+	}
+}
+
+func TestASRServerTimes(t *testing.T) {
+	asrTestSetup(t, "")
+	f := &fakeASR{answer: func(n int, r asrRequest) (int, string) {
+		if !strings.Contains(strings.Join(r.Fields, " "), "response_format=verbose_json") {
+			t.Error("not asking for segments")
+		}
+		if n == 2 {
+			return 200, `{"text":"Third.","segments":[{"start":0,"text":"invalid"}]}`
+		}
+		return 200, `{"segments":[{"start":0.12,"end":0.55,"text":"First."},{"start":1.03,"end":1.9,"text":"Second."}]}`
+	}}
+	a := ASRSettings{Provider: "custom", BaseURL: f.start(t) + "/v1", Model: "whisper-1"}
+	out := t.TempDir()
+	if err := TranscribeFile(t.Context(), a, writeWAV(t, pcmOf(threeSpans...)), "English", out, nil); err != nil {
+		t.Fatal(err)
+	}
+	tf, _ := readTranscript(t, filepath.Join(out, "audio16k.json"))
+	want := []Segment{{.12, .55, "First."}, {1.03, 1.9, "Second."}, {3.32, 3.75, "First."}, {4.23, 5.1, "Second."}, {7.7, 12.3, "Third."}}
+	if len(tf.Segments) != len(want) {
+		t.Fatal(tf.Segments)
+	}
+	for i, s := range tf.Segments {
+		if (Segment{s.Start, s.End, s.Text}) != want[i] {
+			t.Errorf("%d: %+v", i, s)
+		}
+	}
+}
+
+func TestASRUnsupportedFormatAndEmptyText(t *testing.T) {
+	asrTestSetup(t, "")
+	t.Setenv("PATH", t.TempDir())
+	f := &fakeASR{answer: func(n int, r asrRequest) (int, string) {
+		if strings.Contains(strings.Join(r.Fields, " "), "verbose_json") {
+			return 422, "unsupported format"
+		}
+		return 200, `{"text":"   "}`
+	}}
+	a := ASRSettings{Provider: "custom", BaseURL: f.start(t) + "/v1"}
+	if _, _, err := TestASR(t.Context(), a); err == nil || err.Error() != tr("未识别到文字") || len(f.requests) != 2 {
+		t.Errorf("%d requests, %v", len(f.requests), err)
+	}
+}
+
+func TestASRRedirect(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("redirect reached another service") }))
+	defer other.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, 307) }))
+	defer redirect.Close()
+	if _, err := ListModels(t.Context(), ProviderOf("custom"), redirect.URL, "stored"); err == nil {
+		t.Error("accepted redirect")
+	}
+	job := asrJob{endpoint: redirect.URL, key: "stored", api: true}
+	if _, err := job.request(once(t.Context()), []byte("clip"), 100); err == nil {
+		t.Error("sent recording to redirect")
 	}
 }
 
@@ -618,7 +675,7 @@ func TestTranscribeFileStops(t *testing.T) {
 	url := f.start(t)
 	wav := writeWAV(t, pcmOf(threeSpans...))
 	out := filepath.Join(t.TempDir(), "asr")
-	if err := TranscribeFile(context.Background(), omlx(url), wav, "zh", out, nil); err == nil || !strings.Contains(err.Error(), "no oMLX API key") || f.healthN != 0 {
+	if err := TranscribeFile(context.Background(), omlx(strings.TrimSuffix(defaultASRBase, "/v1")), wav, "zh", out, nil); err == nil || !strings.Contains(err.Error(), "no oMLX API key") || f.healthN != 0 {
 		t.Errorf("no key: %v", err)
 	}
 	t.Setenv("OMLX_API_KEY", "from-env")
@@ -642,7 +699,7 @@ func TestTranscribeFileStops(t *testing.T) {
 	if err := TranscribeFile(ctx, omlx(url), wav, "zh", out, nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
 	}
-	if f.requests[0].Auth != "Bearer from-env" {
+	if f.requests[0].Auth != "" {
 		t.Errorf("key %q", f.requests[0].Auth)
 	}
 	if entries, _ := os.ReadDir(out); len(entries) != 0 {

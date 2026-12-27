@@ -149,6 +149,8 @@ func TestKeyStaysWithItsAddress(t *testing.T) {
 		want string
 	}{
 		{custom("a", "https://a.example/v2", ""), "ka"},
+		{custom("a", "http://a.example/v1", ""), ""},
+		{custom("a", "https://a.example:9000/v1", ""), ""},
 		{custom("a", "https://elsewhere.example/v1", ""), ""},
 		{custom("", "https://a.example/v1", ""), ""},
 		{LLMService{Provider: "openai", BaseURL: "https://api.openai.com/v1"}, "ko"},
@@ -159,6 +161,9 @@ func TestKeyStaysWithItsAddress(t *testing.T) {
 		}
 	}
 	s.LLMs = append(s.LLMs, LLMService{ID: "o", Provider: "openai", APIKey: "ko"})
+	if k := s.KeyFor(LLMService{ID: "o", Provider: "deepseek"}); k != "" {
+		t.Fatal("a preset key with no explicit base followed a provider change")
+	}
 	s.LLMUses[UseAsk] = "o"
 	s.DropService("o")
 	if s.Keys["openai"] != "" || s.LLMUses[UseAsk] != "" {

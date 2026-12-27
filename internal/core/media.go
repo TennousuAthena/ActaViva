@@ -171,8 +171,8 @@ func mediaInfo(path string) MediaInfo {
 
 // MARK: - PCM
 
-// packet is how many samples ffmpeg reads of a WAV at a time: a cut that
-// copies starts and ends on one.
+// Keep the 1024-sample packet boundaries used to make existing voiceprints,
+// independent of the local FFmpeg version.
 const packet = 1024
 
 // cutPackets is what `ffmpeg -i wav -ss from -to to -c copy` keeps of a

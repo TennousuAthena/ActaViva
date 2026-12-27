@@ -17,10 +17,10 @@ import { HERE, PickModel, Privacy, Where, type Models } from "./service";
 const USES: [string, string][] = [["notes", tr("纪要")], ["ask", tr("问答")], ["insight", tr("洞察")]];
 /** What a service is called where it writes text: GPT, not OpenAI. */
 const brand = (p: Provider) => p.chat_name || p.name;
-/** The host of an address, with http for one of this computer written without. */
-const hostOf = (raw: string) => {
+/** Keep the scheme and port when comparing a service with a saved key. */
+const addressOf = (raw: string) => {
   const a = raw.trim();
-  try { return new URL(a.includes("://") ? a : "https://" + a).host; } catch { return ""; }
+  try { return new URL(a.includes("://") ? a : "https://" + a); } catch { return null; }
 };
 const isAddress = (raw: string) => /^(https?:\/\/)?(localhost|\[[0-9a-f:]+\]|[\w-]+(\.[\w-]+)+|[\w-]+:\d+)/i.test(raw.trim());
 
@@ -129,9 +129,10 @@ function Connect({ p, now, s, main, providers, up, scanning, scan, pasted, back,
   const [reach, setReach] = useState<Reach>(now?.reach || HERE);
   const [more, setMore] = useState(false);
   const [test, setTest] = useState<{ busy?: boolean; ok?: string; error?: string }>({});
-  const typed = key.trim(), host = hostOf(base);
-  // The saved key stays with its address, as in Go.
-  const savedKey = now?.has_key && hostOf(now.base_url || p.base_url) === host ? now.key_hint : !custom && hostOf(p.base_url) === host ? s.keys[p.id] || "" : "";
+  const typed = key.trim(), host = addressOf(base)?.host || "";
+  const origin = addressOf(draft)?.origin;
+  const savedKey = now?.has_key && origin && addressOf(now.base_url || p.base_url)?.origin === origin ? now.key_hint
+    : !custom && draft.trim().replace(/\/+$/, "") === p.base_url ? s.keys[p.id] || "" : "";
   // A typed key is tried only once its shape is known to fit one of the four:
   // one that is another's is never sent. A custom service takes any.
   const known = guess.key === typed, fits = known && (custom || guess.ids.length === 0 || guess.ids.includes(p.id));
@@ -204,7 +205,11 @@ function Connect({ p, now, s, main, providers, up, scanning, scan, pasted, back,
 
   const leave = () => { const b = draft.trim(); setDraft(b); setBase(b); };
   const url = html`<label class="lbl" for="svc-url">${tr("地址")}</label>
-    <input id="svc-url" class="input" placeholder="https://example.com/v1" spellcheck=${false} autofocus=${custom && !now} value=${draft} onInput=${(e: Event) => setDraft(value(e))} onBlur=${leave}
+    <input id="svc-url" class="input" placeholder="https://example.com/v1" spellcheck=${false} autofocus=${custom && !now} value=${draft} onInput=${(e: Event) => {
+      const next = value(e);
+      if (origin && addressOf(next)?.origin !== origin) setKey("");
+      setDraft(next);
+    }} onBlur=${leave}
       onPaste=${(e: ClipboardEvent) => setTimeout(() => { const b = (e.target as HTMLInputElement).value.trim(); setDraft(b); setBase(b); })}
       onKeyDown=${(e: KeyboardEvent) => e.key === "Enter" && !e.isComposing && leave()} />`;
   const title = html`<label class="lbl" for="svc-name">${tr("名称")}</label>

@@ -80,6 +80,19 @@ jobs:
         env:
           MYGO_NATIVE_CACHE: ${{ runner.temp }}/native-builds
         run: bun run build -- -platform "${{ matrix.platform }}"
+      - name: Check AAC playback dependencies and the packaged command line
+        if: matrix.name == 'Linux'
+        run: |
+          for arch in amd64 arm64; do
+            deps="$(dpkg-deb -f build/linux-"$arch"/*.deb Depends)"
+            grep -Fq gstreamer1.0-plugins-good <<< "$deps"
+            grep -Fq gstreamer1.0-libav <<< "$deps"
+          done
+          dir="$(mktemp -d)"
+          dpkg-deb -x build/linux-amd64/*.deb "$dir"
+          export ACTAVIVA_HOME="$dir/library" ACTAVIVA_VOICEPRINTS="$dir/voices"
+          "$dir/usr/bin/actaviva" --version
+          "$dir/usr/bin/actaviva" list
       - uses: actions/upload-artifact@v7
         with:
           name: ActaViva-${{ matrix.name }}
