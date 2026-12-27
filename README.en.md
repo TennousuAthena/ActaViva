@@ -29,7 +29,7 @@ The interface is in English, Simplified Chinese and Traditional Chinese, followi
 - **To-dos**: owners and due dates from every meeting, yours first.
 - **Folders**: one for a project or a course, with one level of subfolders, filled by dragging; they work alongside types and tags.
 - **For agents**: an MCP server, over stdio or HTTP, and a command line, so Claude Code, Codex and others can read transcripts and notes, file recordings and correct transcripts. You set what they may do; they can't delete a recording.
-- **Privacy**: audio stays on your Mac by default; only text goes to the AI service you choose. Before you use a service somewhere else, the app says what will be uploaded and who can read it.
+- **Privacy**: audio stays on your Mac by default; only text goes to the AI services you choose, one for everything or one each for notes, questions and insights. Before you use a service somewhere else, the app says what will be uploaded and who can read it.
 
 <table>
   <tr>
