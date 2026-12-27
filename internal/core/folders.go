@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/sqlite"
+	"actaviva/internal/sqlite"
 )
 
 // FolderInfo is a folder and how many recordings are in it, those of the

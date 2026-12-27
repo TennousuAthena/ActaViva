@@ -1,0 +1,52 @@
+// Loopback only. This server handles the test PCM clip and canned replies.
+// It is never linked into an app. No device receives the host's oMLX key.
+import { readFileSync } from 'node:fs'
+
+const sample = readFileSync(process.env.ACTAVIVA_TEST_PCM)
+const useOMLX = process.argv.includes('--omlx')
+const model = 'Qwen3-ASR-1.7B-8bit'
+const chinese = {
+  title: 'Library', kind: 'meeting', summary: '图书馆下周一上午九点开放，嘉慧负责发送通知。',
+  topics: [{ title: '开放安排', summary: '周一上午开放。', evidence: ['L1'] }],
+  todos: [{ text: '发送通知', owner: '嘉慧', evidence: ['L1'] }]
+}
+const english = {
+  title: 'Library', kind: 'meeting', summary: 'The library opens at nine on Monday. A notice will go out.',
+  topics: [{ title: 'Opening', summary: 'Monday morning', evidence: ['L1'] }],
+  todos: [{ text: 'Send a notice', owner: 'Jia', evidence: ['L1'] }]
+}
+const denied = () => new Response(null, { status: 400 })
+Bun.serve({
+  hostname: '127.0.0.1', port: 31683, idleTimeout: 120, maxRequestBodySize: 1024 * 1024,
+  async fetch(req) {
+    if (req.method !== 'POST') return denied()
+    const path = new URL(req.url).pathname
+    if (path === '/v1/audio/transcriptions') {
+      const form = await req.formData()
+      const audio = form.get('file')
+      if (!(audio instanceof File) || form.get('model') !== model) return denied()
+      const bytes = Buffer.from(await audio.arrayBuffer())
+      if (bytes.length < 12044 || !sample.includes(bytes.subarray(44))) return denied()
+      if (!useOMLX) return Response.json({ text: '图书馆下周一上午九点开放。' })
+      const body = new FormData()
+      body.set('file', audio, 'sample.wav')
+      body.set('model', model)
+      body.set('response_format', 'json')
+      const key = process.env.OMLX_API_KEY
+      const res = await fetch('http://127.0.0.1:8000/v1/audio/transcriptions', {
+        method: 'POST', body, redirect: 'error', headers: key ? { Authorization: 'Bearer ' + key } : {}
+      })
+      if (!res.ok) return denied()
+      return Response.json({ text: (await res.json()).text })
+    }
+    if (path === '/v1/chat/completions') {
+      const request = await req.json()
+      if (request.model !== 'fixture') return denied()
+      const question = request.messages.at(-1).content
+      const content = question.includes('When?') ? '09:00 [L1]' : JSON.stringify(question.includes('English') ? english : chinese)
+      return Response.json({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] })
+    }
+    return denied()
+  }
+})
+console.log('ActaViva test service on 127.0.0.1:31683. Transcription: ' + (useOMLX ? 'oMLX' : 'fixture'))

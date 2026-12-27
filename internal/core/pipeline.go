@@ -30,7 +30,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sqlite"
+	"actaviva/internal/sqlite"
 	"golang.org/x/text/unicode/norm"
 )
 

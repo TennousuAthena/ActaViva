@@ -21,7 +21,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/egoist/mygo/plugins/sqlite"
+	"actaviva/internal/sqlite"
 )
 
 // EditPart is one part of an edited stretch.

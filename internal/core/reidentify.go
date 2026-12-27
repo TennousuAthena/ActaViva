@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/egoist/mygo/plugins/sqlite"
+	"actaviva/internal/sqlite"
 )
 
 // VoiceJob is how far 在旧录音里认人 has come.

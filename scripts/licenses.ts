@@ -39,6 +39,10 @@ for (const line of [...new Set(mods.trim().split("\n"))].filter(Boolean).sort())
   add(path, dir);
 }
 
+// HarmonyOS links its own SQLite instead of MyGo's desktop plugin.
+const sqlite = "github.com/mattn/go-sqlite3";
+add(sqlite, execSync(`go list -m -f '{{.Dir}}' ${sqlite}`, { encoding: "utf8" }).trim());
+
 // Swift: the packages linked into the speech engine.
 const checkouts = ["modules/speech/swift/.build/checkouts", "modules/speech/swift/.build/mygo-debug/checkouts"].find((d) => existsSync(d));
 if (!checkouts) throw new Error("build the speech module first: ./node_modules/.bin/mygo native check modules/speech");

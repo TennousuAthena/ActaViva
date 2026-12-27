@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sqlite"
+	"actaviva/internal/sqlite"
 )
 
 var schema = []string{

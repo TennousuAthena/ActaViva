@@ -1,0 +1,80 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "mainElement": "EntryAbility",
+    "deviceTypes": [
+      "2in1"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "icon": "$media:app_icon",
+        "label": "$string:name",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:page",
+        "exported": true,
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "ohos.want.action.home"
+            ]
+          }
+        ],
+        "launchType": "singleton",
+        "minWindowWidth": 760,
+        "minWindowHeight": 520,
+        "metadata": [
+          {
+            "name": "ohos.ability.window.width",
+            "value": "1280"
+          },
+          {
+            "name": "ohos.ability.window.height",
+            "value": "860"
+          },
+          {
+            "name": "ohos.ability.window.left",
+            "value": "center"
+          },
+          {
+            "name": "ohos.ability.window.top",
+            "value": "center"
+          }
+        ]
+      }
+    ],
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET"
+      },
+      {
+        "name": "ohos.permission.MICROPHONE",
+        "reason": "$string:record_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
+      },
+      {
+        "name": "ohos.permission.INHERIT_PARENT_PERMISSION"
+      }
+    ],
+    "compressNativeLibs": true,
+    "extractNativeLibs": true,
+    "executableBinaryPaths": [
+      {
+        "path": "libs/arm64-v8a/library.bin"
+      }
+    ]
+  }
+}

@@ -1,0 +1,320 @@
+{
+  "string": [
+    {
+      "name": "name",
+      "value": "ActaViva"
+    },
+    {
+      "name": "record_reason",
+      "value": "Record audio from the microphone when you start a recording."
+    },
+    {
+      "name": "library",
+      "value": "Recordings"
+    },
+    {
+      "name": "record",
+      "value": "Record"
+    },
+    {
+      "name": "import_file",
+      "value": "Import"
+    },
+    {
+      "name": "todos",
+      "value": "To-dos"
+    },
+    {
+      "name": "settings",
+      "value": "Settings"
+    },
+    {
+      "name": "folders",
+      "value": "Folders"
+    },
+    {
+      "name": "new_folder",
+      "value": "New folder"
+    },
+    {
+      "name": "folder_name",
+      "value": "Folder name"
+    },
+    {
+      "name": "move",
+      "value": "Move to"
+    },
+    {
+      "name": "unfiled",
+      "value": "Unfiled"
+    },
+    {
+      "name": "back",
+      "value": "Back"
+    },
+    {
+      "name": "search",
+      "value": "Search recordings and transcripts"
+    },
+    {
+      "name": "empty",
+      "value": "No recordings yet"
+    },
+    {
+      "name": "no_match",
+      "value": "No results"
+    },
+    {
+      "name": "no_todos",
+      "value": "No to-dos"
+    },
+    {
+      "name": "mic",
+      "value": "Microphone"
+    },
+    {
+      "name": "system_audio",
+      "value": "System audio"
+    },
+    {
+      "name": "start",
+      "value": "Start recording"
+    },
+    {
+      "name": "pause",
+      "value": "Pause"
+    },
+    {
+      "name": "resume",
+      "value": "Resume"
+    },
+    {
+      "name": "finish",
+      "value": "Finish"
+    },
+    {
+      "name": "recording",
+      "value": "Recording"
+    },
+    {
+      "name": "paused",
+      "value": "Paused"
+    },
+    {
+      "name": "preview",
+      "value": "Live transcript"
+    },
+    {
+      "name": "preview_hint",
+      "value": "Mandarin preview stays on this PC. Transcribe the full recording after saving."
+    },
+    {
+      "name": "preview_failed",
+      "value": "Live transcript unavailable. Recording continues."
+    },
+    {
+      "name": "mic_denied",
+      "value": "Allow microphone access for ActaViva in system settings."
+    },
+    {
+      "name": "record_failed",
+      "value": "Couldn’t record. Check the input and permissions."
+    },
+    {
+      "name": "interrupted",
+      "value": "Recording interrupted. The audio captured so far was kept."
+    },
+    {
+      "name": "recover",
+      "value": "Recover recording"
+    },
+    {
+      "name": "play",
+      "value": "Play"
+    },
+    {
+      "name": "play_failed",
+      "value": "Couldn’t play this recording"
+    },
+    {
+      "name": "transcript",
+      "value": "Transcript"
+    },
+    {
+      "name": "notes",
+      "value": "Notes"
+    },
+    {
+      "name": "no_notes",
+      "value": "No notes yet"
+    },
+    {
+      "name": "generate",
+      "value": "Generate notes"
+    },
+    {
+      "name": "ask",
+      "value": "Ask"
+    },
+    {
+      "name": "question",
+      "value": "Ask about this recording"
+    },
+    {
+      "name": "send",
+      "value": "Ask"
+    },
+    {
+      "name": "local_asr",
+      "value": "On device · Mandarin"
+    },
+    {
+      "name": "asr_failed",
+      "value": "On-device recognition unavailable. Choose a service in Settings."
+    },
+    {
+      "name": "transcribe",
+      "value": "Transcribe"
+    },
+    {
+      "name": "manual",
+      "value": "Enter transcript"
+    },
+    {
+      "name": "edit",
+      "value": "Edit"
+    },
+    {
+      "name": "undo",
+      "value": "Undo"
+    },
+    {
+      "name": "rename",
+      "value": "Rename"
+    },
+    {
+      "name": "delete_item",
+      "value": "Delete"
+    },
+    {
+      "name": "confirm_delete",
+      "value": "Delete this recording, transcript and notes?"
+    },
+    {
+      "name": "export_file",
+      "value": "Export"
+    },
+    {
+      "name": "exported",
+      "value": "Exported"
+    },
+    {
+      "name": "save",
+      "value": "Save"
+    },
+    {
+      "name": "saved",
+      "value": "Saved"
+    },
+    {
+      "name": "cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "close",
+      "value": "Close"
+    },
+    {
+      "name": "theme",
+      "value": "Appearance"
+    },
+    {
+      "name": "auto_theme",
+      "value": "System"
+    },
+    {
+      "name": "light_theme",
+      "value": "Light"
+    },
+    {
+      "name": "dark_theme",
+      "value": "Dark"
+    },
+    {
+      "name": "asr_service",
+      "value": "Transcription"
+    },
+    {
+      "name": "text_service",
+      "value": "Language model"
+    },
+    {
+      "name": "model",
+      "value": "Model name"
+    },
+    {
+      "name": "address",
+      "value": "OpenAI-compatible base URL"
+    },
+    {
+      "name": "key",
+      "value": "API key (optional)"
+    },
+    {
+      "name": "key_saved",
+      "value": "Key saved"
+    },
+    {
+      "name": "clear",
+      "value": "Clear"
+    },
+    {
+      "name": "warn_asr",
+      "value": "This service receives the full audio when you use it for transcription."
+    },
+    {
+      "name": "warn_llm",
+      "value": "The service can read transcripts, notes and questions you send it."
+    },
+    {
+      "name": "warn_http",
+      "value": "This connection is not encrypted."
+    },
+    {
+      "name": "warn_local",
+      "value": "A local service may forward content to another device."
+    },
+    {
+      "name": "failed",
+      "value": "Couldn’t finish. Please try again."
+    },
+    {
+      "name": "formats",
+      "value": "WAV, M4A, MP3, AAC, MP4 and JSON transcripts"
+    },
+    {
+      "name": "loading",
+      "value": "Working…"
+    },
+    {
+      "name": "reasons",
+      "value": "Decisions"
+    },
+    {
+      "name": "questions",
+      "value": "Open questions"
+    },
+    {
+      "name": "licenses",
+      "value": "Third-party licenses"
+    },
+    {
+      "name": "language",
+      "value": "Language"
+    },
+    {
+      "name": "format_error",
+      "value": "This device cannot decode the audio."
+    }
+  ]
+}

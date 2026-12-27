@@ -28,6 +28,7 @@ Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), w
 | LobeHub icons (`@lobehub/icons-static-svg`) | MIT; each mark belongs to its company |
 | [DiceBear](https://www.dicebear.com) (`@dicebear/core`) | MIT |
 | Notionists, Notionists Neutral (`@dicebear/notionists`, `@dicebear/notionists-neutral`) | code MIT; artwork by Zoish, CC0 1.0 |
+| [go-sqlite3](https://github.com/mattn/go-sqlite3) and [SQLite](https://sqlite.org/copyright.html) (HarmonyOS) | MIT and public domain |
 | [go-pinyin](https://github.com/mozillazg/go-pinyin) | MIT |
 | [purego](https://github.com/ebitengine/purego) | Apache-2.0 |
 | [golang.org/x](https://pkg.go.dev/golang.org/x) (crypto, image, [net/websocket](https://pkg.go.dev/golang.org/x/net/websocket), sys, text) | BSD-3-Clause |

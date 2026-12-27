@@ -20,6 +20,8 @@ import (
 
 // LiveMeta is what a live folder says about its recording.
 type LiveMeta struct {
+	// PCM16 marks a native 16 kHz mono recorder. Desktop tracks are AAC.
+	PCM16      bool   `json:"pcm16,omitempty"`
 	Started    string `json:"started"`
 	Microphone bool   `json:"microphone"`
 	System     bool   `json:"system"`
@@ -96,6 +98,9 @@ func FinishLive(ctx context.Context, dir string, heard map[string]bool) (string,
 		if st, err := os.Stat(dir); err == nil {
 			started = st.ModTime()
 		}
+	}
+	if meta.PCM16 {
+		return finishPCM(ctx, dir, meta, started)
 	}
 	tracks := []string{}
 	for _, name := range []string{"system", "mic"} {

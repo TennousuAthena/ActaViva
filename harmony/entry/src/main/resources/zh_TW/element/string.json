@@ -1,0 +1,320 @@
+{
+  "string": [
+    {
+      "name": "name",
+      "value": "ActaViva"
+    },
+    {
+      "name": "record_reason",
+      "value": "用於錄製所選的麥克風音訊。"
+    },
+    {
+      "name": "library",
+      "value": "所有錄音"
+    },
+    {
+      "name": "record",
+      "value": "錄音"
+    },
+    {
+      "name": "import_file",
+      "value": "匯入"
+    },
+    {
+      "name": "todos",
+      "value": "待辦"
+    },
+    {
+      "name": "settings",
+      "value": "設定"
+    },
+    {
+      "name": "folders",
+      "value": "檔案夾"
+    },
+    {
+      "name": "new_folder",
+      "value": "新增檔案夾"
+    },
+    {
+      "name": "folder_name",
+      "value": "檔案夾名稱"
+    },
+    {
+      "name": "move",
+      "value": "移至"
+    },
+    {
+      "name": "unfiled",
+      "value": "未歸檔"
+    },
+    {
+      "name": "back",
+      "value": "返回"
+    },
+    {
+      "name": "search",
+      "value": "搜尋錄音和逐字稿"
+    },
+    {
+      "name": "empty",
+      "value": "尚無錄音"
+    },
+    {
+      "name": "no_match",
+      "value": "沒有符合的結果"
+    },
+    {
+      "name": "no_todos",
+      "value": "尚無待辦"
+    },
+    {
+      "name": "mic",
+      "value": "麥克風"
+    },
+    {
+      "name": "system_audio",
+      "value": "系統音訊"
+    },
+    {
+      "name": "start",
+      "value": "開始錄音"
+    },
+    {
+      "name": "pause",
+      "value": "暫停"
+    },
+    {
+      "name": "resume",
+      "value": "繼續"
+    },
+    {
+      "name": "finish",
+      "value": "結束錄音"
+    },
+    {
+      "name": "recording",
+      "value": "錄音中"
+    },
+    {
+      "name": "paused",
+      "value": "已暫停"
+    },
+    {
+      "name": "preview",
+      "value": "即時轉寫"
+    },
+    {
+      "name": "preview_hint",
+      "value": "僅在本機辨識國語，錄音結束後可產生完整逐字稿。"
+    },
+    {
+      "name": "preview_failed",
+      "value": "即時轉寫無法使用，錄音仍在進行"
+    },
+    {
+      "name": "mic_denied",
+      "value": "請在系統設定中允許 ActaViva 使用麥克風。"
+    },
+    {
+      "name": "record_failed",
+      "value": "無法錄音，請檢查音訊裝置及權限。"
+    },
+    {
+      "name": "interrupted",
+      "value": "錄音中斷，已保留錄到的音訊。"
+    },
+    {
+      "name": "recover",
+      "value": "復原錄音"
+    },
+    {
+      "name": "play",
+      "value": "播放"
+    },
+    {
+      "name": "play_failed",
+      "value": "無法播放此錄音"
+    },
+    {
+      "name": "transcript",
+      "value": "逐字稿"
+    },
+    {
+      "name": "notes",
+      "value": "紀要"
+    },
+    {
+      "name": "no_notes",
+      "value": "尚無紀要"
+    },
+    {
+      "name": "generate",
+      "value": "產生紀要"
+    },
+    {
+      "name": "ask",
+      "value": "問答"
+    },
+    {
+      "name": "question",
+      "value": "針對這段錄音提問"
+    },
+    {
+      "name": "send",
+      "value": "提問"
+    },
+    {
+      "name": "local_asr",
+      "value": "本機轉寫 · 國語"
+    },
+    {
+      "name": "asr_failed",
+      "value": "本機辨識無法使用，可在設定中設定轉寫服務。"
+    },
+    {
+      "name": "transcribe",
+      "value": "轉寫"
+    },
+    {
+      "name": "manual",
+      "value": "輸入逐字稿"
+    },
+    {
+      "name": "edit",
+      "value": "編輯"
+    },
+    {
+      "name": "undo",
+      "value": "復原"
+    },
+    {
+      "name": "rename",
+      "value": "重新命名"
+    },
+    {
+      "name": "delete_item",
+      "value": "刪除"
+    },
+    {
+      "name": "confirm_delete",
+      "value": "刪除此錄音及其逐字稿和紀要？"
+    },
+    {
+      "name": "export_file",
+      "value": "匯出"
+    },
+    {
+      "name": "exported",
+      "value": "已匯出"
+    },
+    {
+      "name": "save",
+      "value": "儲存"
+    },
+    {
+      "name": "saved",
+      "value": "已儲存"
+    },
+    {
+      "name": "cancel",
+      "value": "取消"
+    },
+    {
+      "name": "close",
+      "value": "關閉"
+    },
+    {
+      "name": "theme",
+      "value": "外觀"
+    },
+    {
+      "name": "auto_theme",
+      "value": "跟隨系統"
+    },
+    {
+      "name": "light_theme",
+      "value": "淺色"
+    },
+    {
+      "name": "dark_theme",
+      "value": "深色"
+    },
+    {
+      "name": "asr_service",
+      "value": "轉寫服務"
+    },
+    {
+      "name": "text_service",
+      "value": "語言模型"
+    },
+    {
+      "name": "model",
+      "value": "模型名稱"
+    },
+    {
+      "name": "address",
+      "value": "服務位址（相容於 OpenAI）"
+    },
+    {
+      "name": "key",
+      "value": "API Key（選填）"
+    },
+    {
+      "name": "key_saved",
+      "value": "金鑰已儲存"
+    },
+    {
+      "name": "clear",
+      "value": "清除"
+    },
+    {
+      "name": "warn_asr",
+      "value": "使用此服務轉寫時，會傳送完整錄音，對方可聽取錄音內容。"
+    },
+    {
+      "name": "warn_llm",
+      "value": "產生紀要和問答時，服務方可讀取逐字稿、紀要和問題。"
+    },
+    {
+      "name": "warn_http",
+      "value": "此連線未加密。"
+    },
+    {
+      "name": "warn_local",
+      "value": "本機服務也可能將內容轉送至其他裝置。"
+    },
+    {
+      "name": "failed",
+      "value": "操作失敗，請重試。"
+    },
+    {
+      "name": "formats",
+      "value": "支援 WAV、M4A、MP3、AAC、MP4 和 JSON 逐字稿"
+    },
+    {
+      "name": "loading",
+      "value": "處理中"
+    },
+    {
+      "name": "reasons",
+      "value": "結論"
+    },
+    {
+      "name": "questions",
+      "value": "待確認事項"
+    },
+    {
+      "name": "licenses",
+      "value": "第三方授權"
+    },
+    {
+      "name": "language",
+      "value": "語言"
+    },
+    {
+      "name": "format_error",
+      "value": "系統無法解碼此音訊"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "apiType": "stageMode",
+  "buildOption": { "nativeLib": { "collectAllLibs": true, "debugSymbol": { "strip": false, "exclude": [] } } },
+  "targets": [{ "name": "default" }]
+}

@@ -26,6 +26,8 @@
 | `ActaViva-Windows` | x64 或 ARM64 · 安装程序 | 实验版。可导入音视频或已有原文，音频转写需连接转写服务。 |
 | `ActaViva-Linux` | x64 或 ARM64 · DEB、RPM 或 tar.gz | 实验版。功能与 Windows 版相同，需要 GTK 4.14 及以上版本和 WebKitGTK 6.0。 |
 
+[原生鸿蒙 PC 实验版](harmony/README.md) 适用于 HarmonyOS 7（API 26）的 ARM64 二合一设备，需单独构建和签名。
+
 **Ubuntu** 请使用 24.04 LTS 或更高版本。22.04 的默认软件源缺少桌面运行库。在仅含对应架构 DEB 包的目录里运行 `sudo apt install ./actaviva_*.deb`，会一并安装播放 AAC 所需的 GStreamer 插件。
 
 Windows 和 Linux 导入音视频需要 FFmpeg。macOS 仅在系统无法解码时需要。单独导入 JSON 原文无需 FFmpeg。

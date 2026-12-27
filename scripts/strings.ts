@@ -65,7 +65,7 @@ function pageTexts(file: string) {
 }
 
 const list = (dir: string, end: string) => readdirSync(join(root, dir)).filter(f => f.endsWith(end) && !/_(test|e2e)\.go$/.test(f)).map(f => join(dir, f));
-for (const f of [...list("cmd/actaviva", ".go"), ...list("internal/core", ".go"), ...list("modules/speech", ".go"), ...list("modules/media", ".go"), ...list("modules/recorder", ".go")]) goTexts(f);
+for (const f of [...list("cmd/actaviva", ".go"), ...list("cmd/harmony", ".go"), ...list("internal/core", ".go"), ...list("modules/speech", ".go"), ...list("modules/media", ".go"), ...list("modules/recorder", ".go")]) goTexts(f);
 for (const f of list("src", ".ts")) if (f !== "src/mygo.ts") pageTexts(f);
 
 const holes = (s: string) => [...s.replace(/\{(\d)\|[^|{}]*\|[^|{}]*\}/g, "").matchAll(/%%|%(?:\[\d+\])?[-+0#]*[\d.]*[a-zA-Z]|\{\d\}/g)].map(m => m[0]).filter(h => h !== "%%");

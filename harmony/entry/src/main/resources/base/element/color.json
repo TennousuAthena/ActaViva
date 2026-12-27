@@ -1,0 +1,36 @@
+{
+  "color": [
+    {
+      "name": "page",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "fill",
+      "value": "#F5F5F5"
+    },
+    {
+      "name": "hover",
+      "value": "#EBEBEB"
+    },
+    {
+      "name": "selected",
+      "value": "#E0E0E0"
+    },
+    {
+      "name": "ink",
+      "value": "#181818"
+    },
+    {
+      "name": "dim",
+      "value": "#6A6A6A"
+    },
+    {
+      "name": "accent",
+      "value": "#0071E3"
+    },
+    {
+      "name": "tint",
+      "value": "#E3ECFA"
+    }
+  ]
+}

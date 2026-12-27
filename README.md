@@ -26,6 +26,8 @@ Sign in to GitHub, open the [latest successful build on main](https://github.com
 | `ActaViva-Windows` | x64 or ARM64 · installer | Experimental. Import media or transcripts and use a transcription service for audio. |
 | `ActaViva-Linux` | x64 or ARM64 · DEB, RPM or tar.gz | Experimental. Same features as Windows. Requires GTK 4.14+ and WebKitGTK 6.0. |
 
+An experimental [native HarmonyOS PC build](harmony/README.md) runs on ARM64 2-in-1 devices with HarmonyOS 7 (API 26). Build and sign it separately.
+
 **Ubuntu** users need 24.04 LTS or later. The standard 22.04 repositories lack the required desktop libraries. With just the matching DEB in the directory, run `sudo apt install ./actaviva_*.deb` to include the GStreamer AAC playback plugins.
 
 Install FFmpeg to import media on Windows or Linux, or for formats macOS can't decode. Importing transcript JSON alone needs no FFmpeg.

@@ -1,0 +1,320 @@
+{
+  "string": [
+    {
+      "name": "name",
+      "value": "ActaViva"
+    },
+    {
+      "name": "record_reason",
+      "value": "用于录制你选择的麦克风音频。"
+    },
+    {
+      "name": "library",
+      "value": "全部录音"
+    },
+    {
+      "name": "record",
+      "value": "录音"
+    },
+    {
+      "name": "import_file",
+      "value": "导入"
+    },
+    {
+      "name": "todos",
+      "value": "待办"
+    },
+    {
+      "name": "settings",
+      "value": "设置"
+    },
+    {
+      "name": "folders",
+      "value": "文件夹"
+    },
+    {
+      "name": "new_folder",
+      "value": "新建文件夹"
+    },
+    {
+      "name": "folder_name",
+      "value": "文件夹名称"
+    },
+    {
+      "name": "move",
+      "value": "移至"
+    },
+    {
+      "name": "unfiled",
+      "value": "未归档"
+    },
+    {
+      "name": "back",
+      "value": "返回"
+    },
+    {
+      "name": "search",
+      "value": "搜索录音和原文"
+    },
+    {
+      "name": "empty",
+      "value": "暂无录音"
+    },
+    {
+      "name": "no_match",
+      "value": "无匹配结果"
+    },
+    {
+      "name": "no_todos",
+      "value": "暂无待办"
+    },
+    {
+      "name": "mic",
+      "value": "麦克风"
+    },
+    {
+      "name": "system_audio",
+      "value": "系统音频"
+    },
+    {
+      "name": "start",
+      "value": "开始录音"
+    },
+    {
+      "name": "pause",
+      "value": "暂停"
+    },
+    {
+      "name": "resume",
+      "value": "继续"
+    },
+    {
+      "name": "finish",
+      "value": "结束录音"
+    },
+    {
+      "name": "recording",
+      "value": "正在录音"
+    },
+    {
+      "name": "paused",
+      "value": "已暂停"
+    },
+    {
+      "name": "preview",
+      "value": "实时转写"
+    },
+    {
+      "name": "preview_hint",
+      "value": "仅在本机识别普通话，录音结束后可生成完整原文。"
+    },
+    {
+      "name": "preview_failed",
+      "value": "实时转写不可用，录音仍在继续"
+    },
+    {
+      "name": "mic_denied",
+      "value": "请在系统设置中允许 ActaViva 使用麦克风。"
+    },
+    {
+      "name": "record_failed",
+      "value": "无法录音，请检查音频设备及权限。"
+    },
+    {
+      "name": "interrupted",
+      "value": "录音中断，已保留录到的音频。"
+    },
+    {
+      "name": "recover",
+      "value": "恢复录音"
+    },
+    {
+      "name": "play",
+      "value": "播放"
+    },
+    {
+      "name": "play_failed",
+      "value": "无法播放此录音"
+    },
+    {
+      "name": "transcript",
+      "value": "原文"
+    },
+    {
+      "name": "notes",
+      "value": "纪要"
+    },
+    {
+      "name": "no_notes",
+      "value": "暂无纪要"
+    },
+    {
+      "name": "generate",
+      "value": "生成纪要"
+    },
+    {
+      "name": "ask",
+      "value": "问答"
+    },
+    {
+      "name": "question",
+      "value": "针对这条录音提问"
+    },
+    {
+      "name": "send",
+      "value": "提问"
+    },
+    {
+      "name": "local_asr",
+      "value": "本机转写 · 普通话"
+    },
+    {
+      "name": "asr_failed",
+      "value": "本机识别不可用，可在设置中配置转写服务。"
+    },
+    {
+      "name": "transcribe",
+      "value": "转写"
+    },
+    {
+      "name": "manual",
+      "value": "输入原文"
+    },
+    {
+      "name": "edit",
+      "value": "修改"
+    },
+    {
+      "name": "undo",
+      "value": "撤销"
+    },
+    {
+      "name": "rename",
+      "value": "重命名"
+    },
+    {
+      "name": "delete_item",
+      "value": "删除"
+    },
+    {
+      "name": "confirm_delete",
+      "value": "删除此录音及其原文和纪要？"
+    },
+    {
+      "name": "export_file",
+      "value": "导出"
+    },
+    {
+      "name": "exported",
+      "value": "已导出"
+    },
+    {
+      "name": "save",
+      "value": "保存"
+    },
+    {
+      "name": "saved",
+      "value": "已保存"
+    },
+    {
+      "name": "cancel",
+      "value": "取消"
+    },
+    {
+      "name": "close",
+      "value": "关闭"
+    },
+    {
+      "name": "theme",
+      "value": "外观"
+    },
+    {
+      "name": "auto_theme",
+      "value": "跟随系统"
+    },
+    {
+      "name": "light_theme",
+      "value": "浅色"
+    },
+    {
+      "name": "dark_theme",
+      "value": "深色"
+    },
+    {
+      "name": "asr_service",
+      "value": "转写服务"
+    },
+    {
+      "name": "text_service",
+      "value": "大模型"
+    },
+    {
+      "name": "model",
+      "value": "模型名称"
+    },
+    {
+      "name": "address",
+      "value": "服务地址（兼容 OpenAI）"
+    },
+    {
+      "name": "key",
+      "value": "API Key（可选）"
+    },
+    {
+      "name": "key_saved",
+      "value": "已保存密钥"
+    },
+    {
+      "name": "clear",
+      "value": "清除"
+    },
+    {
+      "name": "warn_asr",
+      "value": "使用此服务转写时，将发送完整录音，对方可听取录音内容。"
+    },
+    {
+      "name": "warn_llm",
+      "value": "生成纪要和问答时，服务方可读取原文、纪要及提问。"
+    },
+    {
+      "name": "warn_http",
+      "value": "此连接未加密。"
+    },
+    {
+      "name": "warn_local",
+      "value": "本机服务也可能将内容转发至其他设备。"
+    },
+    {
+      "name": "failed",
+      "value": "操作失败，请重试。"
+    },
+    {
+      "name": "formats",
+      "value": "支持 WAV、M4A、MP3、AAC、MP4 和 JSON 转写文件"
+    },
+    {
+      "name": "loading",
+      "value": "正在处理"
+    },
+    {
+      "name": "reasons",
+      "value": "结论"
+    },
+    {
+      "name": "questions",
+      "value": "待定问题"
+    },
+    {
+      "name": "licenses",
+      "value": "第三方许可"
+    },
+    {
+      "name": "language",
+      "value": "语言"
+    },
+    {
+      "name": "format_error",
+      "value": "系统无法解码此音频"
+    }
+  ]
+}
