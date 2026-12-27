@@ -4,11 +4,10 @@ package core
 // project, a course, a client. Each has one of the soft colors.
 
 import (
-	"fmt"
+	"actaviva/internal/i18n"
 	"slices"
 	"sort"
 	"strings"
-	"unicode/utf8"
 )
 
 // TagInfo is a tag, its color and how many recordings have it.
@@ -24,8 +23,9 @@ const MaxTags = 8
 // cleanTag trims a tag and drops a leading #; "" when nothing is left.
 func cleanTag(t string) string {
 	t = strings.Join(strings.Fields(strings.TrimLeft(strings.TrimSpace(t), "#＃")), " ")
-	if utf8.RuneCountInString(t) > 12 {
-		t = string([]rune(t)[:12])
+	for nameLen(t) > 12 {
+		rs := []rune(t)
+		t = strings.TrimSpace(string(rs[:len(rs)-1]))
 	}
 	return t
 }
@@ -61,7 +61,7 @@ func saveTags(rec *Recording, tags []string) error {
 func SetTags(id string, tags []string) ([]string, error) {
 	rec := GetRec(id)
 	if rec == nil {
-		return nil, fmt.Errorf("录音不存在")
+		return nil, i18n.Error("录音不存在")
 	}
 	tags = cleanTags(tags)
 	return tags, saveTags(rec, tags)
@@ -93,7 +93,7 @@ func TagInfos() []TagInfo {
 func RenameTag(old, name string) (int, error) {
 	name = cleanTag(name)
 	if name == "" {
-		return 0, fmt.Errorf("请填写标签名称")
+		return 0, i18n.Error("请填写标签名称")
 	}
 	n := 0
 	for _, r := range AllRecs("") {
@@ -143,7 +143,7 @@ func DeleteTag(name string) (int, error) {
 // SetTagColor gives a tag another color.
 func SetTagColor(name, color string) error {
 	if !slices.Contains(Colors, color) {
-		return fmt.Errorf("颜色不存在")
+		return i18n.Error("颜色不存在")
 	}
 	_, err := UpdateSettings(func(s *Settings) {
 		if s.TagColors == nil {

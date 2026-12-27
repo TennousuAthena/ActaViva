@@ -1,9 +1,9 @@
 package core
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -52,7 +52,7 @@ func RecordingStart(path string) (time.Time, bool) {
 }
 
 var stampRe = regexp.MustCompile(`(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[ _T-]?(\d{2})[:_.-]?(\d{2})[:_.-]?(\d{2})`)
-var monthDayRe = regexp.MustCompile(`(\d{1,2})月(\d{1,2})日`)
+var monthDayRe = regexp.MustCompile(`(\d{1,2})月(\d{1,2})日`) // i18n:off
 
 // GuessRecordedAt reads when a recording was made from its name or its file.
 func GuessRecordedAt(name, media, fallback string) string {
@@ -122,11 +122,11 @@ func AddMedia(path, kind, title string, copyIn bool, numSpeakers int) (string, e
 		return "", err
 	}
 	if st, err := os.Stat(abs); err != nil || st.IsDir() {
-		return "", fmt.Errorf("找不到文件：%s", path)
+		return "", i18n.Error("找不到文件：%s", path)
 	}
 	ext := strings.ToLower(filepath.Ext(abs))
 	if !MediaExts[ext] {
-		return "", fmt.Errorf("不支持的文件类型：%s", ext)
+		return "", i18n.Error("不支持的文件类型：%s", ext)
 	}
 	if !copyIn {
 		if r, _ := DB.Q1("SELECT id FROM recordings WHERE source_path=?", abs); r != nil {
@@ -242,10 +242,10 @@ func AddTranscript(path, kind string) (string, error) {
 	owner := LoadSettings().OwnerName
 	speakers := map[string]string{}
 	for k, v := range t.Speakers {
-		if k == "-1" || v == "" || v == "未知" {
+		if k == "-1" || v == "" || v == "未知" { // i18n:off
 			continue
 		}
-		if v == "用户" || v == "user" {
+		if v == "用户" || v == "user" { // i18n:off
 			v = owner
 		}
 		speakers[k] = v

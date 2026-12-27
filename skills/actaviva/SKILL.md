@@ -1,7 +1,7 @@
 ---
 name: actaviva
 description: >-
-  Search and read the user's recording library 记得 (meetings, classes, voice memos,
+  Search and read the user's recording library ActaViva (meetings, classes, voice memos,
   calls transcribed on this Mac, with speaker names and evidence-cited notes). Use
   when the user asks what was said or decided in a meeting, who promised what,
   their open to-dos from meetings, to find "the recording where…", to add a new
@@ -9,9 +9,9 @@ description: >-
   or to correct a transcript (misheard words, wrong speakers, two people taken for one).
 ---
 
-# 记得 (ActaViva) recording library
+# ActaViva recording library
 
-记得 is a desktop app (`/Applications/记得.app`); the same program is a command
+ActaViva is a desktop app (`/Applications/ActaViva.app`); the same program is a command
 line, `actaviva` on the PATH (`~/.local/bin/actaviva`; `jide` is the same):
 
 | Need | Command |
@@ -26,6 +26,7 @@ line, `actaviva` on the PATH (`~/.local/bin/actaviva`; `jide` is the same):
 | Folders, tags, kinds and people in use | `actaviva call overview` |
 | Transcript by numbered lines, with its `rev` | `actaviva call transcript '{"id": "<id>", "from": 1, "count": 300}'` |
 | Title, kind, tags, folder of one or many | `actaviva call update '{"ids": ["<id>"], "folder": "摄影课", "add_tags": ["课程"]}'` |
+| Folders, two levels at most | `actaviva call folder '{"action": "create", "name": "摄影课/第一学期"}'` |
 | Everything else (all tools with their parameters) | `actaviva call` |
 
 ## Correcting a transcript

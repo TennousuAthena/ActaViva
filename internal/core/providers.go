@@ -9,9 +9,9 @@ package core
 // apart goes by the key's shape, never by trying it on several.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -35,8 +35,11 @@ type Provider struct {
 	BaseURL string `json:"base_url"`
 	KeyURL  string `json:"key_url,omitempty"`
 	NeedKey bool   `json:"need_key"`
-	Chat    bool   `json:"chat"`
-	ASR     bool   `json:"asr"`
+	// Relay is one on this computer that hands what it gets to others: a
+	// gateway, or a command of a cloud service.
+	Relay bool `json:"relay,omitempty"`
+	Chat  bool `json:"chat"`
+	ASR   bool `json:"asr"`
 	// Models and ASRModels are offered while the service's own list isn't in.
 	Models    []string `json:"models,omitempty"`
 	ASRModels []string `json:"asr_models,omitempty"`
@@ -48,7 +51,7 @@ type Provider struct {
 func keyRe(s string) *regexp.Regexp { return regexp.MustCompile(s) }
 
 var providers = []Provider{
-	{ID: "magpie", Name: "magpie", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:3425/v1", Chat: true,
+	{ID: "magpie", Name: "magpie", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:3425/v1", Relay: true, Chat: true,
 		hosts: []string{"127.0.0.1:3425", "localhost:3425"}},
 	{ID: "omlx", Name: "oMLX", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:8000/v1", Chat: true, ASR: true,
 		ASRModels: []string{"Qwen3-ASR-1.7B-8bit"}, hosts: []string{"127.0.0.1:8000", "localhost:8000"}},
@@ -65,7 +68,7 @@ var providers = []Provider{
 		hosts: []string{"127.0.0.1:1234", "localhost:1234"}},
 	{ID: "whispercpp", Name: "whisper.cpp", Where: "local", API: "openai", BaseURL: "http://127.0.0.1:8080", ASR: true,
 		ASRModels: []string{"whisper-1"}, asrPath: "/inference"},
-	{ID: "claude-cli", Name: "Claude Code", Where: "cli", API: "claude-cli", Chat: true, Models: []string{"sonnet", "opus", "haiku"}},
+	{ID: "claude-cli", Name: "Claude Code", Where: "cli", API: "claude-cli", Relay: true, Chat: true, Models: []string{"sonnet", "opus", "haiku"}},
 
 	{ID: "openai", Name: "OpenAI", Where: "cloud", API: "openai", BaseURL: "https://api.openai.com/v1",
 		KeyURL: "https://platform.openai.com/api-keys", NeedKey: true, Chat: true, ASR: true,
@@ -123,7 +126,13 @@ var providers = []Provider{
 }
 
 // Providers are the services the settings offer, local ones first.
-func Providers() []Provider { return append([]Provider(nil), providers...) }
+func Providers() []Provider {
+	out := append([]Provider(nil), providers...)
+	for i := range out {
+		out[i].Name = tr(out[i].Name)
+	}
+	return out
+}
 
 // ProviderOf finds a service by its id; unknown ids are the custom one.
 func ProviderOf(id string) Provider {
@@ -181,6 +190,60 @@ func IsLocalURL(raw string) bool {
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
 }
+
+// Reach is where what a service gets goes, for telling the user before
+// their recordings do.
+type Reach struct {
+	// Where is "here" (it stays on this computer), "device" (another one of
+	// a local network), "cloud", or "relay" (a program here passes it on).
+	Where string `json:"where"`
+	// Host is who gets it: an address, or a company's name. A custom service
+	// on this computer has one too: it may pass on what it gets.
+	Host string `json:"host"`
+	// Plain is a connection that isn't encrypted.
+	Plain bool `json:"plain"`
+}
+
+// ReachOf says where the content given to a service goes, by its address and
+// model as the settings have them.
+func ReachOf(p Provider, base, model string) Reach {
+	if p.Where == "builtin" {
+		return Reach{Where: "here"}
+	}
+	if p.API == "claude-cli" {
+		return Reach{Where: "relay", Host: "Anthropic"}
+	}
+	if base = strings.TrimSpace(base); base == "" {
+		base = p.BaseURL
+	}
+	if base == "" {
+		return Reach{Where: "here"} // nothing is given yet
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return Reach{Where: "cloud", Host: base}
+	}
+	r := Reach{Where: "cloud", Host: u.Hostname(), Plain: u.Scheme != "https"}
+	ip := net.ParseIP(r.Host)
+	switch {
+	case IsLocalURL(base) && (p.Relay || GuessURL(base) == "magpie"):
+		return Reach{Where: "relay", Host: "magpie"}
+	case IsLocalURL(base) && (p.ID == "ollama" || GuessURL(base) == "ollama") && strings.HasSuffix(strings.ToLower(model), "cloud"):
+		return Reach{Where: "relay", Host: "Ollama"} // gpt-oss:120b-cloud runs on ollama.com
+	case IsLocalURL(base) && p.Where == "custom":
+		return Reach{Where: "here", Host: u.Host} // whatever runs there may pass it on
+	case IsLocalURL(base):
+		return Reach{Where: "here"}
+	case ip != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || sharedNet.Contains(ip)),
+		strings.HasSuffix(r.Host, ".local"), !strings.Contains(r.Host, ".") && ip == nil:
+		r.Where = "device"
+		r.Plain = r.Plain && !sharedNet.Contains(ip) // a virtual network encrypts by itself
+	}
+	return r
+}
+
+// sharedNet are the addresses of virtual networks such as Tailscale's.
+var _, sharedNet, _ = net.ParseCIDR("100.64.0.0/10")
 
 // MARK: - Models a service offers
 
@@ -282,7 +345,7 @@ func authorize(req *http.Request, p Provider, key string) {
 func getJSON(ctx context.Context, p Provider, address, key string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return fmt.Errorf("地址无效")
+		return i18n.Error("地址无效")
 	}
 	authorize(req, p, key)
 	resp, err := probe.Do(req)
@@ -290,20 +353,20 @@ func getJSON(ctx context.Context, p Provider, address, key string, out any) erro
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("无法连接")
+		return i18n.Error("无法连接")
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	switch {
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
-		return fmt.Errorf("API Key 无效")
+		return i18n.Error("API Key 无效")
 	case resp.StatusCode == 404:
-		return fmt.Errorf("未提供模型列表")
+		return i18n.Error("未提供模型列表")
 	case resp.StatusCode >= 400:
-		return fmt.Errorf("请求失败（%d）", resp.StatusCode)
+		return i18n.Error("请求失败（%d）", resp.StatusCode)
 	}
 	if json.Unmarshal(body, out) != nil {
-		return fmt.Errorf("返回内容不是模型列表")
+		return i18n.Error("返回内容不是模型列表")
 	}
 	return nil
 }
@@ -319,13 +382,13 @@ func ListModels(ctx context.Context, p Provider, base, key string) (ModelList, e
 		base = p.BaseURL
 	}
 	if base == "" {
-		return fallback, fmt.Errorf("请填写地址")
+		return fallback, i18n.Error("请填写地址")
 	}
 	if key == "" && p.ID == "omlx" {
 		key = OMLXKey()
 	}
 	if key == "" && p.NeedKey {
-		return fallback, fmt.Errorf("请填写 API Key")
+		return fallback, i18n.Error("请填写 API Key")
 	}
 	var data struct {
 		Data []map[string]any `json:"data"`
@@ -513,10 +576,11 @@ func ASRModel(a ASRSettings) string {
 
 // ASRLocal tells whether transcribing keeps the audio on this Mac.
 func ASRLocal(a ASRSettings) bool {
-	if a.Provider == "" || a.Provider == "omlx" || a.Provider == "builtin" {
-		return true
+	p := ProviderOf(a.Provider)
+	if a.Provider == "" {
+		p = ProviderOf("omlx")
 	}
-	return IsLocalURL(ASREndpoint(a))
+	return ReachOf(p, a.BaseURL, a.Model).Where == "here"
 }
 
 // ASRName names the transcription service for the page.
@@ -524,5 +588,5 @@ func ASRName(a ASRSettings) string {
 	if a.Provider == "" {
 		return "oMLX"
 	}
-	return ProviderOf(a.Provider).Name
+	return tr(ProviderOf(a.Provider).Name)
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"fmt"
 	"os/exec"
@@ -172,8 +173,40 @@ func TestFailureText(t *testing.T) {
 	if got := failureText("notes", &LLMError{"大模型的 API Key 无效"}); got != "生成纪要失败：大模型的 API Key 无效" {
 		t.Fatalf("ai reason: %q", got)
 	}
-	if got := failureText("prepare", fmt.Errorf("找不到原文件")); got != "准备音频失败：找不到原文件" {
+	if got := failureText("prepare", i18n.Error("找不到原文件")); got != "准备音频失败：找不到原文件" {
 		t.Fatalf("plain words: %q", got)
+	}
+	if got := failureText("transcribe", i18n.Error("录音中未识别到语音")); got != "转写失败：录音中未识别到语音" {
+		t.Fatalf("a step's own words: %q", got)
+	}
+	if got := failureText("transcribe", i18n.Error("转写失败：%s", asrReason("transcription request failed: HTTP 401 from the service: {}"))); got != "转写失败：API Key 无效" {
+		t.Fatalf("a service's status: %q", got)
+	}
+	i18n.Set(i18n.En)
+	defer i18n.Set(i18n.Hans)
+	if got := failureText("transcribe", i18n.Error("录音中未识别到语音")); got != "Transcribing failed: No speech was found in the recording" {
+		t.Fatalf("in English: %q", got)
+	}
+}
+
+// What a library keeps doesn't change with the language: a voice named in
+// one is found by what another calls it.
+func TestNamesInOtherLanguages(t *testing.T) {
+	i18n.Set(i18n.En)
+	defer i18n.Set(i18n.Hans)
+	if got := SpeakerLabel(2, nil, "Me"); got != "Speaker 3" {
+		t.Fatalf("label %q", got)
+	}
+	for _, name := range []string{"Speaker 3", "说话人3", "說話者3", "未识别", "未知", ""} {
+		if !isNobody(name) {
+			t.Errorf("%q is taken for a person", name)
+		}
+	}
+	if !isCalled("说话人3", 2, nil, "Me") || isCalled("说话人2", 2, nil, "Me") || !isCalled("Emma", 1, map[string]string{"1": "Emma"}, "Me") {
+		t.Error("a voice isn't found by its label in another language")
+	}
+	if KindName("meeting") != "Meeting" || kindID("Meeting") != "meeting" {
+		t.Errorf("kind %q %q", KindName("meeting"), kindID("Meeting"))
 	}
 }
 
@@ -209,5 +242,19 @@ func TestMixTracksAndSound(t *testing.T) {
 	}
 	if got := LiveTitle(time.Date(2026, 12, 25, 9, 5, 0, 0, time.Local)); got != "录音 12月25日 09:05" {
 		t.Fatalf("title %q", got)
+	}
+}
+
+func TestWeeksAround(t *testing.T) {
+	for at, want := range map[string]string{
+		"2026-12-27T14:10:00+08:00": "this week is 2026-12-21 to 2026-12-27, next week 2026-12-28 to 2027-01-03", // a Sunday
+		"2026-12-28T09:00:00+08:00": "this week is 2026-12-28 to 2027-01-03, next week 2027-01-04 to 2027-01-10", // a Monday
+	} {
+		if got := weeksAround(&Recording{RecordedAt: at}); got != "Weeks start on Monday: "+want {
+			t.Errorf("%s: %s", at, got)
+		}
+	}
+	if weeksAround(&Recording{}) != "" {
+		t.Error("no date, yet weeks")
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"errors"
 	"log"
@@ -49,7 +50,15 @@ func stageLabel(rec *core.Recording) string {
 	if st == "" {
 		st = core.NextStage(rec)
 	}
-	return core.StageLabel[st]
+	return core.StageName(st)
+}
+
+func stageNames() map[string]string {
+	out := map[string]string{}
+	for st := range core.StageLabel {
+		out[st] = core.StageName(st)
+	}
+	return out
 }
 
 func brief(rec *core.Recording, todos map[string]int) Brief {
@@ -144,7 +153,7 @@ func (Library) Status() Status {
 			Provider: core.LLMProvider(s.LLM)},
 		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),
 			Up: s.ASR.Provider != "omlx" || omlxCache.up},
-		Kinds: kinds, KindList: core.KindList(), Stages: core.StageLabel, Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
+		Kinds: kinds, KindList: core.KindList(), Stages: stageNames(), Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
 	if row != nil {
 		st.Total, st.Failed, st.Seconds = int(row.I("total")), int(row.I("failed")), row.F("seconds")
 	}
@@ -155,7 +164,7 @@ func (Library) Status() Status {
 }
 
 // Recordings lists the library, newest first, optionally of one kind, with
-// one person, with one tag or in one folder.
+// one person, with one tag or in one folder (and the ones inside it).
 func (Library) Recordings(kind, person, tag, folder string) []Brief {
 	todos := openTodoCounts()
 	out := []Brief{}
@@ -166,7 +175,7 @@ func (Library) Recordings(kind, person, tag, folder string) []Brief {
 		if person != "" && !containsStr(core.Names(r), person) {
 			continue
 		}
-		if tag != "" && !containsStr(r.Tags, tag) || folder != "" && r.Folder != folder {
+		if tag != "" && !containsStr(r.Tags, tag) || folder != "" && !core.InFolder(r.Folder, folder) {
 			continue
 		}
 		out = append(out, brief(r, todos))
@@ -276,7 +285,7 @@ type Detail struct {
 func (Library) Recording(id string) (Detail, error) {
 	rec := core.GetRec(id)
 	if rec == nil {
-		return Detail{}, errors.New("录音不存在")
+		return Detail{}, i18n.Error("录音不存在")
 	}
 	owner := core.LoadSettings().OwnerName
 	lines := core.GetLines(id)
@@ -361,7 +370,7 @@ func voiceInfo(v map[string]any) *VoiceInfo {
 func (Library) Rename(id, title string) error {
 	title = strings.TrimSpace(title)
 	if title == "" {
-		return errors.New("名字不能为空")
+		return i18n.Error("名字不能为空")
 	}
 	if err := core.UpdateRec(id, core.F{"title": title, "title_locked": 1}); err != nil {
 		return err
@@ -373,7 +382,7 @@ func (Library) Rename(id, title string) error {
 // SetKind says what kind of recording this is.
 func (Library) SetKind(id, kind string) error {
 	if core.KindName(kind) == "" {
-		return errors.New("未知的场景")
+		return i18n.Error("未知的场景")
 	}
 	return core.UpdateRec(id, core.F{"kind": kind})
 }
@@ -383,11 +392,11 @@ func (Library) SetKind(id, kind string) error {
 func (Library) Delete(ctx context.Context, id string) (bool, error) {
 	rec := core.GetRec(id)
 	if rec == nil {
-		return false, errors.New("录音不存在")
+		return false, i18n.Error("录音不存在")
 	}
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: mygo.CallerWindow(ctx), Type: mygo.MessageWarning,
-		Message: "删除「" + rec.Title + "」？", Detail: "原文件不受影响",
-		Buttons: []string{"取消", "删除"}, DestructiveButtons: []int{1}, CancelButton: 0})
+		Message: tr("删除「%s」？", rec.Title), Detail: tr("原文件不受影响"),
+		Buttons: []string{tr("取消"), tr("删除")}, DestructiveButtons: []int{1}, CancelButton: 0})
 	if err != nil || res.Button != 1 {
 		return false, err
 	}
@@ -397,7 +406,7 @@ func (Library) Delete(ctx context.Context, id string) (bool, error) {
 // Reprocess runs a recording again from a stage ("notes" rewrites the notes).
 func (Library) Reprocess(id, from string) error {
 	if core.StageLabel[from] == "" {
-		return errors.New("未知的步骤")
+		return i18n.Error("未知的步骤")
 	}
 	return core.Requeue(id, from)
 }
@@ -479,9 +488,9 @@ func (Library) ChooseAndImport(ctx context.Context, folder string) (Imported, er
 }
 
 func chooseMedia(parent *mygo.Window) ([]string, error) {
-	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: "导入录音", ButtonLabel: "导入",
-		Message: "选择录音或视频", Multiple: true,
-		Filters: []mygo.FileFilter{{Name: "录音和视频", MIMETypes: []string{"audio/*", "video/*"}}}})
+	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: tr("导入录音"), ButtonLabel: tr("导入"),
+		Message: tr("选择录音或视频"), Multiple: true,
+		Filters: []mygo.FileFilter{{Name: tr("录音和视频"), MIMETypes: []string{"audio/*", "video/*"}}}})
 }
 
 // RenameSpeaker names a voice; the name of another voice merges the two.
@@ -566,6 +575,8 @@ type PublicLLM struct {
 	ReasoningEffort string `json:"reasoning_effort"`
 	HasKey          bool   `json:"has_key"`
 	KeyHint         string `json:"key_hint"`
+	// Reach is where recordings' text goes.
+	Reach core.Reach `json:"reach"`
 }
 
 // PublicASR are the transcription settings without the key.
@@ -577,15 +588,19 @@ type PublicASR struct {
 	KeyHint  string `json:"key_hint"`
 	// Local tells whether the audio stays on this Mac.
 	Local bool `json:"local"`
+	// Reach is where the audio goes.
+	Reach core.Reach `json:"reach"`
 }
 
 // PublicSettings are the settings the page edits.
 type PublicSettings struct {
-	OwnerName    string    `json:"owner_name"`
-	OwnerAliases []string  `json:"owner_aliases"`
-	Language     string    `json:"language"`
-	LLM          PublicLLM `json:"llm"`
-	ASR          PublicASR `json:"asr"`
+	OwnerName    string   `json:"owner_name"`
+	OwnerAliases []string `json:"owner_aliases"`
+	Language     string   `json:"language"`
+	// Shown is the language picked for the app itself, "" for the system's.
+	Shown string    `json:"shown"`
+	LLM   PublicLLM `json:"llm"`
+	ASR   PublicASR `json:"asr"`
 	// Keys are the saved keys by service, masked.
 	Keys         map[string]string `json:"keys"`
 	ExportFolder string            `json:"export_folder"`
@@ -622,11 +637,13 @@ func publicSettings() PublicSettings {
 	if s.LLM.Backend == "claude-cli" {
 		model = s.LLM.ClaudeModel
 	}
-	return PublicSettings{OwnerName: s.OwnerName, OwnerAliases: s.OwnerAliases, Language: s.Language,
+	return PublicSettings{OwnerName: s.OwnerName, OwnerAliases: s.OwnerAliases, Language: s.Language, Shown: pickedLanguage(),
 		LLM: PublicLLM{Provider: core.LLMProvider(s.LLM), Backend: s.LLM.Backend, BaseURL: s.LLM.BaseURL, Model: model,
-			ReasoningEffort: s.LLM.ReasoningEffort, HasKey: s.LLM.APIKey != "", KeyHint: core.MaskKey(s.LLM.APIKey)},
+			ReasoningEffort: s.LLM.ReasoningEffort, HasKey: s.LLM.APIKey != "", KeyHint: core.MaskKey(s.LLM.APIKey),
+			Reach: core.ReachOf(core.ProviderOf(core.LLMProvider(s.LLM)), s.LLM.BaseURL, model)},
 		ASR: PublicASR{Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
-			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR)},
+			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR),
+			Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model)},
 		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),
 		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix(), ModelHub: s.ModelHub, Agent: s.Agent}
 }
@@ -673,7 +690,7 @@ func trimmed(xs []string) []string {
 // ChooseFolder opens the system's folder dialog; "" when canceled.
 func (Library) ChooseFolder(ctx context.Context, title string) (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: title, Directory: true,
-		CreateDirectories: true, ButtonLabel: "选择"})
+		CreateDirectories: true, ButtonLabel: tr("选择")})
 	if err != nil || len(paths) == 0 {
 		return "", err
 	}
@@ -684,7 +701,7 @@ func (Library) ChooseFolder(ctx context.Context, title string) (string, error) {
 func (Library) ExportAll(folder string) (int, error) {
 	folder = strings.TrimSpace(folder)
 	if folder == "" {
-		return 0, errors.New("请先选择导出文件夹")
+		return 0, i18n.Error("请先选择导出文件夹")
 	}
 	if _, err := core.UpdateSettings(func(s *core.Settings) { s.Export.Folder = folder }); err != nil {
 		return 0, err
@@ -702,13 +719,13 @@ func (Library) ExportAll(folder string) (int, error) {
 func (Library) SaveMarkdown(ctx context.Context, id string) (string, error) {
 	rec := core.GetRec(id)
 	if rec == nil {
-		return "", errors.New("录音不存在")
+		return "", i18n.Error("录音不存在")
 	}
 	date := ""
 	if len(rec.RecordedAt) >= 10 {
 		date = rec.RecordedAt[:10] + " "
 	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "导出 Markdown",
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), Title: tr("导出 Markdown"),
 		DefaultPath: date + core.SafeFilename(rec.Title) + ".md"})
 	if err != nil || path == "" {
 		return "", err
@@ -721,7 +738,7 @@ func (Library) SaveMarkdown(ctx context.Context, id string) (string, error) {
 func (Library) CopyNotes(id string) error {
 	md := core.Markdown(id, false)
 	if md == "" {
-		return errors.New("录音不存在")
+		return i18n.Error("录音不存在")
 	}
 	if strings.HasPrefix(md, "---\n") {
 		if i := strings.Index(md[4:], "\n---\n"); i >= 0 {
@@ -735,7 +752,7 @@ func (Library) CopyNotes(id string) error {
 func (Library) Reveal(id string) error {
 	rec := core.GetRec(id)
 	if rec == nil {
-		return errors.New("录音不存在")
+		return i18n.Error("录音不存在")
 	}
 	if fileExists(rec.SourcePath) {
 		return mygo.Shell.RevealItem(rec.SourcePath)
@@ -743,7 +760,7 @@ func (Library) Reveal(id string) error {
 	if p := filepath.Join(core.RecDir(id), "audio.m4a"); fileExists(p) {
 		return mygo.Shell.RevealItem(p)
 	}
-	return errors.New("找不到原文件")
+	return i18n.Error("找不到原文件")
 }
 
 // OpenLibraryFolder shows the library in Finder.
@@ -763,7 +780,7 @@ func (Library) OpenFolder(path string) error {
 			return mygo.Shell.OpenPath(path)
 		}
 	}
-	return errors.New("不是设置中的文件夹")
+	return i18n.Error("不是设置中的文件夹")
 }
 
 // OpenInbox shows the folder whose new recordings are imported by themselves.
@@ -773,7 +790,7 @@ func (Library) OpenInbox() error { return mygo.Shell.OpenPath(core.InboxDir()) }
 func (Library) SetOpenAtLogin(on bool) error {
 	if err := mygo.App.SetOpenAtLogin(on); err != nil {
 		log.Printf("open at login: %v", err)
-		return errors.New("设置失败：请从「应用程序」中打开「记得」")
+		return i18n.Error("设置失败：请从「应用程序」中打开 ActaViva")
 	}
 	return nil
 }

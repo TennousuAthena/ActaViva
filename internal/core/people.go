@@ -4,8 +4,8 @@ package core
 // with the avatar the user gave them.
 
 import (
+	"actaviva/internal/i18n"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,7 +35,7 @@ type Person struct {
 
 // isNobody says a speaker label names nobody in particular.
 func isNobody(name string) bool {
-	return name == "" || name == "未知" || name == "未识别" || anonymous.MatchString(name)
+	return name == "" || i18n.Is(name, "未知") || i18n.Is(name, "未识别") || unnamed.MatchString(name)
 }
 
 func avatars() map[string]string {
@@ -192,10 +192,10 @@ func PersonInfo(name string) (PersonDetail, error) {
 func SetAvatar(name, avatar string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return errors.New("请填写名字")
+		return i18n.Error("请填写名字")
 	}
 	if avatar != "" && !json.Valid([]byte(avatar)) {
-		return errors.New("头像格式无效")
+		return i18n.Error("头像格式无效")
 	}
 	old := ""
 	if row, _ := DB.Q1("SELECT avatar FROM people WHERE name=?", name); row != nil {
@@ -239,7 +239,7 @@ func SaveAvatarPhoto(src string) (string, error) {
 	out, err := exec.Command("sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "512", src,
 		"--out", filepath.Join(AvatarsDir(), name)).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("无法读取图片：%s", truncate(string(out), 200))
+		return "", i18n.Error("无法读取图片：%s", truncate(string(out), 200))
 	}
 	return name, nil
 }

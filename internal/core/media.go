@@ -6,10 +6,10 @@ package core
 // cut, joined and measured here.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -60,9 +60,9 @@ var findTool = func(name string) string {
 func HasFFmpeg() bool { return findTool("ffmpeg") != "" }
 
 // ErrNeedsFFmpeg is a file only ffmpeg reads, on a computer without it.
-var ErrNeedsFFmpeg = errors.New("需要安装 FFmpeg")
+var ErrNeedsFFmpeg = i18n.Error("需要安装 FFmpeg")
 
-var errNoSound = errors.New("此文件不含音频")
+var errNoSound = i18n.Error("此文件不含音频")
 
 // CheckMedia says whether a file can be imported here: that the system, or
 // ffmpeg, reads its sound.
@@ -79,7 +79,7 @@ func CheckMedia(ctx context.Context, path string) error {
 		}
 	}
 	if !HasFFmpeg() {
-		return fmt.Errorf("%s 格式%w", strings.ToLower(filepath.Ext(path)), ErrNeedsFFmpeg)
+		return i18n.Error("%s 格式%v", strings.ToLower(filepath.Ext(path)), ErrNeedsFFmpeg)
 	}
 	return nil
 }

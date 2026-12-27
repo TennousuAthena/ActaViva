@@ -6,8 +6,8 @@ package main
 // page; a saved one is named by its last four characters.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -166,7 +166,7 @@ func (Library) TestASR(ctx context.Context, in ASRInput) TestResult {
 		return TestResult{Error: firstLine(err.Error())}
 	}
 	if text == "" {
-		return TestResult{Error: "未识别到文字"}
+		return TestResult{Error: tr("未识别到文字")}
 	}
 	return TestResult{OK: true, Seconds: tenths(secs), Reply: text}
 }
@@ -222,6 +222,12 @@ func (Library) ListModels(ctx context.Context, provider, baseURL, key string) Mo
 	return out
 }
 
+// ReachOf says where what a service gets goes, with the address and model
+// in the form.
+func (Library) ReachOf(provider, baseURL, model string) core.Reach {
+	return core.ReachOf(core.ProviderOf(provider), baseURL, model)
+}
+
 // GuessKey names the services a pasted key may belong to.
 func (Library) GuessKey(key string) []string { return core.GuessKey(key) }
 
@@ -232,7 +238,7 @@ func (Library) GuessURL(address string) string { return core.GuessURL(address) }
 func (Library) OpenKeyPage(provider string) error {
 	p := core.ProviderOf(provider)
 	if p.KeyURL == "" {
-		return errors.New("该服务未提供 API Key 页面")
+		return i18n.Error("该服务未提供 API Key 页面")
 	}
 	return mygo.Shell.OpenExternal(p.KeyURL)
 }
@@ -278,7 +284,7 @@ type ModelDownload struct {
 // settings or on a recording's first use of it: as it starts, goes and ends.
 var SpeechDownload = mygo.NewEvent[ModelDownload]("speech:download")
 
-var errNoEngine = errors.New("此电脑不支持内置转写")
+var errNoEngine = i18n.Error("此电脑不支持内置转写")
 
 // fetches are the downloads going on and the last ones that failed, by
 // model ID, and the downloads the settings started, to stop them.
@@ -363,10 +369,17 @@ func fetch(ctx context.Context, id string, stop *context.CancelFunc) error {
 // download and one that hears better. Others work when the settings name them.
 var speechLabels = map[string]string{"0.6B": "标准", "1.7B-4bit": "高精度"}
 
+func speechLabel(name string) string {
+	if speechLabels[name] == "" {
+		return ""
+	}
+	return tr(speechLabels[name])
+}
+
 // SaveModelHub saves where the built-in transcription's models download from.
 func (Library) SaveModelHub(hub string) (PublicSettings, error) {
 	if hub != "" && hub != "huggingface" && hub != "mirror" {
-		return PublicSettings{}, errors.New("下载源不存在")
+		return PublicSettings{}, i18n.Error("下载源不存在")
 	}
 	if _, err := core.UpdateSettings(func(s *core.Settings) { s.ModelHub = hub }); err != nil {
 		return PublicSettings{}, err
@@ -403,7 +416,7 @@ func (Library) SpeechModels() SpeechModels {
 		d := fetches.state[m.ID]
 		d.ID = m.ID
 		_, d.Stoppable = fetches.stop[m.ID]
-		out.Models = append(out.Models, SpeechModel{Name: m.Name, ID: m.ID, Label: speechLabels[m.Name], Size: size, Present: m.Present, Download: d})
+		out.Models = append(out.Models, SpeechModel{Name: m.Name, ID: m.ID, Label: speechLabel(m.Name), Size: size, Present: m.Present, Download: d})
 	}
 	return out
 }
@@ -417,7 +430,7 @@ func (Library) DownloadSpeechModel(name string) error {
 	}
 	m, ok := speechModel(name)
 	if !ok {
-		return errors.New("模型不存在")
+		return i18n.Error("模型不存在")
 	}
 	if m.Present {
 		return nil

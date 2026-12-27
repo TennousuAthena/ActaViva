@@ -16,6 +16,8 @@ export type MenuItem = {
   note?: string;
   /** Starts a new group: 8px of space above, no divider. */
   gap?: boolean;
+  /** Is inside the item above it, and set in. */
+  inside?: boolean;
 };
 
 const OPEN_DELAY = 120;
@@ -270,7 +272,7 @@ function Panel({ level, list, lit, open, setRef, place, onEnter, onMove, onLeave
     onPointerEnter=${() => onEnter(level)}>
     ${list.map((it, i) => html`${it.gap && i > 0 ? html`<div class="menu-gap" role="none"></div>` : ""}
       <button type="button" tabIndex=${-1} data-i=${i}
-        class=${"menu-item" + (lit === i ? " on" : "")}
+        class=${"menu-item" + (lit === i ? " on" : "") + (it.inside ? " inside" : "")}
         role=${it.checked !== undefined ? "menuitemradio" : "menuitem"}
         aria-checked=${it.checked !== undefined ? String(!!it.checked) : undefined}
         aria-haspopup=${it.items?.length ? "menu" : undefined}

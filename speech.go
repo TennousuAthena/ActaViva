@@ -4,6 +4,7 @@ package main
 // voice embeddings and the built-in transcription, in this process.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"errors"
 	"log"
@@ -136,15 +137,15 @@ func speechError(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, speech.ErrUnreadable):
-		return errors.New("无法读取此音频")
+		return i18n.Error("无法读取此音频")
 	case errors.Is(err, speech.ErrTooShort):
-		return errors.New("音频过短")
+		return i18n.Error("音频过短")
 	case errors.Is(err, speech.ErrUnknownModel):
-		return errors.New("模型不存在")
+		return i18n.Error("模型不存在")
 	case errors.Is(err, speech.ErrDownload):
-		return errors.New("模型下载失败")
+		return i18n.Error("模型下载失败")
 	case errors.Is(err, speech.ErrModel):
-		return errors.New("模型运行出错")
+		return i18n.Error("模型运行出错")
 	}
 	return err
 }

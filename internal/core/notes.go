@@ -10,6 +10,7 @@ package core
 // notes stress.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,7 +26,6 @@ import (
 const (
 	maxTopics  = 8
 	partTopics = 4
-	weekdays   = "一二三四五六日"
 )
 
 // SystemTail ends every prompt that carries a transcript.
@@ -96,13 +96,13 @@ func SpeakerLabel(sp int, speakers map[string]string, owner string) string {
 	if name == "用户" {
 		return owner
 	}
-	if name != "" && name != "未知" {
+	if name != "" && name != "未知" { // i18n:off
 		return name
 	}
 	if sp >= 0 {
-		return fmt.Sprintf("说话人%d", sp+1)
+		return tr("说话人%d", sp+1)
 	}
-	return "未识别"
+	return tr("未识别")
 }
 
 func hasVoices(lines []Line) bool {
@@ -127,8 +127,6 @@ func block(lines []Line, start, end int, speakers map[string]string, owner strin
 	return strings.Join(out, "\n")
 }
 
-var anonymous = regexp.MustCompile(`^说话人\d+$`)
-
 // KnownPeople are names of people in the library, most frequent first.
 func KnownPeople(limit int) []string {
 	s := LoadSettings()
@@ -141,7 +139,7 @@ func KnownPeople(limit int) []string {
 		var sp map[string]string
 		_ = json.Unmarshal([]byte(r.S("speakers")), &sp)
 		for _, v := range sp {
-			if v != "" && v != "用户" && v != "未知" && v != s.OwnerName && !anonymous.MatchString(v) {
+			if v != "" && v != "用户" && v != "未知" && v != s.OwnerName && !isNobody(v) { // i18n:off
 				count[v]++
 			}
 		}
@@ -200,14 +198,13 @@ func ParseTime(iso string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// RecordedOn is "2026-12-19 22:00 (星期五)".
+// RecordedOn is "2026-12-19 22:00 (星期五)", the day in the notes' language.
 func RecordedOn(rec *Recording) string {
 	t, ok := ParseTime(rec.RecordedAt)
 	if !ok {
 		return ""
 	}
-	wd := (int(t.Weekday()) + 6) % 7
-	return fmt.Sprintf("%s (星期%s)", t.Format("2006-01-02 15:04"), string([]rune(weekdays)[wd]))
+	return fmt.Sprintf("%s (%s)", t.Format("2006-01-02 15:04"), weekday(t))
 }
 
 // MARK: - Prompt
@@ -224,7 +221,21 @@ func OwnerLine(owner string) string {
 	if len(aliases) > 0 {
 		also = fmt.Sprintf(" (others may call them %s; write \"%s\" for them)", strings.Join(aliases, ", "), owner)
 	}
+	if i18n.Lang() == i18n.En && i18n.Is(owner, "我") {
+		also += fmt.Sprintf("; in sentences write \"I\" for them, and \"%s\" only as an owner", owner)
+	}
 	return fmt.Sprintf("\"%s\" is the person who keeps these notes%s", owner, also)
+}
+
+// weeksAround says which days the week of a recording and the next one are:
+// 下周一 said on a Sunday is the next day, which models get wrong.
+func weeksAround(rec *Recording) string {
+	t, ok := ParseTime(rec.RecordedAt)
+	if !ok {
+		return ""
+	}
+	day := func(n int) string { return t.AddDate(0, 0, n-(int(t.Weekday())+6)%7).Format("2006-01-02") }
+	return fmt.Sprintf("Weeks start on Monday: this week is %s to %s, next week %s to %s", day(0), day(6), day(7), day(13))
 }
 
 func notesPrompt(rec *Recording, lines []Line, start, end int, part [2]int, owner string, terms []string) string {
@@ -239,10 +250,10 @@ func notesPrompt(rec *Recording, lines []Line, start, end int, part [2]int, owne
 		task = fmt.Sprintf("that has ended. It is long, so it is noted in parts: write the notes for part %d of %d only, from the lines below", part[0], part[1])
 	}
 	var p strings.Builder
-	fmt.Fprintf(&p, "You write notes for a %s %s.\nWrite the notes in Simplified Chinese. Return JSON only.\n\n", what, task)
+	fmt.Fprintf(&p, "You write notes for a %s %s.\nWrite the notes in %s. Return JSON only.\n\n", what, task, writeIn())
 	facts := []string{}
 	if on := RecordedOn(rec); on != "" {
-		facts = append(facts, "Recorded: "+on)
+		facts = append(facts, "Recorded: "+on, weeksAround(rec))
 	}
 	if voices {
 		set := map[string]bool{}
@@ -325,20 +336,20 @@ func notesFormat(kind string, voices bool, owner string) string {
  "terms": [{"name": "correct spelling", "note": "who or what, a few words", "heard": ["how it was misrecognised"]}],
  "polished": ""}
 Rules:
-- title: what it is about, at most 16 Chinese characters; no date, no quotes, not "会议" or "录音" alone.
+- title: what it is about, at most ` + atMost(16) + `; no date, no quotes, not "` + tr("会议") + `" or "` + tr("录音") + `" alone.
 - kind: ` + kindRule + `.
 - summary: who took part, what it was about and the most important outcome; at most 4 short sentences.
 - Topics in time order. A topic is a stretch of the recording, usually 3-10 minutes, not a single remark: start a new one only when the subject clearly changes; merge small neighbouring topics.
-- A topic's summary is one sentence on the whole topic, at most 50 Chinese characters.
+- A topic's summary is one sentence on the whole topic, at most ` + atMost(50) + `.
 - At most 5 points per topic, each one short phrase that keeps the specifics (numbers, names, decisions, reasons). Merge rather than repeat.
 - conclusions, at most 6: for a meeting or call, the decisions and agreed facts; for a class, talk or interview, the key takeaways; for a memo, the main ideas.
-- todos: only real commitments, requests or assignments (often none). owner: ` + ownerRule + `. due: as said ("周五前"); when a relative day is said, add the date from the recording date in brackets; null when none was said.
+- todos: only real commitments, requests or assignments (often none). owner: ` + ownerRule + `. due: as said ("` + tr("周五前") + `"); when a relative day is said, add the date from the recording date in parentheses, not square brackets; null when none was said.
 - questions, at most 5: for a meeting, call or interview, open questions left unresolved; for a class or talk, review questions a listener should be able to answer, answered by the recording; for a memo, the questions the speaker left open.
 - Add a fishbone only to a topic that discusses causes, reasons or factors (3-5 branches); otherwise null.
 - Every topic, point, branch, conclusion, to-do and question needs evidence: the ids of the lines that say it. Never state anything the transcript does not say.
 - terms: at most 12: first names and words the transcript misspells (heard), then the people, places and jargon a reader would not know. Leave out what everyone knows unless it was misheard. name is the correct spelling in the transcript's language; heard lists only the wrong forms the transcript used, of that same thing; note is a few words.
 - polished: only for a memo: the speaker's words rewritten as a clean note in their own voice and order of thought (drop fillers and repetition, fix recognition errors, keep every idea and detail; short paragraphs or bullets in Markdown). Otherwise "".
-- Write everything in Simplified Chinese except term names, which keep the transcript's spelling.
+- Write everything in ` + writeIn() + ` except term names, which keep the transcript's spelling.
 - Write about what was said, never about the transcript or recognition quality.
 - Use empty arrays when there is nothing. No markdown fences, no text outside the JSON.`
 }
@@ -347,7 +358,7 @@ func mergePrompt(rec *Recording, parts []string, span float64, owner string, voi
 	var p strings.Builder
 	p.WriteString("You write notes for a recording that has ended. It was long, so each part was noted on its own; below are " +
 		"those notes in time order (JSON; evidence ids are transcript lines, L1 the first). Merge them into the notes " +
-		"for the whole recording.\nWrite the notes in Simplified Chinese. Return JSON only.\n\n")
+		"for the whole recording.\nWrite the notes in " + writeIn() + ". Return JSON only.\n\n")
 	if on := RecordedOn(rec); on != "" {
 		p.WriteString("Recorded: " + on + "\n\n")
 	}
@@ -536,7 +547,7 @@ func ParseNotes(data map[string]any, times []float64, fallbackStart float64) *No
 
 // quotedMe is 我 in quotes, as models write it when it names a person
 // (「Kai、浩然和‘我’讨论」); the notes read better with plain 我.
-var quotedMe = regexp.MustCompile(`“我”|‘我’|「我」|'我'|\\"我\\"`)
+var quotedMe = regexp.MustCompile(`“我”|‘我’|「我」|'我'|\\"我\\"`) // i18n:off
 
 // UnquoteMe takes the quotes off 我 in notes, new ones and ones written before.
 func UnquoteMe(n *Notes) *Notes {
@@ -544,7 +555,7 @@ func UnquoteMe(n *Notes) *Notes {
 		return n
 	}
 	raw, _ := json.Marshal(n)
-	out := quotedMe.ReplaceAllString(string(raw), "我")
+	out := quotedMe.ReplaceAllString(string(raw), "我") // i18n:off
 	if out == string(raw) {
 		return n
 	}
@@ -557,21 +568,26 @@ func UnquoteMe(n *Notes) *Notes {
 
 // UnquoteMeIn is UnquoteMe for one piece of text.
 func UnquoteMeIn(s string) string {
-	return strings.NewReplacer("“我”", "我", "‘我’", "我", "「我」", "我", "'我'", "我", `"我"`, "我").Replace(s)
+	return strings.NewReplacer("“我”", "我", "‘我’", "我", "「我」", "我", "'我'", "我", `"我"`, "我").Replace(s) // i18n:off
 }
 
 func blankNull(s string) string {
 	switch strings.ToLower(s) {
-	case "null", "none", "无", "未知":
+	case "null", "none", "无", "未知": // i18n:off
 		return ""
 	}
 	return s
 }
 
-func writtenInChinese(n *Notes) bool {
+// writtenAsAsked says whether notes are in the language asked for; names in
+// another are fine.
+func writtenAsAsked(n *Notes) bool {
 	text := n.Summary
 	for _, t := range n.Topics {
 		text += t.Title
+	}
+	if i18n.Lang() == i18n.En {
+		return CJKRatio(text) < 0.3
 	}
 	return CJKRatio(text) >= 0.2
 }
@@ -629,8 +645,8 @@ func Parts(lines []Line, splitMinutes, partMinutes float64) [][2]int {
 func joined(a, b Topic) Topic {
 	takeA := min(len(a.Points), max(2, 5-len(b.Points)))
 	takeB := min(len(b.Points), 5-takeA)
-	gap := "；"
-	if a.Summary == "" || strings.ContainsAny(lastRune(a.Summary), "。！？；") {
+	gap := tr("；")
+	if a.Summary == "" || strings.ContainsAny(lastRune(a.Summary), "。！？；.!?;") {
 		gap = ""
 	}
 	evs := map[int]bool{}
@@ -682,14 +698,12 @@ func thinned(topics []Topic, count int, end float64) []Topic {
 
 // MARK: - Generate
 
-const notesInstruction = "Write the notes now. Return JSON only, in Simplified Chinese."
-
 func noteOne(ctx context.Context, ls LLMSettings, rec *Recording, lines []Line, start, end int, part [2]int,
 	owner string, terms []string, times []float64, effort string) (*Notes, map[string]any, error) {
 	p := notesPrompt(rec, lines, start, end, part, owner, terms)
-	last := "大模型未能生成纪要"
+	last := tr("大模型未能生成纪要")
 	for attempt := 0; attempt < 2; attempt++ {
-		raw, err := Chat(ctx, ls, p+"\n\n"+SystemTail, notesInstruction, ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
+		raw, err := Chat(ctx, ls, p+"\n\n"+SystemTail, "Write the notes now. Return JSON only, in "+writeIn()+".", ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -701,8 +715,8 @@ func noteOne(ctx context.Context, ls LLMSettings, rec *Recording, lines []Line, 
 		if n == nil {
 			continue
 		}
-		if !writtenInChinese(n) {
-			last = "大模型未使用中文"
+		if !writtenAsAsked(n) {
+			last = tr("大模型未使用要求的语言")
 			continue
 		}
 		return n, data, nil
@@ -715,7 +729,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 	rec := GetRec(id)
 	lines := GetLines(id)
 	if rec == nil || len(lines) == 0 {
-		return nil, fmt.Errorf("此录音暂无原文")
+		return nil, i18n.Error("此录音暂无原文")
 	}
 	s := LoadSettings()
 	ls := s.LLM
@@ -793,7 +807,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 		mp := mergePrompt(rec, raws, span, owner, hasVoices(lines))
 		var merged *Notes
 		for attempt := 0; attempt < 2 && merged == nil; attempt++ {
-			raw, err := Chat(ctx, ls, mp+"\n\n"+SystemTail, "Merge the notes now. Return JSON only, in Simplified Chinese.",
+			raw, err := Chat(ctx, ls, mp+"\n\n"+SystemTail, "Merge the notes now. Return JSON only, in "+writeIn()+".",
 				ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
 			if err != nil {
 				return nil, err
@@ -808,7 +822,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 			}
 		}
 		if merged == nil {
-			return nil, &LLMError{"合并分段纪要失败"}
+			return nil, &LLMError{tr("合并分段纪要失败")}
 		}
 		merged.Topics = topics
 		notes = merged

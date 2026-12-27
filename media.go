@@ -4,6 +4,7 @@ package main
 // the library.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"errors"
 	"log"
@@ -56,11 +57,11 @@ func (s systemMedia) M4A(ctx context.Context, srcs []string, dst string, kbps in
 func mediaError(err error) error {
 	switch {
 	case errors.Is(err, media.ErrUnreadable):
-		return errors.New("无法读取此文件")
+		return i18n.Error("无法读取此文件")
 	case errors.Is(err, media.ErrNoAudio):
-		return errors.New("此文件不含音频")
+		return i18n.Error("此文件不含音频")
 	case errors.Is(err, media.ErrWrite):
-		return errors.New("无法写入音频，请检查磁盘空间")
+		return i18n.Error("无法写入音频，请检查磁盘空间")
 	}
 	return err
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -62,8 +63,9 @@ var schema = []string{
 // schemaVersion 2: pinyin keys come from this program, so the index and the
 // queries agree on every character's reading. 3: avatars, when a word of the
 // word list was last used, who made a correction, and voiceprint clips. 4:
-// folders, and when a transcript was last edited.
-const schemaVersion = 4
+// folders, and when a transcript was last edited. 5: folders inside folders,
+// by path.
+const schemaVersion = 5
 
 // newColumns came after schema 2, for libraries made before.
 var newColumns = [][3]string{
@@ -148,7 +150,7 @@ func Open() error {
 	ctx := context.Background()
 	db, err := sqlite.Open(ctx, DBPath(), sqlite.OpenOptions{BusyTimeout: 15 * time.Second})
 	if err != nil {
-		return fmt.Errorf("无法打开录音库：%w", err)
+		return i18n.Error("无法打开录音库：%v", err)
 	}
 	s := &Store{db: db}
 	if _, err := s.Q("PRAGMA journal_mode=WAL"); err != nil {
@@ -159,7 +161,7 @@ func Open() error {
 	}
 	for _, stmt := range schema {
 		if _, err := s.X(stmt); err != nil {
-			return fmt.Errorf("建表失败：%w", err)
+			return i18n.Error("建表失败：%v", err)
 		}
 	}
 	DB = s
@@ -197,6 +199,15 @@ func (s *Store) migrate() error {
 		}
 		if !have {
 			if _, err := s.X("ALTER TABLE " + c[0] + " ADD COLUMN " + c[1] + " " + c[2]); err != nil {
+				return err
+			}
+		}
+	}
+	if version == 4 {
+		// A "/" in a folder's name now says it is inside another.
+		for _, q := range []string{"UPDATE OR IGNORE folders SET name=replace(name,'/','／') WHERE name LIKE '%/%'",
+			"UPDATE recordings SET folder=replace(folder,'/','／') WHERE folder LIKE '%/%'"} {
+			if _, err := s.X(q); err != nil {
 				return err
 			}
 		}

@@ -1,9 +1,9 @@
 package core
 
 import (
+	"actaviva/internal/i18n"
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -102,11 +102,11 @@ func AllTodos(status string) []TodoRow {
 // isn't one ("dismissed").
 func SetTodo(id int64, status string) error {
 	if status != "open" && status != "done" && status != "dismissed" {
-		return errors.New("未知的状态")
+		return i18n.Error("未知的状态")
 	}
 	row, _ := DB.Q1("SELECT rec_id FROM todos WHERE id=?", id)
 	if row == nil {
-		return errors.New("待办不存在")
+		return i18n.Error("待办不存在")
 	}
 	done := ""
 	if status != "open" {
@@ -165,23 +165,23 @@ func Markdown(id string, transcript bool) string {
 	if t, ok := ParseTime(rec.RecordedAt); ok {
 		meta = append(meta, t.Format("2006-01-02 15:04"))
 	}
-	meta = append(meta, fmt.Sprintf("%d 分钟", minutes))
+	meta = append(meta, tr("%d 分钟", minutes))
 	if name := KindName(kind); name != "" {
 		meta = append(meta, name)
 	}
 	if len(who) > 0 {
-		meta = append(meta, strings.Join(who, "、"))
+		meta = append(meta, listed(who))
 	}
 	out = append(out, strings.Join(meta, " · "), "")
 	if n != nil {
 		if n.Summary != "" {
-			out = append(out, "## 摘要", "", n.Summary, "")
+			out = append(out, tr("## 摘要"), "", n.Summary, "")
 		}
 		if n.Polished != "" {
-			out = append(out, "## 整理稿", "", n.Polished, "")
+			out = append(out, tr("## 整理稿"), "", n.Polished, "")
 		}
 		if len(n.Topics) > 0 {
-			out = append(out, "## 议题", "")
+			out = append(out, tr("## 议题"), "")
 			for _, t := range n.Topics {
 				out = append(out, fmt.Sprintf("### [%s] %s", Clock(t.Start), t.Title), "")
 				if t.Summary != "" {
@@ -191,18 +191,18 @@ func Markdown(id string, transcript bool) string {
 					out = append(out, "- "+p.Text+tclock(p.T))
 				}
 				if fb := t.Fishbone; fb != nil {
-					out = append(out, "", "**拆解："+fb.Question+"**", "")
+					out = append(out, "", tr("**拆解：")+fb.Question+"**", "")
 					for _, b := range fb.Branches {
-						out = append(out, "- "+b.Label+"："+b.Detail)
+						out = append(out, "- "+labeled(b.Label, b.Detail))
 					}
 				}
 				out = append(out, "")
 			}
 		}
 		if len(n.Conclusions) > 0 {
-			label := conclusionsLabel[kind]
+			label := tr(conclusionsLabel[kind])
 			if label == "" {
-				label = "结论"
+				label = tr("结论")
 			}
 			out = append(out, "## "+label, "")
 			for _, c := range n.Conclusions {
@@ -211,7 +211,7 @@ func Markdown(id string, transcript bool) string {
 			out = append(out, "")
 		}
 		if todos := TodosOf(id); len(todos) > 0 {
-			out = append(out, "## 待办", "")
+			out = append(out, tr("## 待办"), "")
 			for _, t := range todos {
 				box := " "
 				if t.Status == "done" {
@@ -225,16 +225,16 @@ func Markdown(id string, transcript bool) string {
 				}
 				line := "- [" + box + "] " + t.Text
 				if len(extra) > 0 {
-					line += "（" + strings.Join(extra, "，") + "）"
+					line += inBrackets(strings.Join(extra, tr("，")))
 				}
 				out = append(out, line+tclock(t.T))
 			}
 			out = append(out, "")
 		}
 		if len(n.Questions) > 0 {
-			label := questionsLabel[kind]
+			label := tr(questionsLabel[kind])
 			if label == "" {
-				label = "待定问题"
+				label = tr("待定问题")
 			}
 			out = append(out, "## "+label, "")
 			for _, x := range n.Questions {
@@ -243,15 +243,15 @@ func Markdown(id string, transcript bool) string {
 			out = append(out, "")
 		}
 		if len(n.Terms) > 0 {
-			out = append(out, "## 术语和人名", "", "| 名称 | 说明 | 误识为 |", "|---|---|---|")
+			out = append(out, tr("## 术语和人名"), "", tr("| 名称 | 说明 | 误识为 |"), "|---|---|---|")
 			for _, t := range n.Terms {
-				out = append(out, fmt.Sprintf("| %s | %s | %s |", t.Name, t.Note, strings.Join(t.Heard, "、")))
+				out = append(out, fmt.Sprintf("| %s | %s | %s |", t.Name, t.Note, listed(t.Heard)))
 			}
 			out = append(out, "")
 		}
 	}
 	if transcript && len(lines) > 0 {
-		out = append(out, "## 原文", "")
+		out = append(out, tr("## 原文"), "")
 		voices := hasVoices(lines)
 		var buf []string
 		cur, start := -2, 0.0
@@ -260,7 +260,7 @@ func Markdown(id string, transcript bool) string {
 				return
 			}
 			if voices {
-				out = append(out, fmt.Sprintf("**[%s] %s**　%s", Clock(start), SpeakerLabel(cur, rec.Speakers, owner), strings.Join(buf, "")), "")
+				out = append(out, fmt.Sprintf("**[%s] %s**  %s", Clock(start), SpeakerLabel(cur, rec.Speakers, owner), strings.Join(buf, "")), "")
 			} else {
 				out = append(out, fmt.Sprintf("**[%s]** %s", Clock(start), strings.Join(buf, "")), "")
 			}
@@ -304,7 +304,7 @@ func WriteFolder(id string) (string, error) {
 	if rec == nil {
 		return "", nil
 	}
-	base := "日期不详"
+	base := tr("日期不详")
 	if t, ok := ParseTime(rec.RecordedAt); ok {
 		base = t.Format("2006-01-02 1504")
 	}

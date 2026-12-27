@@ -1,4 +1,4 @@
-// Package recorder records this Mac's sound for 记得: what a microphone
+// Package recorder records this Mac's sound for ActaViva: what a microphone
 // hears and what the Mac plays (the sound of every other app, through a Core
 // Audio process tap), each into an AAC file of its own that stays readable
 // if the app stops abruptly. It records the way Cicada does

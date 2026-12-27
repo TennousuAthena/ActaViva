@@ -9,13 +9,13 @@ package core
 // so every agent on this Mac gets the same transcripts.
 
 import (
+	"actaviva/internal/i18n"
 	"bufio"
 	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -27,7 +27,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"golang.org/x/text/unicode/norm"
@@ -40,6 +39,14 @@ var StageLabel = map[string]string{"prepare": "准备音频", "transcribe": "转
 	"identify": "识别说话人", "merge": "整理原文", "notes": "生成纪要", "index": "建立索引"}
 
 var mediaStage = map[string]bool{"prepare": true, "transcribe": true, "diarize": true, "identify": true, "merge": true}
+
+// StageName is a stage's name in the language the app shows.
+func StageName(st string) string {
+	if StageLabel[st] == "" {
+		return ""
+	}
+	return tr(StageLabel[st])
+}
 
 func finished(state string) bool { return state == "done" || state == "skipped" || state == "imported" }
 
@@ -96,7 +103,7 @@ func run(ctx context.Context, name string, argv []string, onLine func(string), s
 		return "", err
 	}
 	if err := cmd.Start(); err != nil {
-		return "", &stageError{fmt.Sprintf("运行 %s 失败：%v", name, err)}
+		return "", i18n.Error("运行 %s 失败：%v", name, err)
 	}
 	tail := []string{}
 	sc := bufio.NewScanner(stderr)
@@ -203,7 +210,7 @@ func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (
 	}
 	if !isFile(src) {
 		if needsASR(rec) {
-			return "", &stageError{"找不到原文件：" + rec.SourcePath}
+			return "", i18n.Error("找不到原文件：%s", rec.SourcePath)
 		}
 		return "skipped", nil
 	}
@@ -258,7 +265,7 @@ func wav16k(ctx context.Context, rec *Recording) (string, error) {
 		src = filepath.Join(RecDir(rec.ID), "audio.m4a")
 	}
 	if !isFile(src) {
-		return "", &stageError{"找不到此录音的音频"}
+		return "", i18n.Error("找不到此录音的音频")
 	}
 	if err := toWAV(ctx, src, wav, 16000, 0, 0); err != nil {
 		return "", err
@@ -304,7 +311,7 @@ func ensureOMLX(ctx context.Context) error {
 			}
 		}
 	}
-	return &waiting{"oMLX 未运行，启动后自动继续"}
+	return &waiting{tr("oMLX 未运行，启动后自动继续")}
 }
 
 // failedTranscript is an error when every chunk of a transcription failed:
@@ -312,7 +319,7 @@ func ensureOMLX(ctx context.Context) error {
 func failedTranscript(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return &stageError{"转写未产生结果"}
+		return i18n.Error("转写未产生结果")
 	}
 	var t struct {
 		Segments []struct {
@@ -332,7 +339,30 @@ func failedTranscript(path string) error {
 	if i := strings.Index(msg, ": "); strings.HasPrefix(msg, "chunk ") && i > 0 {
 		msg = msg[i+2:]
 	}
-	return &stageError{"转写失败：" + msg}
+	return i18n.Error("转写失败：%s", asrReason(msg))
+}
+
+var asrStatus = regexp.MustCompile(`\bHTTP (\d{3}) from`)
+
+// asrReason says why a service didn't transcribe, from what the transcript's
+// file has of it, in words for the user where it is one of the usual reasons.
+func asrReason(msg string) string {
+	if m := asrStatus.FindStringSubmatch(msg); m != nil {
+		switch m[1] {
+		case "401", "403":
+			return tr("API Key 无效")
+		case "404":
+			return tr("该服务未提供此模型")
+		case "429":
+			return tr("服务繁忙或额度已用尽")
+		}
+		code, _ := strconv.Atoi(m[1])
+		return tr("请求失败（%d）", code)
+	}
+	if strings.Contains(msg, "dial tcp") || strings.Contains(msg, "no such host") || strings.Contains(msg, "connection re") {
+		return tr("无法连接")
+	}
+	return msg
 }
 
 // TestASR transcribes a short spoken clip with the given settings: the whole
@@ -347,8 +377,8 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 	say := func(args ...string) error {
 		return exec.CommandContext(ctx, "say", append([]string{"-o", wav, "--data-format=LEI16@16000"}, args...)...).Run()
 	}
-	if say("-v", "Tingting", "你好，这是记得的转写测试。") != nil && say("Hello, this is a transcription test.") != nil {
-		return 0, "", fmt.Errorf("无法生成测试录音")
+	if say("-v", "Tingting", "你好，这是一段转写测试。") != nil && say("Hello, this is a transcription test.") != nil { // i18n:off
+		return 0, "", i18n.Error("无法生成测试录音")
 	}
 	start := time.Now()
 	if a.Provider == "builtin" {
@@ -358,7 +388,7 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 		text, _ := os.ReadFile(filepath.Join(tmp, "test.txt"))
 		return time.Since(start).Seconds(), strings.TrimSpace(string(text)), nil
 	}
-	if err := TranscribeFile(ctx, a, wav, "Chinese", tmp, nil); err != nil {
+	if err := TranscribeFile(once(ctx), a, wav, "Chinese", tmp, nil); err != nil {
 		return 0, "", err
 	}
 	if err := failedTranscript(filepath.Join(tmp, "test.json")); err != nil {
@@ -524,7 +554,7 @@ func stageMerge(ctx context.Context, rec *Recording, progress func(float64)) (st
 		}
 	}
 	if len(lines) == 0 {
-		return "", &stageError{"录音中未识别到语音"}
+		return "", i18n.Error("录音中未识别到语音")
 	}
 	if err := ReplaceLines(rec.ID, lines); err != nil {
 		return "", err
@@ -567,7 +597,7 @@ func stageNotes(ctx context.Context, rec *Recording, progress func(float64)) (st
 		if ctx.Err() != nil {
 			return "", err
 		}
-		_ = UpdateRec(rec.ID, F{"notes_status": "failed", "error": "纪要生成失败：" + err.Error()})
+		_ = UpdateRec(rec.ID, F{"notes_status": "failed", "error": tr("纪要生成失败：%s", err)})
 		return "skipped", nil
 	}
 	return "done", ApplyNotes(rec.ID, n)
@@ -588,7 +618,7 @@ func IndexNotes(id string) error {
 		rows = append(rows, entry{"title", n.Title, nil}, entry{"summary", n.Summary, nil})
 		for _, t := range n.Topics {
 			start := t.Start
-			rows = append(rows, entry{"topic", t.Title + "：" + t.Summary, &start})
+			rows = append(rows, entry{"topic", labeled(t.Title, t.Summary), &start})
 			for _, p := range t.Points {
 				tt := p.T
 				if tt == nil {
@@ -769,7 +799,7 @@ func (p *Pipeline) Start() error {
 	}
 	if err := tryLock(f); err != nil {
 		f.Close()
-		return errors.New("另一个「记得」正在处理录音")
+		return i18n.Error("另一个 ActaViva 正在处理录音")
 	}
 	p.lockFile = f
 	p.started = true
@@ -916,22 +946,21 @@ func (p *Pipeline) process(id string, media bool) {
 var stageTrouble = map[string]string{"prepare": "无法读取此文件的音频", "transcribe": "转写失败", "diarize": "无法区分说话人",
 	"identify": "说话人识别失败", "merge": "原文整理失败", "notes": "纪要生成失败", "index": "索引建立失败"}
 
-var hanRe = regexp.MustCompile(`\p{Han}`)
-
 // failureText is what a failed step shows: its own words when they're words
 // (the AI service's reason, a missing file), otherwise a line for the step.
 func failureText(st string, err error) string {
 	msg := err.Error()
 	var le *LLMError
-	plain := errors.As(err, &le) || (utf8.RuneCountInString(msg) <= 40 && hanRe.MatchString(msg) &&
+	var own *i18n.Text
+	plain := errors.As(err, &le) || (errors.As(err, &own) && nameLen(msg) <= 40 &&
 		!strings.ContainsAny(msg, "/\\{}<>") && !strings.Contains(strings.ToLower(msg), "exit status") && !strings.Contains(strings.ToLower(msg), "error"))
 	if !plain {
-		return cmp.Or(stageTrouble[st], StageLabel[st]+"失败")
+		return tr(cmp.Or(stageTrouble[st], "处理失败"))
 	}
-	if strings.HasPrefix(msg, StageLabel[st]) {
+	if strings.HasPrefix(msg, StageName(st)) {
 		return msg
 	}
-	return StageLabel[st] + "失败：" + msg
+	return tr("%s失败：%s", StageName(st), msg)
 }
 
 func (p *Pipeline) watch() {
@@ -997,10 +1026,10 @@ func (p *Pipeline) watch() {
 func Requeue(id, from string) error {
 	rec := GetRec(id)
 	if rec == nil {
-		return fmt.Errorf("录音不存在")
+		return i18n.Error("录音不存在")
 	}
 	if mediaStage[from] && rec.Stages[from] == "imported" {
-		return fmt.Errorf("导入的原文没有音频，无法转写")
+		return i18n.Error("导入的原文没有音频，无法转写")
 	}
 	keep := true
 	for _, s := range Stages {

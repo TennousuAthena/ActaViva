@@ -6,7 +6,8 @@ import { html } from "htm/preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { events, Library, type Found, type PublicSettings, type SpeechModels } from "./mygo";
 import { I, Icon } from "./icons";
-import { fail, nav, pct, store } from "./ui";
+import { fail, listed, nav, pct, store } from "./ui";
+import { tr } from "./i18n";
 
 type Step = {
   /** The page it is on. */
@@ -22,13 +23,13 @@ type Step = {
 };
 
 const STEPS: Step[] = [
-  { at: () => "#/", target: "[data-rec='$']", text: "从示例录音开始", next: "打开", sample: true },
-  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: "点按时间，播放原话", sample: true },
-  { at: (s) => "#/r/" + s, target: ".whos .who:nth-child(2)", text: "点按名字，为说话人命名", sample: true },
-  { at: (s) => "#/r/" + s, target: ".navs .nav:nth-child(3)", text: "会议中的承诺汇总在「待办」", sample: true },
-  { at: () => "#/", target: ".rec-btn", text: "开会时在此录音" },
+  { at: () => "#/", target: "[data-rec='$']", text: tr("从示例录音开始"), next: tr("打开"), sample: true },
+  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: tr("点按时间，播放原话"), sample: true },
+  { at: (s) => "#/r/" + s, target: ".whos .who:nth-child(2)", text: tr("点按名字，为说话人命名"), sample: true },
+  { at: (s) => "#/r/" + s, target: ".navs .nav:nth-child(3)", text: tr("会议中的承诺汇总在「待办」"), sample: true },
+  { at: () => "#/", target: ".rec-btn", text: tr("开会时在此录音") },
   { at: () => "#/settings?tab=models", target: "#set-asr", text: "", setup: "asr" },
-  { at: () => "#/settings?tab=models", target: "#set-llm", text: "", setup: "llm", next: "完成" },
+  { at: () => "#/settings?tab=models", target: "#set-llm", text: "", setup: "llm", next: tr("完成") },
 ];
 
 const info = store<{ show: boolean; sample: string; ready: boolean }>({ show: false, sample: "", ready: false });
@@ -72,8 +73,8 @@ export function Guide({ hash }: { hash: string }) {
   return html`<${Mark} key=${i} above=${!!step.setup} target=${here ? step.target.replace("$", g.sample) : ""} last=${i === steps.length - 1} end=${end}>
     ${step.setup === "asr" ? html`<${SetupASR} />` : step.setup === "llm" ? html`<${SetupLLM} />` : html`<b>${step.text}</b>`}
     <div class="mark-acts"><span class="dim">${i + 1} / ${steps.length}</span><span class="grow"></span>
-      ${i < steps.length - 1 && html`<button class="btn sm quiet" onClick=${end}>跳过</button>`}
-      <button class="btn sm primary" onClick=${here ? next : () => nav(page)}>${here ? step.next || "下一步" : "继续"}</button></div>
+      ${i < steps.length - 1 && html`<button class="btn sm quiet" onClick=${end}>${tr("跳过")}</button>`}
+      <button class="btn sm primary" onClick=${here ? next : () => nav(page)}>${here ? step.next || tr("下一步") : tr("继续")}</button></div>
   </${Mark}>`;
 }
 
@@ -124,7 +125,7 @@ function Mark({ target, above, last, end, children }: { target: string; above: b
   }, []);
   const ring = at?.ring;
   return html`${ring && html`<div class="mark-ring" style=${{ left: `${ring.x - 4}px`, top: `${ring.y - 4}px`, width: `${ring.width + 8}px`, height: `${ring.height + 8}px`, borderRadius: `${at.radius + 4}px` }}></div>`}
-    <div class="mark" ref=${box} role="dialog" aria-label=${last ? "新手引导，最后一步" : "新手引导"} style=${at ? { left: `${at.x}px`, top: `${at.y}px` } : { visibility: "hidden" }}>${children}</div>`;
+    <div class="mark" ref=${box} role="dialog" aria-label=${last ? tr("新手引导，最后一步") : tr("新手引导")} style=${at ? { left: `${at.x}px`, top: `${at.y}px` } : { visibility: "hidden" }}>${children}</div>`;
 }
 
 /** The transcription the library has, and its model's download, one click away. */
@@ -142,16 +143,16 @@ function SetupASR() {
     const iv = setInterval(() => Library.settings().then(setS).catch(() => {}), 2000);
     return () => { off(); clearInterval(iv); };
   }, []);
-  if (!s || !engine) return html`<b>选择转写服务</b>`;
-  if (s.asr.provider !== "builtin") return html`<b>${s.asr.provider === "omlx" ? "将使用本机的 oMLX 转写" : "转写服务已设置"}</b>`;
-  if (!engine.available) return html`<b>选择转写服务</b>`;
+  if (!s || !engine) return html`<b>${tr("选择转写服务")}</b>`;
+  if (s.asr.provider !== "builtin") return html`<b>${s.asr.provider === "omlx" ? tr("将使用本机的 oMLX 转写") : tr("转写服务已设置")}</b>`;
+  if (!engine.available) return html`<b>${tr("选择转写服务")}</b>`;
   const m = engine.models.find((x) => x.name === (s.asr.model || engine.default)) || engine.models[0];
-  if (!m || m.present) return html`<b>内置转写已就绪</b>`;
+  if (!m || m.present) return html`<b>${tr("内置转写已就绪")}</b>`;
   const d = m.download;
-  return html`<b>内置转写需要下载模型</b>
-    ${d.state === "downloading" ? html`<div class="mark-load"><span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span><span class="dim">${d.fraction > 0 ? `${pct(d.fraction)}%` : "连接中"}</span></div>`
+  return html`<b>${tr("内置转写需要下载模型")}</b>
+    ${d.state === "downloading" ? html`<div class="mark-load"><span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span><span class="dim">${d.fraction > 0 ? `${pct(d.fraction)}%` : tr("连接中")}</span></div>`
       : html`<button class="btn sm mark-do" onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}>
-          <${Icon} of=${I.download} />${d.state === "failed" ? "下载失败，重试" : `下载 · ${Math.round(m.size / 1e6)} MB`}</button>`}`;
+          <${Icon} of=${I.download} />${d.state === "failed" ? tr("下载失败，重试") : tr`下载 · ${Math.round(m.size / 1e6)} MB`}</button>`}`;
 }
 
 /** The AI service, naming one that already runs here. */
@@ -167,12 +168,12 @@ function SetupLLM() {
     const iv = setInterval(look, 1500);
     return () => clearInterval(iv);
   }, []);
-  if (done) return html`<b>大模型已设置</b>`;
+  if (done) return html`<b>${tr("大模型已设置")}</b>`;
   const up = found.filter((f) => f.up && names[f.provider] && (f.provider === "claude-cli" || f.models.chat.length > 0)).slice(0, 2);
-  return html`<b>${up.length ? `选择生成纪要的大模型，本机可用：${up.map((f) => names[f.provider]).join("、")}` : "选择生成纪要的大模型，并填写 API Key"}</b>`;
+  return html`<b>${up.length ? tr`选择生成纪要的大模型，可直接使用：${listed(up.map((f) => names[f.provider]!))}` : tr("选择生成纪要的大模型，并填写 API Key")}</b>`;
 }
 
 /** Where the AI is needed and none is chosen: the way to choose one. */
 export function NoLLM() {
-  return html`<div class="empty sm"><span>未设置大模型</span><button class="btn" onClick=${() => nav("#/settings?tab=models", { root: true })}>前往设置</button></div>`;
+  return html`<div class="empty sm"><span>${tr("未设置大模型")}</span><button class="btn" onClick=${() => nav("#/settings?tab=models", { root: true })}>${tr("前往设置")}</button></div>`;
 }

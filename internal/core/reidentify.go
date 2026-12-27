@@ -7,9 +7,9 @@ package core
 // and each line takes the voice that speaks most of it.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -71,18 +71,18 @@ func Reidentifiable() []string {
 // against the voiceprints, in the background.
 func StartReidentify(ids []string) error {
 	if len(VoiceIDs()) == 0 {
-		return errors.New("声纹库为空")
+		return i18n.Error("声纹库为空")
 	}
 	if len(ids) == 0 {
 		ids = Reidentifiable()
 	}
 	if len(ids) == 0 {
-		return errors.New("没有可识别的录音")
+		return i18n.Error("没有可识别的录音")
 	}
 	voiceJob.Lock()
 	if voiceJob.state.Running {
 		voiceJob.Unlock()
-		return errors.New("识别正在进行")
+		return i18n.Error("识别正在进行")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	voiceJob.cancel = cancel
@@ -104,8 +104,8 @@ func StartReidentify(ids []string) error {
 			n, err := Reidentify(ctx, rec)
 			mediaMu.Unlock()
 			if err != nil && ctx.Err() == nil {
-				logf("%s: 认人 failed: %v", id, err)
-				setJob(func(j *VoiceJob) { j.Error = rec.Title + "：" + truncate(err.Error(), 200) })
+				logf("%s: telling who speaks failed: %v", id, err)
+				setJob(func(j *VoiceJob) { j.Error = labeled(rec.Title, truncate(err.Error(), 200)) })
 			}
 			setJob(func(j *VoiceJob) { j.Done++; j.Found += n })
 		}
@@ -265,7 +265,7 @@ func Reidentify(ctx context.Context, rec *Recording) (int, error) {
 	// The rules below edit each voice's result as JSON does.
 	result := map[string]any{}
 	if raw, err := json.Marshal(matches); err != nil || json.Unmarshal(raw, &result) != nil {
-		return 0, errors.New("无法读取识别结果")
+		return 0, i18n.Error("无法读取识别结果")
 	}
 	rec = GetRec(rec.ID)
 	// Voices merged into another have no lines left; they get no name back.
@@ -332,7 +332,7 @@ func Reidentify(ctx context.Context, rec *Recording) (int, error) {
 func RejectVoice(recID string, speaker int) error {
 	rec := GetRec(recID)
 	if rec == nil {
-		return errors.New("录音不存在")
+		return i18n.Error("录音不存在")
 	}
 	sp := strconv.Itoa(speaker)
 	v, _ := rec.Voices[sp].(map[string]any)

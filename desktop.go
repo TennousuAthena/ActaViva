@@ -173,7 +173,7 @@ func openMainWindow() *mygo.Window {
 		return mainWindow
 	}
 	mainWindow = mygo.NewWindow(mygo.WindowOptions{
-		Title:         "记得",
+		Title:         "ActaViva",
 		Width:         1280,
 		Height:        860,
 		MinWidth:      760,
@@ -249,15 +249,15 @@ func notifyReady(rec *core.Recording) {
 	if rec == nil || !mygo.NotificationsSupported() {
 		return
 	}
-	title, body := "纪要已生成", rec.Title
+	title, body := tr("纪要已生成"), rec.Title
 	switch rec.NotesStatus {
 	case "failed":
-		title, body = "纪要生成失败", rec.Title+"："+rec.Error
+		title, body = tr("纪要生成失败"), tr("%s：%s", rec.Title, rec.Error)
 	case "none":
-		title = "转写完成"
+		title = tr("转写完成")
 	}
 	if rec.Status == "failed" {
-		title, body = "处理失败", rec.Title+"："+rec.Error
+		title, body = tr("处理失败"), tr("%s：%s", rec.Title, rec.Error)
 	}
 	n := mygo.NewNotification(mygo.NotificationOptions{ID: "rec/" + rec.ID, Title: title, Body: body})
 	id := rec.ID
@@ -279,50 +279,50 @@ func buildMenu() *mygo.Menu {
 		return func(*mygo.MenuItem, *mygo.Window) { navigate(route) }
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "记得", Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleAbout, Label: "关于记得"},
+		{Label: "ActaViva", Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout, Label: tr("关于 ActaViva")},
 			mygo.Separator(),
-			{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: go_("#/settings")},
+			{Label: tr("设置…"), Accelerator: "CmdOrCtrl+,", Click: go_("#/settings")},
 			mygo.Separator(),
-			{Role: mygo.RoleHide, Label: "隐藏记得"},
-			{Role: mygo.RoleHideOthers, Label: "隐藏其他"},
-			{Role: mygo.RoleUnhide, Label: "全部显示"},
+			{Role: mygo.RoleHide, Label: tr("隐藏 ActaViva")},
+			{Role: mygo.RoleHideOthers, Label: tr("隐藏其他")},
+			{Role: mygo.RoleUnhide, Label: tr("全部显示")},
 			mygo.Separator(),
-			{Role: mygo.RoleQuit, Label: "退出记得"},
+			{Role: mygo.RoleQuit, Label: tr("退出 ActaViva")},
 		}},
-		{Label: "文件", Submenu: []*mygo.MenuItem{
-			{ID: "record", Label: "开始录音", Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) { toggleRecording() }},
-			{Label: "导入录音…", Accelerator: "CmdOrCtrl+O", Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+		{Label: tr("文件"), Submenu: []*mygo.MenuItem{
+			{ID: "record", Label: tr("开始录音"), Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) { toggleRecording() }},
+			{Label: tr("导入录音…"), Accelerator: "CmdOrCtrl+O", Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 				go func() {
 					paths, err := chooseMedia(w)
 					if err != nil || len(paths) == 0 {
 						return
 					}
 					if _, err := importPaths(paths); err != nil {
-						mygo.Dialog.Error("导入失败", err.Error())
+						mygo.Dialog.Error(tr("导入失败"), err.Error())
 						return
 					}
 					navigate("#/")
 				}()
 			}},
-			{Label: "在访达中显示收件箱", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.InboxDir()) }},
-			{Label: "在访达中显示录音库", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.Home) }},
+			{Label: tr("在访达中显示收件箱"), Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.InboxDir()) }},
+			{Label: tr("在访达中显示录音库"), Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.Home) }},
 			mygo.Separator(),
-			{Role: mygo.RoleClose, Label: "关闭窗口"},
+			{Role: mygo.RoleClose, Label: tr("关闭窗口")},
 		}},
 		{Role: mygo.RoleEditMenu},
-		{Label: "前往", Submenu: []*mygo.MenuItem{
-			{Label: "录音", Accelerator: "CmdOrCtrl+1", Click: go_("#/")},
-			{Label: "问答", Accelerator: "CmdOrCtrl+2", Click: go_("#/ask")},
-			{Label: "待办", Accelerator: "CmdOrCtrl+3", Click: go_("#/todos")},
-			{Label: "声纹", Accelerator: "CmdOrCtrl+4", Click: go_("#/voices")},
+		{Label: tr("前往"), Submenu: []*mygo.MenuItem{
+			{Label: tr("录音"), Accelerator: "CmdOrCtrl+1", Click: go_("#/")},
+			{Label: tr("问答"), Accelerator: "CmdOrCtrl+2", Click: go_("#/ask")},
+			{Label: tr("待办"), Accelerator: "CmdOrCtrl+3", Click: go_("#/todos")},
+			{Label: tr("声纹"), Accelerator: "CmdOrCtrl+4", Click: go_("#/voices")},
 			mygo.Separator(),
-			{Label: "搜索…", Accelerator: "CmdOrCtrl+K", Click: go_("#/?focus=search")},
+			{Label: tr("搜索…"), Accelerator: "CmdOrCtrl+K", Click: go_("#/?focus=search")},
 		}},
 		// An app's View menu, not a browser's: no reloading or zooming the page.
-		{Label: "显示", Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
+		{Label: tr("显示"), Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleFullScreen}}},
 		{Role: mygo.RoleWindowMenu},
-		{Label: "帮助", Submenu: []*mygo.MenuItem{{Label: "新手引导", Click: func(*mygo.MenuItem, *mygo.Window) { go showGuide() }}}},
+		{Label: tr("帮助"), Submenu: []*mygo.MenuItem{{Label: tr("新手引导"), Click: func(*mygo.MenuItem, *mygo.Window) { go showGuide() }}}},
 	})
 }
 

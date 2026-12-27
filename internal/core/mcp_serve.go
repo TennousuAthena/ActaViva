@@ -81,7 +81,7 @@ func unsupported(v string) *rpcError {
 }
 
 func serverInfo() map[string]any {
-	return map[string]any{"name": "actaviva", "title": "记得", "version": Version}
+	return map[string]any{"name": "actaviva", "title": "ActaViva", "version": Version}
 }
 
 // answer runs a request and gives its reply, and the status it has over HTTP.
@@ -143,7 +143,7 @@ func (m mcpMessage) run(ctx context.Context, modern bool) (map[string]any, *rpcE
 		}
 		text, err := CallTool(ctx, p.Name, p.Arguments)
 		if err != nil {
-			text = "错误：" + err.Error()
+			text = tr("错误：") + err.Error()
 		}
 		res := map[string]any{"content": []map[string]string{{"type": "text", "text": text}}}
 		if err != nil {
@@ -192,7 +192,7 @@ func AgentHandler(key func() string) http.Handler {
 		given, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if k := key(); k == "" || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(given)), []byte(k)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="actaviva"`)
-			refuse(w, http.StatusUnauthorized, rpcInvalid, "密钥无效，请在「记得」的 设置 › Agent 中重新复制")
+			refuse(w, http.StatusUnauthorized, rpcInvalid, tr("密钥无效，请在 ActaViva 的 设置 › Agent 中重新复制"))
 			return
 		}
 		if r.Method != http.MethodPost { // no streams, no sessions

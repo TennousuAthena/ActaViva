@@ -4,9 +4,8 @@ package main
 // the app is open, and how to connect one, by a command or over the network.
 
 import (
+	"actaviva/internal/i18n"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -57,7 +56,7 @@ func serveAgents() {
 	ln, err := net.Listen("tcp", want)
 	if err != nil {
 		log.Printf("agents: %v", err)
-		agents.err = fmt.Sprintf("端口 %d 已被占用", agentPort(s))
+		agents.err = tr("端口 %d 已被占用", agentPort(s))
 		return
 	}
 	core.AgentKey() // there from the start
@@ -126,7 +125,7 @@ func agentHosts() []string {
 // reads, "off" neither.
 func (Library) SetAgentAccess(mode string) error {
 	if mode != "" && mode != "read" && mode != "off" {
-		return errors.New("未知的权限")
+		return i18n.Error("未知的权限")
 	}
 	_, err := core.UpdateSettings(func(s *core.Settings) { s.Agent = mode })
 	serveAgents()
@@ -164,10 +163,10 @@ func (Library) AgentNetwork() AgentNetwork {
 // which port.
 func (l Library) SetAgentNetwork(mode string, port int) (AgentNetwork, error) {
 	if mode != "" && mode != "lan" && mode != "off" {
-		return l.AgentNetwork(), errors.New("未知的访问范围")
+		return l.AgentNetwork(), i18n.Error("未知的访问范围")
 	}
 	if port < 1024 || port > 65535 {
-		return l.AgentNetwork(), errors.New("端口应在 1024 到 65535 之间")
+		return l.AgentNetwork(), i18n.Error("端口应在 1024 到 65535 之间")
 	}
 	if port == core.AgentPort {
 		port = 0
@@ -180,7 +179,7 @@ func (l Library) SetAgentNetwork(mode string, port int) (AgentNetwork, error) {
 // ResetAgentKey replaces the key; agents connected with the old one are out.
 func (l Library) ResetAgentKey() (AgentNetwork, error) {
 	if core.NewAgentKey() == "" {
-		return l.AgentNetwork(), errors.New("无法保存密钥")
+		return l.AgentNetwork(), i18n.Error("无法保存密钥")
 	}
 	return l.AgentNetwork(), nil
 }

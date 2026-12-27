@@ -1,0 +1,5 @@
+/* What macOS says of the app in this language. The keys are Info.plist's, and the names of the files it opens (mygo.config.ts). */
+"NSMicrophoneUsageDescription" = "用于录制你在会议中的发言。";
+"NSAudioCaptureUsageDescription" = "用于录制会议软件等其他 App 播放的声音。";
+"录音" = "录音";
+"视频" = "视频";

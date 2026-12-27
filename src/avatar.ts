@@ -10,15 +10,16 @@ import * as faces from "@dicebear/notionists-neutral";
 import { Library } from "./mygo";
 import { I, Icon } from "./icons";
 import { fail, loadPeople, mediaBase, Modal, ownerName, personOf, toast, usePeople } from "./ui";
+import { tr } from "./i18n";
 
 export type AvatarStyle = "notion" | "face" | "initial" | "photo";
 export type AvatarCfg = { style?: AvatarStyle; color?: string; seed?: string; parts?: Record<string, string>; photo?: string };
 
 // Soft colors: light enough for black line art, never saturated.
 export const PALETTE: [string, string][] = [
-  ["#D4E2F7", "天蓝"], ["#CBE6EC", "湖水"], ["#CDEBDF", "薄荷"], ["#DDEBC9", "嫩芽"],
-  ["#F5EBC4", "奶油"], ["#F6E0C8", "杏子"], ["#F2D7D5", "蔷薇"], ["#F4D9E7", "樱花"],
-  ["#EAD9F2", "丁香"], ["#DCD9F6", "雾紫"], ["#E8E2D6", "燕麦"], ["#E3E5E8", "云灰"],
+  ["#D4E2F7", tr("天蓝")], ["#CBE6EC", tr("湖水")], ["#CDEBDF", tr("薄荷")], ["#DDEBC9", tr("嫩芽")],
+  ["#F5EBC4", tr("奶油")], ["#F6E0C8", tr("杏子")], ["#F2D7D5", tr("蔷薇")], ["#F4D9E7", tr("樱花")],
+  ["#EAD9F2", tr("丁香")], ["#DCD9F6", tr("雾紫")], ["#E8E2D6", tr("燕麦")], ["#E3E5E8", tr("云灰")],
 ];
 
 const hash = (s: string) => [...(s || "")].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -44,10 +45,10 @@ export function avatarOf(name: string): AvatarCfg {
 
 type Part = { key: string; label: string; optional?: boolean };
 export const NOTION_PARTS: Part[] = [
-  { key: "hair", label: "发型" }, { key: "brows", label: "眉毛" }, { key: "eyes", label: "眼睛" },
-  { key: "glasses", label: "眼镜", optional: true }, { key: "nose", label: "鼻子" }, { key: "lips", label: "嘴巴" },
-  { key: "beard", label: "胡子", optional: true }, { key: "body", label: "衣服" },
-  { key: "bodyIcon", label: "衣服图案", optional: true }, { key: "gesture", label: "手势", optional: true },
+  { key: "hair", label: tr("发型") }, { key: "brows", label: tr("眉毛") }, { key: "eyes", label: tr("眼睛") },
+  { key: "glasses", label: tr("眼镜"), optional: true }, { key: "nose", label: tr("鼻子") }, { key: "lips", label: tr("嘴巴") },
+  { key: "beard", label: tr("胡子"), optional: true }, { key: "body", label: tr("衣服") },
+  { key: "bodyIcon", label: tr("衣服图案"), optional: true }, { key: "gesture", label: tr("手势"), optional: true },
 ];
 export const FACE_PARTS: Part[] = NOTION_PARTS.filter((p) => ["brows", "eyes", "glasses", "nose", "lips"].includes(p.key));
 
@@ -155,7 +156,7 @@ export function Avatar({ name, size = 40, cfg, talk }: { name: string; size?: nu
 
 // MARK: - Editor
 
-const STYLES: [AvatarStyle, string][] = [["notion", "插画"], ["face", "简笔"], ["initial", "首字"], ["photo", "照片"]];
+const STYLES: [AvatarStyle, string][] = [["notion", tr("插画")], ["face", tr("简笔")], ["initial", tr("首字")], ["photo", tr("照片")]];
 
 export function AvatarEditor({ name, close }: { name: string; close: () => void }) {
   const me = personOf(name)?.me ?? name === ownerName();
@@ -181,14 +182,14 @@ export function AvatarEditor({ name, close }: { name: string; close: () => void 
     try {
       await Library.setAvatar(name, cfg ? JSON.stringify(cfg) : "");
       await loadPeople();
-      toast("头像已更新");
+      toast(tr("头像已更新"));
       close();
     } catch (e) { fail(e); }
     setBusy(false);
   };
   const thumb = (v: string) => ({ ...a, parts: { ...(a.parts || {}), [cur.key]: v } });
   const picked = a.parts?.[cur.key];
-  return html`<${Modal} title="头像" wide onClose=${close}>
+  return html`<${Modal} title=${tr("头像")} wide onClose=${close}>
     <div class="av-edit">
       <div class="av-preview"><${Avatar} name=${name} size=${80} cfg=${a} /></div>
       <div class="av-side">
@@ -196,12 +197,12 @@ export function AvatarEditor({ name, close }: { name: string; close: () => void 
           <div class="seg" role="tablist">${STYLES.map(([k, l]) => html`<button class=${"chip" + (style === k ? " on" : "")} role="tab"
             aria-selected=${style === k} onClick=${() => (k === "photo" && !a.photo ? photo() : setStyle(k))}>${l}</button>`)}</div>
           <span class="grow"></span>
-          ${(style === "notion" || style === "face") && html`<button class="btn sm quiet" onClick=${shuffle}><${Icon} of=${I.shuffle} />随机更换</button>`}
+          ${(style === "notion" || style === "face") && html`<button class="btn sm quiet" onClick=${shuffle}><${Icon} of=${I.shuffle} />${tr("随机更换")}</button>`}
         </div>
-        <div class="swatches" role="radiogroup" aria-label="颜色">
+        <div class="swatches" role="radiogroup" aria-label=${tr("颜色")}>
           ${PALETTE.map(([c, l]) => html`<button class=${"swatch" + (a.color === c ? " on" : "")} role="radio" aria-checked=${a.color === c}
             title=${l} style=${`background:${c}`} onClick=${() => set({ color: c })}></button>`)}
-          <label class=${"swatch any" + (a.color && !PALETTE.some(([c]) => c === a.color) ? " on" : "")} title="其他颜色">
+          <label class=${"swatch any" + (a.color && !PALETTE.some(([c]) => c === a.color) ? " on" : "")} title=${tr("其他颜色")}>
             <${Icon} of=${I.color} /><input type="color" value=${a.color || "#D4E2F7"} onInput=${(e: Event) => set({ color: (e.target as HTMLInputElement).value })} /></label>
         </div>
       </div>
@@ -209,18 +210,18 @@ export function AvatarEditor({ name, close }: { name: string; close: () => void 
     ${(style === "notion" || style === "face") && html`<div class="av-parts">
       <div class="seg wrap">${parts.map((p) => html`<button class=${"chip" + (p.key === cur.key ? " on" : "")} onClick=${() => setPart(p.key)}>${p.label}</button>`)}</div>
       <div class="av-grid" role="radiogroup" aria-label=${cur.label}>
-        ${cur.optional && html`<button class=${"av-cell none" + (picked === "none" ? " on" : "")} role="radio" aria-checked=${picked === "none"} title="无"
+        ${cur.optional && html`<button class=${"av-cell none" + (picked === "none" ? " on" : "")} role="radio" aria-checked=${picked === "none"} title=${tr("无")}
           onClick=${() => pick("none")}><${Avatar} name=${name} size=${48} cfg=${thumb("none")} /></button>`}
         ${choices.map((v, i) => html`<button class=${"av-cell" + (picked === v ? " on" : "")} role="radio" aria-checked=${picked === v}
           title=${`${cur.label} ${i + 1}`} onClick=${() => pick(v)}><${Avatar} name=${name} size=${48} cfg=${thumb(v)} /></button>`)}
       </div>
     </div>`}
-    ${style === "photo" && html`<div class="av-parts"><button class="btn" onClick=${photo}><${Icon} of=${I.photo} />${a.photo ? "更换照片…" : "选择照片…"}</button></div>`}
+    ${style === "photo" && html`<div class="av-parts"><button class="btn" onClick=${photo}><${Icon} of=${I.photo} />${a.photo ? tr("更换照片…") : tr("选择照片…")}</button></div>`}
     <div class="acts">
-      <button class="btn quiet" disabled=${busy} onClick=${() => save(null)} title=${me ? "插画头像" : "简笔头像"}>恢复默认</button>
+      <button class="btn quiet" disabled=${busy} onClick=${() => save(null)} title=${me ? tr("插画头像") : tr("简笔头像")}>${tr("恢复默认")}</button>
       <span class="grow"></span>
-      <button class="btn" onClick=${close}>取消</button>
-      <button class="btn primary" disabled=${busy} onClick=${() => save(a)}>保存</button>
+      <button class="btn" onClick=${close}>${tr("取消")}</button>
+      <button class="btn primary" disabled=${busy} onClick=${() => save(a)}>${tr("保存")}</button>
     </div>
   </${Modal}>`;
 }

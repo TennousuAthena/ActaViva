@@ -9,6 +9,7 @@ import { Avatar } from "./avatar";
 import { I, Icon } from "./icons";
 import { Menu, type MenuItem } from "./menu";
 import { confirmBox, fail, minutes, Modal, toast, usePeople, value } from "./ui";
+import { tr, UNNAMED } from "./i18n";
 
 /** Who says a part: a voice of the recording, or someone by name. */
 export type Who = { speaker: number; name: string };
@@ -17,14 +18,14 @@ type Part = Who & { key: number; text: string; /** The user chose the speaker. *
 export type Editing = { from: number; lines: DetailLine[]; caret: number };
 
 export const textOf = (lines: DetailLine[]) => lines.map((l) => l.text).join("");
-const UNKNOWN = "未识别";
+const UNKNOWN = tr("未识别");
 
 /** What a voice is called: the name given, or the recording's for it. */
 const nameOf = (rec: Detail, w: Who) => w.name || rec.speakers.find((s) => s.speaker === w.speaker)?.name || UNKNOWN;
 /** What a voice new to the recording is called until it has a name. */
 const newVoice = (rec: Detail, parts: Who[] = []) => {
-  const n = Math.max(0, ...rec.speakers.map((s) => s.speaker + 1), ...parts.map((p) => +(p.name.match(/^说话人(\d+)$/)?.[1] || 0)));
-  return `说话人${n + 1}`;
+  const n = Math.max(0, ...rec.speakers.map((s) => s.speaker + 1), ...parts.map((p) => +(p.name.match(UNNAMED)?.[1] || 0)));
+  return tr`说话人${n + 1}`;
 };
 
 /** The voices a paragraph can be given to: those here, other people, a new one. */
@@ -36,9 +37,9 @@ export function whoItems(rec: Detail, people: string[], now: Who, pick: (w: Who)
   return [
     ...rec.speakers.map((s): MenuItem => ({ label: s.name, note: minutes(s.seconds), checked: s.name === cur, run: () => pick({ speaker: s.speaker, name: "" }) })),
     ...added.map((n): MenuItem => ({ label: n, checked: n === cur, run: () => pick({ speaker: -1, name: n }) })),
-    { label: "新说话人", icon: I.newVoice, gap: true, run: () => pick({ speaker: -1, name: newVoice(rec, parts) }) },
-    ...(rest.length ? [{ label: "其他人", icon: I.person, items: rest.slice(0, 40).map((n): MenuItem => ({ label: n, run: () => pick({ speaker: -1, name: n }) })) }] : []),
-    { label: "其他名字…", icon: I.rename, run: other },
+    { label: tr("新说话人"), icon: I.newVoice, gap: true, run: () => pick({ speaker: -1, name: newVoice(rec, parts) }) },
+    ...(rest.length ? [{ label: tr("其他人"), icon: I.person, items: rest.slice(0, 40).map((n): MenuItem => ({ label: n, run: () => pick({ speaker: -1, name: n }) })) }] : []),
+    { label: tr("其他名字…"), icon: I.rename, run: other },
   ];
 }
 
@@ -46,20 +47,20 @@ export function whoItems(rec: Detail, people: string[], now: Who, pick: (w: Who)
 export function AskName({ close, done }: { close: () => void; done: (name: string) => void }) {
   const [v, setV] = useState("");
   const ok = () => { if (v.trim()) { done(v.trim()); close(); } };
-  return html`<${Modal} title="说话人" onClose=${close}>
-    <input class="input" autofocus placeholder="名字" aria-label="名字" value=${v} onInput=${(e: Event) => setV(value(e))}
+  return html`<${Modal} title=${tr("说话人")} onClose=${close}>
+    <input class="input" autofocus placeholder=${tr("名字")} aria-label=${tr("名字")} value=${v} onInput=${(e: Event) => setV(value(e))}
       onKeyDown=${(e: KeyboardEvent) => { e.stopPropagation(); if (e.key === "Escape") close(); if (e.key === "Enter" && !e.isComposing) ok(); }} />
-    <div class="acts"><button class="btn" onClick=${close}>取消</button><button class="btn primary" disabled=${!v.trim()} onClick=${ok}>确定</button></div>
+    <div class="acts"><button class="btn" onClick=${close}>${tr("取消")}</button><button class="btn primary" disabled=${!v.trim()} onClick=${ok}>${tr("确定")}</button></div>
   </${Modal}>`;
 }
 
 /** Saves an edit and offers to take it back; says whether it is saved. */
-export async function saveLines(rec: Detail, from: number, lines: DetailLine[], parts: (Who & { text: string })[], reload: () => unknown, done = "已保存") {
+export async function saveLines(rec: Detail, from: number, lines: DetailLine[], parts: (Who & { text: string })[], reload: () => unknown, done = tr("已保存")) {
   try {
     const r = await Library.editLines(rec.id, from, lines.length, textOf(lines), parts.map(({ speaker, name, text }) => ({ speaker, name, text })));
     await reload();
     if (r.id) {
-      toast(done, { action: { label: "撤销", fn: async () => { try { await Library.undo(rec.id, r.id); } catch (e) { fail(e); } reload(); } } });
+      toast(done, { action: { label: tr("撤销"), fn: async () => { try { await Library.undo(rec.id, r.id); } catch (e) { fail(e); } reload(); } } });
     }
     return true;
   } catch (e) { fail(e); return false; }
@@ -112,7 +113,7 @@ export function ParagraphEditor({ rec, at, voices, close, reload, play, ask }: {
   ask.current = save;
   useEffect(() => () => { ask.current = null; }, []);
   const cancel = async () => {
-    if (dirty() && !(await confirmBox("放弃修改？", "放弃", "", true))) { boxes.current.get(on)?.focus(); return; }
+    if (dirty() && !(await confirmBox(tr("放弃修改？"), tr("放弃"), "", true))) { boxes.current.get(on)?.focus(); return; }
     close();
   };
 
@@ -212,7 +213,7 @@ export function ParagraphEditor({ rec, at, voices, close, reload, play, ask }: {
       const before = now.current;
       const out = await Library.splitByVoice(rec.id, at.from, at.lines.length, before.map(({ speaker, name, text }) => ({ speaker, name, text })));
       if (before !== now.current) return; // edited meanwhile
-      if (out.length <= before.length) toast(out.length > 1 ? "未发现新的拆分位置" : "未发现其他说话人");
+      if (out.length <= before.length) toast(out.length > 1 ? tr("未发现新的拆分位置") : tr("未发现其他说话人"));
       else {
         const next = out.map((p): Part => ({ ...p, key: ++keys, chosen: true }));
         caret.current = { key: next[0]!.key, pos: 0 };
@@ -229,30 +230,30 @@ export function ParagraphEditor({ rec, at, voices, close, reload, play, ask }: {
   const hold = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest("textarea, .modal")) e.preventDefault(); };
   const shown = voices || parts.length > 1;
   const open = menu && parts.find((p) => p.key === menu.key);
-  return html`<div class="blk editing" role="group" aria-label="修改原文" onMouseDown=${hold}>
+  return html`<div class="blk editing" role="group" aria-label=${tr("修改原文")} onMouseDown=${hold}>
     ${parts.map((p, i) => {
       const name = nameOf(rec, p);
       return html`<div class="ed-part" key=${p.key}>
         ${shown && html`<div class="ed-h">
-          <button class=${"chip who" + (menu?.key === p.key ? " on" : "")} aria-haspopup="menu" title="更改说话人"
+          <button class=${"chip who" + (menu?.key === p.key ? " on" : "")} aria-haspopup="menu" title=${tr("更改说话人")}
             onClick=${(e: MouseEvent) => setMenu(menu?.key === p.key ? null : { key: p.key, el: e.currentTarget as HTMLElement })}>
             ${name === UNKNOWN ? html`<${Icon} of=${I.user} />` : html`<${Avatar} name=${name} size=${20} />`}${name}
             <${Icon} of=${busy === "guess" && !p.chosen ? I.loader : I.down} spin=${busy === "guess" && !p.chosen} /></button>
-          ${rec.has_audio && html`<button class="ibtn" aria-label="试听" title="试听" onClick=${() => hear(i)}><${Icon} of=${I.play} /></button>`}
+          ${rec.has_audio && html`<button class="ibtn" aria-label=${tr("试听")} title=${tr("试听")} onClick=${() => hear(i)}><${Icon} of=${I.play} /></button>`}
         </div>`}
-        <textarea class="ed-text" rows="1" spellcheck=${false} aria-label="原文" value=${p.text}
+        <textarea class="ed-text" rows="1" spellcheck=${false} aria-label=${tr("原文")} value=${p.text}
           ref=${(el: HTMLTextAreaElement | null) => { if (el) boxes.current.set(p.key, el); else boxes.current.delete(p.key); }}
           onFocus=${() => setOn(p.key)} onKeyDown=${(e: KeyboardEvent) => onKey(e, i)}
           onInput=${(e: Event) => setParts(now.current.map((x) => (x.key === p.key ? { ...x, text: value(e).replace(/\s*\n\s*/g, " ") } : x)))}></textarea>
       </div>`;
     })}
     <div class="ed-acts">
-      <button class="btn sm quiet" title="在光标处拆分（回车）" disabled=${!!busy && busy !== "guess"} onClick=${() => split(on)}><${Icon} of=${I.split} />拆分</button>
-      ${rec.guesses && html`<button class="btn sm quiet" title="在换人处拆分" disabled=${!!busy} onClick=${byVoice}>
-        <${Icon} of=${busy === "voice" ? I.loader : I.voices} spin=${busy === "voice"} />按声音拆分</button>`}
+      <button class="btn sm quiet" title=${tr("在光标处拆分（回车）")} disabled=${!!busy && busy !== "guess"} onClick=${() => split(on)}><${Icon} of=${I.split} />${tr("拆分")}</button>
+      ${rec.guesses && html`<button class="btn sm quiet" title=${tr("在换人处拆分")} disabled=${!!busy} onClick=${byVoice}>
+        <${Icon} of=${busy === "voice" ? I.loader : I.voices} spin=${busy === "voice"} />${tr("按声音拆分")}</button>`}
       <span class="grow"></span>
-      <button class="btn sm quiet" title="取消（esc）" onClick=${cancel}>取消</button>
-      <button class="btn sm primary" title="保存（⌘回车）" disabled=${busy === "save" || busy === "voice"} onClick=${save}>保存</button>
+      <button class="btn sm quiet" title=${tr("取消（esc）")} onClick=${cancel}>${tr("取消")}</button>
+      <button class="btn sm primary" title=${tr("保存（⌘回车）")} disabled=${busy === "save" || busy === "voice"} onClick=${save}>${tr("保存")}</button>
     </div>
     ${menu && open && html`<${Menu} anchor=${menu.el} align="start" onClose=${() => setMenu(null)}
       items=${whoItems(rec, people, open, (w) => setWho(open.key, w), () => setNaming(open.key), parts)} />`}

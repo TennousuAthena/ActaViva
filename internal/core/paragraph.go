@@ -9,9 +9,9 @@ package core
 // so voiceprints made later don't take in someone else.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -44,11 +44,11 @@ type EditResult struct {
 }
 
 var (
-	errStale     = errors.New("原文已变化，请重试")
-	errNoRec     = errors.New("录音不存在")
-	errLastLine  = errors.New("原文不能为空")
-	errLaterEdit = errors.New("请先撤销之后的修改")
-	errBusy      = errors.New("正在处理，完成后可修改原文")
+	errStale     = i18n.Error("原文已变化，请重试")
+	errNoRec     = i18n.Error("录音不存在")
+	errLastLine  = i18n.Error("原文不能为空")
+	errLaterEdit = i18n.Error("请先撤销之后的修改")
+	errBusy      = i18n.Error("正在处理，完成后可修改原文")
 )
 
 // piece is a line of the new text: where it lies in the new text and in the
@@ -181,7 +181,7 @@ func resolveParts(all []Line, speakers map[string]string, parts []EditPart) {
 		}
 		found = -1
 		for n := range voices {
-			if SpeakerLabel(n, speakers, o) == name && (found < 0 || n < found) {
+			if isCalled(name, n, speakers, o) && (found < 0 || n < found) {
 				found = n
 			}
 		}
@@ -419,7 +419,7 @@ func undoEdit(rec *Recording, id int64, changes, at string) (int, error) {
 func UndoLast(id string) (int, error) {
 	last := LastEdit(id)
 	if last == 0 {
-		return 0, errors.New("没有可撤销的修改")
+		return 0, i18n.Error("没有可撤销的修改")
 	}
 	return Undo(id, last)
 }
@@ -953,7 +953,7 @@ type guesser struct {
 	prints     []voiceprint
 }
 
-var errCantGuess = errors.New("此录音无法按声音识别")
+var errCantGuess = i18n.Error("此录音无法按声音识别")
 
 // hearVoices gets ready to tell the voices of an edit's parts, and finds when
 // each is spoken. It learns each voice from the recording outside the edited

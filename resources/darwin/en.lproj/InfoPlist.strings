@@ -1,0 +1,5 @@
+/* What macOS says of the app in this language. The keys are Info.plist's, and the names of the files it opens (mygo.config.ts). */
+"NSMicrophoneUsageDescription" = "ActaViva records what you say in meetings.";
+"NSAudioCaptureUsageDescription" = "ActaViva records what other apps play, such as the far side of a meeting.";
+"录音" = "Recording";
+"视频" = "Video";

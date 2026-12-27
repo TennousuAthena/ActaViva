@@ -4,6 +4,7 @@ package core
 // fixing misheard words.
 
 import (
+	"actaviva/internal/i18n"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -84,11 +85,11 @@ type RenameResult struct {
 func RenameSpeaker(id string, speaker int, name string) (RenameResult, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return RenameResult{}, fmt.Errorf("名字不能为空")
+		return RenameResult{}, i18n.Error("名字不能为空")
 	}
 	rec := GetRec(id)
 	if rec == nil {
-		return RenameResult{}, fmt.Errorf("录音不存在")
+		return RenameResult{}, i18n.Error("录音不存在")
 	}
 	owner := LoadSettings().OwnerName
 	speakers := map[string]string{}
@@ -98,7 +99,7 @@ func RenameSpeaker(id string, speaker int, name string) (RenameResult, error) {
 	old := SpeakerLabel(speaker, speakers, owner)
 	other := -1
 	for _, n := range voicesIn(id) {
-		if n != speaker && SpeakerLabel(n, speakers, owner) == name {
+		if n != speaker && isCalled(name, n, speakers, owner) {
 			other = n
 			break
 		}
@@ -118,12 +119,20 @@ func RenameSpeaker(id string, speaker int, name string) (RenameResult, error) {
 	}
 	notes := rec.Notes
 	if runeLen(old) >= 2 {
-		notes = replaceInNotes(rec.Notes, old, name)
+		notes = rec.Notes
+		// Notes may be from when the app showed another language.
+		labels := []string{old}
+		if unnamed.MatchString(old) {
+			labels = voiceLabels(speaker)
+		}
+		for _, l := range labels {
+			notes = replaceInNotes(notes, l, name)
+			_, _ = DB.X("UPDATE todos SET owner=? WHERE rec_id=? AND owner=?", name, id, l)
+		}
 	}
 	if err := UpdateRec(id, notesFields(F{"speakers": speakers}, notes)); err != nil {
 		return RenameResult{}, err
 	}
-	_, _ = DB.X("UPDATE todos SET owner=? WHERE rec_id=? AND owner=?", name, id, old)
 	Refresh(id)
 	return RenameResult{Merged: merged, Speakers: speakers}, nil
 }
@@ -163,11 +172,11 @@ func Correct(id, heard, word string, learn bool) (CorrectResult, error) {
 func correct(id, heard, word, source string) (CorrectResult, error) {
 	heard, word = strings.TrimSpace(heard), strings.TrimSpace(word)
 	if heard == "" || word == "" || heard == word {
-		return CorrectResult{}, fmt.Errorf("两个词不能为空或相同")
+		return CorrectResult{}, i18n.Error("两个词不能为空或相同")
 	}
 	rec := GetRec(id)
 	if rec == nil {
-		return CorrectResult{}, fmt.Errorf("录音不存在")
+		return CorrectResult{}, i18n.Error("录音不存在")
 	}
 	changes := [][2]any{}
 	for _, l := range GetLines(id) {
@@ -211,7 +220,7 @@ func Undo(id string, correctionID int64) (int, error) {
 		return 0, err
 	}
 	if row == nil {
-		return 0, fmt.Errorf("没有可撤销的修改")
+		return 0, i18n.Error("没有可撤销的修改")
 	}
 	if row.S("source") == "edit" {
 		rec := GetRec(id)

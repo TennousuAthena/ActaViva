@@ -1,9 +1,10 @@
-// Package core is 记得's library: storage, the processing queue, the notes
+// Package core is ActaViva's library: storage, the processing queue, the notes
 // engine, search and the AI features. It knows nothing about windows; the
 // app in package main binds it to the page and the desktop.
 package core
 
 import (
+	"actaviva/internal/i18n"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -198,6 +199,9 @@ type Settings struct {
 	// Guide is the first-run guide's state: "new" until it was seen or
 	// skipped, then "done"; "" in a library from before it.
 	Guide string `json:"guide,omitempty"`
+	// Languages is set once the app has settled which language to show this
+	// library in: one from before it had others stays in Chinese.
+	Languages bool `json:"languages,omitempty"`
 	// Agent is what agents may do through MCP: "" reads and manages, "read"
 	// only reads, "off" neither.
 	Agent string `json:"agent,omitempty"`
@@ -242,10 +246,14 @@ type WatchSettings struct {
 }
 
 func defaults() Settings {
+	language := "Chinese"
+	if i18n.Lang() == i18n.En {
+		language = "English"
+	}
 	return Settings{
-		OwnerName:    "我",
+		OwnerName:    tr("我"),
 		OwnerAliases: []string{},
-		Language:     "Chinese",
+		Language:     language,
 		LLM: LLMSettings{
 			// No service until the user picks one.
 			Backend:         "openai",
@@ -254,7 +262,7 @@ func defaults() Settings {
 		},
 		ASR:        ASRSettings{},
 		Watch:      WatchSettings{Folders: []string{}, Interval: 30},
-		VoiceNames: map[string]string{"user": "我"},
+		VoiceNames: map[string]string{"user": tr("我")},
 	}
 }
 

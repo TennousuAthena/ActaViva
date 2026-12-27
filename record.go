@@ -8,6 +8,7 @@ package main
 // stops (core.FinishLive).
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	_ "embed"
 	"errors"
@@ -103,8 +104,8 @@ type MicInfo struct {
 }
 
 var (
-	errNoRecorder = errors.New("此 Mac 不支持录音")
-	errMicDenied  = errors.New("未获得麦克风权限")
+	errNoRecorder = i18n.Error("此 Mac 不支持录音")
+	errMicDenied  = i18n.Error("未获得麦克风权限")
 )
 
 // Auto-stopping, after Cicada's MeetingEndWatch.
@@ -271,7 +272,7 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 	busy := live.dir != ""
 	live.Unlock()
 	if busy {
-		return broadcastLive(), errors.New("已在录音")
+		return broadcastLive(), i18n.Error("已在录音")
 	}
 	if opts.Sources == "" {
 		opts.Sources = "both"
@@ -299,11 +300,11 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 		_ = os.RemoveAll(dir)
 		switch {
 		case errors.Is(err, recorder.ErrBusy):
-			return broadcastLive(), errors.New("已在录音")
+			return broadcastLive(), i18n.Error("已在录音")
 		case errors.Is(err, recorder.ErrNothing):
-			return idleState(), errors.New("麦克风和系统音频均无法录制")
+			return idleState(), i18n.Error("麦克风和系统音频均无法录制")
 		}
-		return idleState(), fmt.Errorf("无法开始录音：%w", err)
+		return idleState(), i18n.Error("无法开始录音：%v", err)
 	}
 	_, _ = core.UpdateSettings(func(s *core.Settings) {
 		s.Record = core.RecordSettings{Sources: opts.Sources, Microphone: opts.Microphone}
@@ -333,7 +334,7 @@ func stopRecording(why string) (LiveState, error) {
 	live.Lock()
 	if live.dir == "" {
 		live.Unlock()
-		return idleState(), errors.New("当前未在录音")
+		return idleState(), i18n.Error("当前未在录音")
 	}
 	dir := live.dir
 	close(live.stop)
@@ -549,13 +550,13 @@ func notifyStopped(why, id string, err error) {
 	if !mygo.NotificationsSupported() {
 		return
 	}
-	body := "10 分钟无人发言"
+	body := tr("10 分钟无人发言")
 	if why == "app" {
-		body = "会议已结束"
+		body = tr("会议已结束")
 	}
-	title := "录音已保存"
+	title := tr("录音已保存")
 	if err != nil {
-		title, body = "录音保存失败", err.Error()
+		title, body = tr("录音保存失败"), err.Error()
 	}
 	n := mygo.NewNotification(mygo.NotificationOptions{ID: "live/" + id, Title: title, Body: body})
 	n.OnClick(func() {
@@ -577,18 +578,18 @@ func notifyStopped(why, id string, err error) {
 
 func showTray() {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{ID: "pause", Label: "暂停", Click: func(*mygo.MenuItem, *mygo.Window) {
+		{ID: "pause", Label: tr("暂停"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			live.Lock()
 			p := live.paused
 			live.Unlock()
 			Library{}.PauseRecording(!p)
 		}},
-		{ID: "stop", Label: "停止录音", Click: func(*mygo.MenuItem, *mygo.Window) { go stopRecording("") }},
+		{ID: "stop", Label: tr("停止录音"), Click: func(*mygo.MenuItem, *mygo.Window) { go stopRecording("") }},
 		mygo.Separator(),
-		{Label: "打开记得", Click: func(*mygo.MenuItem, *mygo.Window) { navigate("#/") }},
+		{Label: tr("打开 ActaViva"), Click: func(*mygo.MenuItem, *mygo.Window) { navigate("#/") }},
 	})
 	t, err := mygo.NewTray(mygo.TrayOptions{ID: "recording", Icon: trayRecording, IconIsTemplate: true, Title: clockTitle(0),
-		ToolTip: "记得 · 录音中", Menu: menu})
+		ToolTip: tr("ActaViva · 录音中"), Menu: menu})
 	if err != nil {
 		log.Printf("tray: %v", err)
 		return
@@ -596,6 +597,21 @@ func showTray() {
 	live.Lock()
 	live.tray, live.menu = t, menu
 	live.Unlock()
+}
+
+// relabelRecording says the menu's record item and the menu bar item again
+// in the language now shown, for a recording under way.
+func relabelRecording() {
+	live.Lock()
+	on := live.tray != nil
+	live.Unlock()
+	setRecordMenu(on)
+	if !on {
+		return
+	}
+	hideTray()
+	showTray()
+	updateTray()
 }
 
 func hideTray() {
@@ -618,16 +634,16 @@ func updateTray() {
 	t.SetTitle(clockTitle(seconds))
 	if paused {
 		_ = t.SetIcon(trayPaused, true)
-		t.SetToolTip("记得 · 已暂停")
+		t.SetToolTip(tr("ActaViva · 已暂停"))
 	} else {
 		_ = t.SetIcon(trayRecording, true)
-		t.SetToolTip("记得 · 录音中")
+		t.SetToolTip(tr("ActaViva · 录音中"))
 	}
 	if item := menu.ItemByID("pause"); item != nil {
 		if paused {
-			item.SetLabel("继续")
+			item.SetLabel(tr("继续"))
 		} else {
-			item.SetLabel("暂停")
+			item.SetLabel(tr("暂停"))
 		}
 	}
 }
@@ -652,9 +668,9 @@ func setRecordMenu(recording bool) {
 	}
 	if item := appMenu.ItemByID("record"); item != nil {
 		if recording {
-			item.SetLabel("停止录音")
+			item.SetLabel(tr("停止录音"))
 		} else {
-			item.SetLabel("开始录音")
+			item.SetLabel(tr("开始录音"))
 		}
 	}
 }
@@ -673,14 +689,14 @@ func toggleRecording() {
 		navigate("#/")
 		if _, err := startRecording(context.Background(), Library{}.RecordChoice()); err != nil {
 			if errors.Is(err, errMicDenied) {
-				res, _ := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: "未获得麦克风权限",
-					Detail: "请在系统设置中允许「记得」使用麦克风", Buttons: []string{"取消", "打开设置"}, CancelButton: 0})
+				res, _ := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: tr("未获得麦克风权限"),
+					Detail: tr("请在系统设置中允许 ActaViva 使用麦克风"), Buttons: []string{tr("取消"), tr("打开设置")}, CancelButton: 0})
 				if res.Button == 1 {
 					_ = Library{}.OpenPrivacy("microphone")
 				}
 				return
 			}
-			mygo.Dialog.Error("无法开始录音", err.Error())
+			mygo.Dialog.Error(tr("无法开始录音"), err.Error())
 		}
 	}()
 }
@@ -709,8 +725,8 @@ func holdQuit(e *mygo.QuitEvent) {
 	e.PreventDefault()
 	go func() {
 		if recording {
-			res, _ := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: "正在录音，停止并退出？",
-				Detail: "已录制的内容将会保存", Buttons: []string{"取消", "停止并退出"}, CancelButton: 0})
+			res, _ := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: tr("正在录音，停止并退出？"),
+				Detail: tr("已录制的内容将会保存"), Buttons: []string{tr("取消"), tr("停止并退出")}, CancelButton: 0})
 			if res.Button != 1 {
 				return
 			}
@@ -741,7 +757,7 @@ func recoverLive() {
 			continue
 		}
 		if mygo.NotificationsSupported() {
-			n := mygo.NewNotification(mygo.NotificationOptions{ID: "live/" + id, Title: "已恢复上次的录音", Body: "应用退出时未停止的录音"})
+			n := mygo.NewNotification(mygo.NotificationOptions{ID: "live/" + id, Title: tr("已恢复上次的录音"), Body: tr("应用退出时未停止的录音")})
 			n.OnClick(func() { navigate("#/r/" + id); n.Close() })
 			go func() { _ = n.Show() }()
 		}

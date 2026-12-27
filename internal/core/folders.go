@@ -1,52 +1,110 @@
 package core
 
-// Folders hold recordings, one level deep: a recording is in one folder or
-// in none, beside its kind and tags. A folder can be empty; taking one away
-// leaves its recordings in the library.
+// Folders hold recordings, two levels deep: a folder, and folders inside it
+// (摄影课/第一学期). A recording is in one folder or in none, beside its kind
+// and tags. A folder can be empty; taking one away leaves its recordings in
+// the library. A folder is kept by its path, so names hold no "/".
 
 import (
-	"errors"
-	"fmt"
+	"actaviva/internal/i18n"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 )
 
-// FolderInfo is a folder and how many recordings are in it.
+// FolderInfo is a folder and how many recordings are in it, those of the
+// folders inside it too.
 type FolderInfo struct {
-	Name  string `json:"name"`
-	Count int    `json:"count"`
+	// Path names it: its name, after its parent's and a "/" when it is in one.
+	Path   string `json:"path"`
+	Name   string `json:"name"`
+	Parent string `json:"parent"`
+	Count  int    `json:"count"`
 }
 
 // maxFolderName is how many characters a folder's name takes.
 const maxFolderName = 24
 
-func cleanFolder(name string) (string, error) {
+var errDeepFolder = i18n.Error("文件夹最多两级")
+
+func cleanFolderName(name string) (string, error) {
 	name = strings.Join(strings.Fields(name), " ")
-	if name == "" {
-		return "", errors.New("请填写文件夹名称")
-	}
-	if utf8.RuneCountInString(name) > maxFolderName {
-		return "", fmt.Errorf("文件夹名称最多 %d 个字", maxFolderName)
+	switch {
+	case name == "":
+		return "", i18n.Error("请填写文件夹名称")
+	case strings.Contains(name, "/"):
+		return "", i18n.Error("文件夹名称不能包含「/」")
+	case nameLen(name) > maxFolderName:
+		return "", i18n.Error("文件夹名称最多 %d 个字", maxFolderName)
 	}
 	return name, nil
 }
 
-func hasFolder(name string) bool {
-	row, _ := DB.Q1("SELECT 1 AS x FROM folders WHERE name=?", name)
+// cleanFolder is a folder's path, each of its names in order.
+func cleanFolder(path string) (string, error) {
+	names := strings.Split(path, "/")
+	if len(names) > 2 {
+		return "", errDeepFolder
+	}
+	for i := range names {
+		var err error
+		if names[i], err = cleanFolderName(names[i]); err != nil {
+			return "", err
+		}
+	}
+	return strings.Join(names, "/"), nil
+}
+
+// splitFolder is a folder's parent, "" for none, and its own name.
+func splitFolder(path string) (parent, name string) {
+	if p, n, ok := strings.Cut(path, "/"); ok {
+		return p, n
+	}
+	return "", path
+}
+
+// InFolder says whether a recording's folder is path or inside it.
+func InFolder(folder, path string) bool {
+	return folder == path || strings.HasPrefix(folder, path+"/")
+}
+
+func hasFolder(path string) bool {
+	row, _ := DB.Q1("SELECT 1 AS x FROM folders WHERE name=?", path)
 	return row != nil
 }
 
-// Folders are the library's folders by name, 第 2 讲 before 第 10 讲.
-func Folders() []FolderInfo {
-	rows, _ := DB.Q("SELECT f.name, count(r.id) AS c FROM folders f LEFT JOIN recordings r ON r.folder=f.name GROUP BY f.name")
-	out := []FolderInfo{}
+func folderPaths() []string {
+	rows, _ := DB.Q("SELECT name FROM folders")
+	out := []string{}
 	for _, r := range rows {
-		out = append(out, FolderInfo{Name: r.S("name"), Count: int(r.I("c"))})
+		out = append(out, r.S("name"))
 	}
-	sort.Slice(out, func(i, j int) bool { return folderKey(out[i].Name) < folderKey(out[j].Name) })
+	return out
+}
+
+// Folders are the library's folders by name, 第 2 讲 before 第 10 讲, each
+// followed by the ones inside it.
+func Folders() []FolderInfo {
+	rows, _ := DB.Q("SELECT folder, count(*) AS c FROM recordings WHERE folder!='' GROUP BY folder")
+	out := []FolderInfo{}
+	for _, path := range folderPaths() {
+		f := FolderInfo{Path: path}
+		f.Parent, f.Name = splitFolder(path)
+		for _, r := range rows {
+			if InFolder(r.S("folder"), path) {
+				f.Count += int(r.I("c"))
+			}
+		}
+		out = append(out, f)
+	}
+	key := func(f FolderInfo) string {
+		if f.Parent == "" {
+			return folderKey(f.Name)
+		}
+		return folderKey(f.Parent) + "\x01" + folderKey(f.Name)
+	}
+	sort.Slice(out, func(i, j int) bool { return key(out[i]) < key(out[j]) })
 	return out
 }
 
@@ -77,94 +135,200 @@ func folderKey(name string) string {
 	return strings.ToLower(b.String()) + "\x00" + name
 }
 
-// AddFolder makes a folder and returns its name as kept.
-func AddFolder(name string) (string, error) {
-	name, err := cleanFolder(name)
+// NewFolder makes a folder, inside parent when given, and returns its path.
+func NewFolder(parent, name string) (string, error) {
+	name, err := cleanFolderName(name)
 	if err != nil {
 		return "", err
 	}
-	if hasFolder(name) {
-		return "", fmt.Errorf("文件夹「%s」已存在", name)
+	if parent != "" {
+		if strings.Contains(parent, "/") {
+			return "", errDeepFolder
+		}
+		if !hasFolder(parent) {
+			return "", i18n.Error("文件夹「%s」不存在", parent)
+		}
+		name = parent + "/" + name
 	}
-	if _, err := DB.X("INSERT INTO folders(name, created_at) VALUES(?,?)", name, NowISO()); err != nil {
+	return AddFolder(name)
+}
+
+// AddFolder makes a folder by its path, and the one it is in when that isn't
+// there, and returns the path as kept.
+func AddFolder(path string) (string, error) {
+	path, err := cleanFolder(path)
+	if err != nil {
+		return "", err
+	}
+	if hasFolder(path) {
+		return "", i18n.Error("文件夹「%s」已存在", path)
+	}
+	if err := DB.Tx(func(tx *sqlite.Tx) error { return addFolder(tx, path) }); err != nil {
 		return "", err
 	}
 	changedLibrary()
-	return name, nil
+	return path, nil
 }
 
-// RenameFolder renames a folder; its recordings stay in it.
-func RenameFolder(old, name string) (string, error) {
-	name, err := cleanFolder(name)
+func addFolder(tx *sqlite.Tx, path string) error {
+	if parent, _ := splitFolder(path); parent != "" {
+		if err := addFolder(tx, parent); err != nil {
+			return err
+		}
+	}
+	_, err := TxX(tx, "INSERT OR IGNORE INTO folders(name, created_at) VALUES(?,?)", path, NowISO())
+	return err
+}
+
+// EnsureFolder is a folder by its path, made when there is none.
+func EnsureFolder(path string) (string, error) {
+	path, err := cleanFolder(path)
+	if err != nil || hasFolder(path) {
+		return path, err
+	}
+	return AddFolder(path)
+}
+
+// RenameFolder gives a folder another name, where it is.
+func RenameFolder(path, name string) (string, error) {
+	name, err := cleanFolderName(name)
+	if err != nil {
+		return "", err
+	}
+	if parent, _ := splitFolder(path); parent != "" {
+		name = parent + "/" + name
+	}
+	return MoveFolder(path, name)
+}
+
+// MoveFolder gives a folder another path, and with it the folders inside;
+// its recordings stay in it.
+func MoveFolder(old, path string) (string, error) {
+	path, err := cleanFolder(path)
 	if err != nil {
 		return "", err
 	}
 	if !hasFolder(old) {
-		return "", fmt.Errorf("文件夹「%s」不存在", old)
+		return "", i18n.Error("文件夹「%s」不存在", old)
 	}
-	if name == old {
-		return name, nil
+	if path == old {
+		return path, nil
 	}
-	if hasFolder(name) {
-		return "", fmt.Errorf("文件夹「%s」已存在", name)
+	if hasFolder(path) {
+		return "", i18n.Error("文件夹「%s」已存在", path)
+	}
+	parent, _ := splitFolder(path)
+	if parent != "" && (parent == old || !hasFolder(parent)) {
+		return "", i18n.Error("文件夹「%s」不存在", parent)
+	}
+	moved := []string{}
+	for _, f := range folderPaths() {
+		if InFolder(f, old) {
+			if f != old && parent != "" {
+				return "", errDeepFolder
+			}
+			moved = append(moved, f)
+		}
 	}
 	ids := inFolder(old)
 	err = DB.Tx(func(tx *sqlite.Tx) error {
-		if _, err := TxX(tx, "UPDATE folders SET name=? WHERE name=?", name, old); err != nil {
-			return err
+		for _, f := range moved {
+			to := path + strings.TrimPrefix(f, old)
+			if _, err := TxX(tx, "UPDATE folders SET name=? WHERE name=?", to, f); err != nil {
+				return err
+			}
+			if _, err := TxX(tx, "UPDATE recordings SET folder=? WHERE folder=?", to, f); err != nil {
+				return err
+			}
 		}
-		_, err := TxX(tx, "UPDATE recordings SET folder=? WHERE folder=?", name, old)
-		return err
+		return nil
 	})
 	if err != nil {
 		return "", err
 	}
 	refiled(ids)
-	return name, nil
+	return path, nil
 }
 
-// DeleteFolder takes a folder away and returns the recordings that were in
-// it, which stay in the library.
-func DeleteFolder(name string) ([]string, error) {
-	if !hasFolder(name) {
-		return nil, fmt.Errorf("文件夹「%s」不存在", name)
+// FolderGone is what a folder taken away was, for RestoreFolder: its path
+// and those inside it, and the folder each of its recordings was in.
+type FolderGone struct {
+	Paths      []string          `json:"paths"`
+	Recordings map[string]string `json:"recordings"`
+}
+
+// DeleteFolder takes a folder away and the folders inside it. Its recordings
+// stay in the library: in the folder it was in, or in none.
+func DeleteFolder(path string) (FolderGone, error) {
+	gone := FolderGone{Paths: []string{}, Recordings: map[string]string{}}
+	if !hasFolder(path) {
+		return gone, i18n.Error("文件夹「%s」不存在", path)
 	}
-	ids := inFolder(name)
-	err := DB.Tx(func(tx *sqlite.Tx) error {
-		if _, err := TxX(tx, "DELETE FROM folders WHERE name=?", name); err != nil {
-			return err
+	for _, f := range folderPaths() {
+		if InFolder(f, path) {
+			gone.Paths = append(gone.Paths, f)
 		}
-		_, err := TxX(tx, "UPDATE recordings SET folder='' WHERE folder=?", name)
-		return err
+	}
+	sort.Strings(gone.Paths)
+	ids := inFolder(path)
+	for _, id := range ids {
+		gone.Recordings[id] = GetRec(id).Folder
+	}
+	parent, _ := splitFolder(path)
+	err := DB.Tx(func(tx *sqlite.Tx) error {
+		for _, f := range gone.Paths {
+			if _, err := TxX(tx, "DELETE FROM folders WHERE name=?", f); err != nil {
+				return err
+			}
+			if _, err := TxX(tx, "UPDATE recordings SET folder=? WHERE folder=?", parent, f); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
-		return nil, err
+		return gone, err
 	}
 	refiled(ids)
-	return ids, nil
+	return gone, nil
 }
 
-// RestoreFolder brings a deleted folder back with the recordings it had;
-// one put in another folder since stays there.
-func RestoreFolder(name string, ids []string) error {
-	if !hasFolder(name) {
-		if _, err := AddFolder(name); err != nil {
-			return err
-		}
+// RestoreFolder brings back a folder taken away, with the ones inside it and
+// its recordings; one put in another folder since stays there.
+func RestoreFolder(gone FolderGone) error {
+	if len(gone.Paths) == 0 {
+		return nil
 	}
-	back := []string{}
-	for _, id := range ids {
-		if r := GetRec(id); r != nil && r.Folder == "" {
-			back = append(back, id)
+	parent, _ := splitFolder(gone.Paths[0])
+	ids := []string{}
+	err := DB.Tx(func(tx *sqlite.Tx) error {
+		for _, f := range gone.Paths {
+			if err := addFolder(tx, f); err != nil {
+				return err
+			}
 		}
+		for id, folder := range gone.Recordings {
+			res, err := TxX(tx, "UPDATE recordings SET folder=? WHERE id=? AND folder=?", folder, id, parent)
+			if err != nil {
+				return err
+			}
+			if res.Changes > 0 {
+				ids = append(ids, id)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	return MoveToFolder(back, name)
+	refiled(ids)
+	return nil
 }
 
 // MoveToFolder puts recordings in a folder, or in none ("").
 func MoveToFolder(ids []string, folder string) error {
 	if folder != "" && !hasFolder(folder) {
-		return fmt.Errorf("文件夹「%s」不存在", folder)
+		return i18n.Error("文件夹「%s」不存在", folder)
 	}
 	for _, id := range ids {
 		if GetRec(id) == nil {
@@ -201,11 +365,14 @@ func FileNew(ids []string, folder string) {
 	_ = MoveToFolder(loose, folder)
 }
 
-func inFolder(name string) []string {
-	rows, _ := DB.Q("SELECT id FROM recordings WHERE folder=?", name)
+// inFolder are the recordings of a folder and of the ones inside it.
+func inFolder(path string) []string {
+	rows, _ := DB.Q("SELECT id, folder FROM recordings WHERE folder!=''")
 	ids := []string{}
 	for _, r := range rows {
-		ids = append(ids, r.S("id"))
+		if InFolder(r.S("folder"), path) {
+			ids = append(ids, r.S("id"))
+		}
 	}
 	return ids
 }

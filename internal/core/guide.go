@@ -5,6 +5,7 @@ package core
 // shows the guide, src/guide.ts).
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"errors"
 	"fmt"
@@ -87,6 +88,13 @@ var sampleVoices = [][]string{
 	{"Rocko (Chinese (China mainland))", "Grandpa (Chinese (China mainland))", "Tingting"},
 }
 
+// In English other voices read other words.
+var sampleVoicesEN = [][]string{
+	{"Samantha", "Reed (English (US))"},
+	{"Flo (English (US))", "Karen", "Samantha"},
+	{"Daniel", "Eddy (English (US))", "Samantha"},
+}
+
 var sampleNames = []string{"", "嘉慧", "浩然"} // the first is the user
 
 var sampleScript = []struct {
@@ -110,31 +118,31 @@ var sampleScript = []struct {
 // sampleNotes are the notes of the sample, its times those of the lines.
 func sampleNotes(lines []Line, now time.Time) *Notes {
 	at := func(i int) *float64 { t := lines[i].Start; return &t }
-	point := func(text string, i int) Point { return Point{Text: text, Ev: []int{i}, T: at(i)} }
-	item := func(text string, ev ...int) Item { return Item{Text: text, Ev: ev, T: at(ev[0])} }
+	point := func(text string, i int) Point { return Point{Text: tr(text), Ev: []int{i}, T: at(i)} }
+	item := func(text string, ev ...int) Item { return Item{Text: tr(text), Ev: ev, T: at(ev[0])} }
 	owner := LoadSettings().OwnerName
 	// 下周一 is the Monday after today; 下周二 and the rest follow it.
 	monday := now.AddDate(0, 0, (7-int(now.Weekday()))%7+1)
 	todo := func(text, who, said string, day, i int) Item {
 		it := item(text, i)
-		it.Owner, it.Due = who, fmt.Sprintf("%s（%s）", said, monday.AddDate(0, 0, day).Format("2006-01-02"))
+		it.Owner, it.Due = who, tr("%s（%s）", tr(said), monday.AddDate(0, 0, day).Format("2006-01-02"))
 		return it
 	}
 	return &Notes{
-		Title: "官网上线周会", Kind: "meeting",
-		Summary: "定下新官网下周五上线，周四留一天检查。首页这次不放视频，换成一张大图，上线两周后看数据再决定。",
+		Title: tr("官网上线周会"), Kind: "meeting",
+		Summary: tr("定下新官网下周五上线，周四留一天检查。首页这次不放视频，换成一张大图，上线两周后看数据再决定。"),
 		Topics: []Topic{
-			{Start: lines[0].Start, Title: "上线时间", Summary: "下周五上线，前一天专门检查。", Ev: []int{0, 1, 2, 3},
+			{Start: lines[0].Start, Title: tr("上线时间"), Summary: tr("下周五上线，前一天专门检查。"), Ev: []int{0, 1, 2, 3},
 				Points: []Point{point("设计稿和手机上的排版都改完了", 1), point("页面做了八成，还差报名表单", 2)}},
-			{Start: lines[4].Start, Title: "首页放不放视频", Summary: "视频会让首页打开变慢，这次先换成大图。", Ev: []int{4, 5, 6, 10, 11},
+			{Start: lines[4].Start, Title: tr("首页放不放视频"), Summary: tr("视频会让首页打开变慢，这次先换成大图。"), Ev: []int{4, 5, 6, 10, 11},
 				Points: []Point{point("用手机流量打开，要多等三秒", 5), point("上线两周后看数据，再决定放不放", 11)}},
-			{Start: lines[8].Start, Title: "报名的确认短信", Summary: "还没定谁来发，先问客服。", Ev: []int{8, 9}, Points: []Point{}},
+			{Start: lines[8].Start, Title: tr("报名的确认短信"), Summary: tr("还没定谁来发，先问客服。"), Ev: []int{8, 9}, Points: []Point{}},
 		},
 		Conclusions: []Item{item("新官网下周五上线，周四检查", 3), item("首页不放视频，用一张大图", 6)},
 		Todos: []Item{
 			todo("问客服，确认短信谁来发", owner, "下周一", 0, 9),
-			todo("选三张首页大图，发到群里投票", sampleNames[1], "下周二之前", 1, 7),
-			todo("做完报名表单", sampleNames[2], "下周三", 2, 2),
+			todo("选三张首页大图，发到群里投票", tr(sampleNames[1]), "下周二之前", 1, 7),
+			todo("做完报名表单", tr(sampleNames[2]), "下周三", 2, 2),
 		},
 		Questions: []Item{item("上线以后首页要不要放视频？", 10, 11)},
 		Terms:     []Term{}, Model: SampleTag, At: NowISO(),
@@ -147,6 +155,10 @@ const sampleRate, sampleGap = 22050, 0.45
 // joined samples and where each line is; no samples where there is no voice.
 func speakSample(ctx context.Context) ([]byte, []Line) {
 	pieces := make([][]byte, len(sampleScript))
+	voices := sampleVoices
+	if i18n.Lang() == i18n.En {
+		voices = sampleVoicesEN
+	}
 	if tmp, err := os.MkdirTemp("", "actaviva-sample"); err == nil && runtime.GOOS == "darwin" {
 		defer os.RemoveAll(tmp)
 		var wg sync.WaitGroup
@@ -158,8 +170,8 @@ func speakSample(ctx context.Context) ([]byte, []Line) {
 				slots <- struct{}{}
 				defer func() { <-slots }()
 				path := filepath.Join(tmp, fmt.Sprintf("%d.wav", i))
-				for _, voice := range sampleVoices[l.speaker] {
-					if exec.CommandContext(ctx, "say", "-v", voice, "-o", path, fmt.Sprintf("--data-format=LEI16@%d", sampleRate), l.text).Run() != nil {
+				for _, voice := range voices[l.speaker] {
+					if exec.CommandContext(ctx, "say", "-v", voice, "-o", path, fmt.Sprintf("--data-format=LEI16@%d", sampleRate), tr(l.text)).Run() != nil {
 						continue
 					}
 					w, err := openPCM(path)
@@ -186,13 +198,13 @@ func speakSample(ctx context.Context) ([]byte, []Line) {
 	lines := make([]Line, len(sampleScript))
 	at := 0.0
 	for i, l := range sampleScript {
-		length := float64(runeLen(l.text)) * 0.2 // about how fast one talks
+		length := float64(nameLen(tr(l.text))) * 0.2 // about how fast one talks
 		if !silent {
 			length = float64(len(pieces[i])/2) / sampleRate
 			joined = append(joined, pieces[i]...)
 			joined = append(joined, make([]byte, 2*int(math.Round(sampleGap*sampleRate)))...)
 		}
-		lines[i] = Line{Idx: i, Start: round3(at), End: round3(at + length), Speaker: l.speaker, Conf: 1, Text: l.text}
+		lines[i] = Line{Idx: i, Start: round3(at), End: round3(at + length), Speaker: l.speaker, Conf: 1, Text: tr(l.text)}
 		at += length + sampleGap
 	}
 	return joined, lines
@@ -219,7 +231,7 @@ func AddSample(ctx context.Context) (string, error) {
 		return "", err
 	}
 	notes := sampleNotes(lines, now)
-	f := F{"id": id, "title": notes.Title, "title_locked": 1, "kind": "meeting", "status": "ready", "language": "Chinese",
+	f := F{"id": id, "title": notes.Title, "title_locked": 1, "kind": "meeting", "status": "ready", "language": LoadSettings().Language,
 		"source_name": notes.Title, "source_path": "", "duration": lines[len(lines)-1].End, "recorded_at": localISO(now), "num_speakers": len(sampleNames)}
 	stages := map[string]string{}
 	for _, s := range Stages {
@@ -258,7 +270,7 @@ func AddSample(ctx context.Context) (string, error) {
 	}
 	speakers := map[string]string{"0": LoadSettings().OwnerName}
 	for i := 1; i < len(sampleNames); i++ {
-		speakers[fmt.Sprint(i)] = sampleNames[i]
+		speakers[fmt.Sprint(i)] = tr(sampleNames[i])
 	}
 	if err := UpdateRec(id, F{"speakers": speakers, "notes": notes, "notes_status": "final", "notes_model": notes.Model, "notes_at": notes.At, "summary": notes.Summary}); err != nil {
 		return fail(err)
@@ -266,7 +278,7 @@ func AddSample(ctx context.Context) (string, error) {
 	if err := errors.Join(IndexNotes(id), SyncTodos(id)); err != nil {
 		return fail(err)
 	}
-	if _, err := SetTags(id, []string{SampleTag}); err != nil {
+	if _, err := SetTags(id, []string{tr(SampleTag)}); err != nil {
 		return fail(err)
 	}
 	changed(id)

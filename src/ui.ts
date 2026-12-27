@@ -5,10 +5,9 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Library, type KindDef, type Person, type Ref, type Status } from "./mygo";
 import { I, Icon } from "./icons";
 import { Menu, type MenuItem } from "./menu";
+import { lang, locales, tr } from "./i18n";
 
 // MARK: - Formatting
-
-export const WD = "日一二三四五六";
 
 export const clock = (t?: number | null): string => {
   if (t == null || isNaN(t)) return "";
@@ -19,11 +18,22 @@ export const clock = (t?: number | null): string => {
 };
 export const minutes = (sec: number): string => {
   const m = Math.round((sec || 0) / 60);
-  if (m < 1) return "不到 1 分钟";
-  if (m < 60) return `${m} 分钟`;
-  return `${Math.floor(m / 60)} 小时${m % 60 ? ` ${m % 60} 分` : ""}`;
+  if (m < 1) return tr("不到 1 分钟");
+  if (m < 60) return tr`${m} 分钟`;
+  return m % 60 ? tr`${Math.floor(m / 60)} 小时 ${m % 60} 分` : tr`${Math.floor(m / 60)} 小时`;
 };
-export const seconds = (sec: number) => (sec < 90 ? `${Math.round(sec)} 秒` : minutes(sec));
+export const seconds = (sec: number) => (sec < 90 ? tr`${Math.round(sec)} 秒` : minutes(sec));
+/** Things in a row, as the language separates them: 甲、乙 or A, B. */
+export const listed = (xs: (string | number)[]) => xs.join(lang === "en" ? ", " : "、");
+
+const format = (o: Intl.DateTimeFormatOptions) => { const f = new Intl.DateTimeFormat(locales, o); return (d: Date) => f.format(d); };
+const dayOf = format({ month: "short", day: "numeric" }), dayOfYear = format({ year: "numeric", month: "short", day: "numeric" });
+/** 周三, Wed. */
+export const weekday = format({ weekday: "short" });
+/** 2026年1月, January 2026. */
+export const monthOf = format({ year: "numeric", month: "long" });
+/** 1 月, Jan. */
+export const monthShort = format({ month: "short" });
 export const parseDate = (iso?: string) => {
   const d = iso ? new Date(iso) : null;
   return d && !isNaN(d.getTime()) ? d : null;
@@ -31,8 +41,7 @@ export const parseDate = (iso?: string) => {
 /** A day as people write it: 12月5日, with the year when it isn't this one. */
 export const shortDate = (iso?: string) => {
   const d = parseDate(iso);
-  if (!d) return "";
-  return `${d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}年` : ""}${d.getMonth() + 1}月${d.getDate()}日`;
+  return !d ? "" : d.getFullYear() === new Date().getFullYear() ? dayOf(d) : dayOfYear(d);
 };
 
 /**
@@ -41,28 +50,31 @@ export const shortDate = (iso?: string) => {
  * nothing, so it reads 12月21日至22日 and what was said goes in the tooltip.
  */
 export function dueLabel(due: string): { text: string; said: string } {
-  const m = (due || "").match(/^(.*?)[（(]([^（）()]*\d{4}-\d{1,2}-\d{1,2}[^（）()]*)[）)]\s*$/);
+  const m = (due || "").match(/^(.*?)[（([]([^（）()[\]]*\d{4}-\d{1,2}-\d{1,2}[^（）()[\]]*)[）)\]]\s*$/);
   if (!m) return { text: due || "", said: "" };
   const said = m[1]!.trim(), inner = m[2]!;
+  if (/[a-z]{3}/i.test(said) || lang === "en") { // said in English, or read in it
+    return { text: inner.replace(/\d{4}-\d{1,2}-\d{1,2}/g, (iso) => shortDate(iso + "T00:00")).replace(/\s*至\s*/g, " – ").trim(), said };
+  }
   const now = new Date().getFullYear();
   let year = 0, month = 0;
   let text = inner.replace(/(\d{4})-(\d{1,2})-(\d{1,2})/g, (_, y: string, mo: string, d: string) => {
     const Y = +y, M = +mo;
-    const out = `${Y !== now && Y !== year ? `${Y}年` : ""}${M !== month || Y !== year ? `${M}月` : ""}${+d}日`;
+    const out = (Y !== now && Y !== year ? Y + "年" : "") + (M !== month || Y !== year ? M + "月" : "") + +d + "日"; // i18n:off
     year = Y; month = M;
     return out;
   }).replace(/\s+/g, "");
   // What was said may hold the time of day and a "before": 周二中午前 → 12月29日中午前.
   const tod = said.match(/上午|中午|下午|傍晚|晚上|早上/)?.[0];
   if (tod && !/上午|中午|下午|傍晚|晚上|早上/.test(text)) text += tod;
-  if (/之?前$/.test(said) && !/[前后]/.test(text)) text += "前";
+  if (/之?前$/.test(said) && !/[前后後]/.test(text)) text += "前"; // i18n:off
   return { text, said };
 }
 export const longDate = (iso?: string) => {
   const d = parseDate(iso);
-  if (!d) return "日期不详";
+  if (!d) return tr("日期不详");
   const hm = d.getHours() || d.getMinutes() ? ` ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 周${WD[d.getDay()]}${hm}`;
+  return (lang === "en" ? `${weekday(d)}, ${dayOfYear(d)}` : `${dayOfYear(d)} ${weekday(d)}`) + hm;
 };
 export const stamp = (iso?: string) => (iso || "").slice(0, 16).replace("T", " ");
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
@@ -83,7 +95,7 @@ export function overall(stage: string, progress: number) {
 export const value = (e: Event) => (e.target as HTMLInputElement).value;
 export const score = (x: number) => (x || 0).toFixed(2);
 /** How alike two voices are, in words; the number itself goes in tooltips. */
-export const likeness = (x: number) => (x >= 0.7 ? "高度相似" : x >= 0.5 ? "较为相似" : "相似度较低");
+export const likeness = (x: number) => (x >= 0.7 ? tr("高度相似") : x >= 0.5 ? tr("较为相似") : tr("相似度较低"));
 
 export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number) {
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -139,7 +151,7 @@ export function marked(text: string, spans: number[][] | undefined, cls = "") {
   let at = 0;
   for (const [a, b] of spans as [number, number][]) {
     if (a > at) out.push(text.slice(at, a));
-    out.push(html`<mark class=${cls} title=${cls.includes("sound") ? "同音或误识写法" : undefined}>${text.slice(a, b)}</mark>`);
+    out.push(html`<mark class=${cls} title=${cls.includes("sound") ? tr("同音或误识写法") : undefined}>${text.slice(a, b)}</mark>`);
     at = b;
   }
   if (at < text.length) out.push(text.slice(at));
@@ -197,7 +209,7 @@ export function Toast() {
 
 type Ask = { text: string; detail?: string; ok: string; danger?: boolean; resolve: (v: boolean) => void };
 let pushAsk: (a: Ask | null) => void = () => {};
-export function confirmBox(text: string, ok = "确定", detail = "", danger = false) {
+export function confirmBox(text: string, ok = tr("确定"), detail = "", danger = false) {
   return new Promise<boolean>((resolve) => pushAsk({ text, detail, ok, danger, resolve }));
 }
 export function Confirm() {
@@ -208,7 +220,7 @@ export function Confirm() {
   return html`<${Modal} onClose=${() => done(false)}>
     <p class="ask">${a.text}</p>
     ${a.detail && html`<p class="ask-detail">${a.detail}</p>`}
-    <div class="acts"><button class="btn" onClick=${() => done(false)}>取消</button>
+    <div class="acts"><button class="btn" onClick=${() => done(false)}>${tr("取消")}</button>
       <button class="btn primary" autofocus onClick=${() => done(true)}>${a.ok}</button></div>
   </${Modal}>`;
 }
@@ -271,13 +283,13 @@ export function back() {
 /** The scroll to put back after back(), once. */
 export function takeRestore() { const r = restore; restore = null; return r; }
 
-const pageNames: Record<string, string> = { library: "录音", search: "搜索", ask: "问答", todos: "待办", voices: "声纹", settings: "设置", rec: "返回" };
+const pageNames: Record<string, string> = { library: tr("录音"), search: tr("搜索"), ask: tr("问答"), todos: tr("待办"), voices: tr("声纹"), settings: tr("设置"), rec: tr("返回") };
 /** The name of where back() goes. */
-export function backLabel(fallback = "录音") {
+export function backLabel(fallback = tr("录音")) {
   const prev = stack[stack.length - 1];
   if (!prev) return fallback;
   const r = parseHash(prev.hash);
-  return r.page === "person" ? r.name || "返回" : (r.page === "library" && r.params.folder) || pageNames[r.page] || "返回";
+  return r.page === "person" ? r.name || tr("返回") : (r.page === "library" && r.params.folder?.split("/").pop()) || pageNames[r.page] || tr("返回");
 }
 
 export function useRoute() {
@@ -311,14 +323,14 @@ export function ContextHost() {
   return html`<${Menu} key=${c.x + ":" + c.y} at=${{ x: c.x, y: c.y }} items=${c.items} onClose=${() => ctx.set(null)} />`;
 }
 
-export const copyText = (text: string, done = "已复制") =>
+export const copyText = (text: string, done = tr("已复制")) =>
   navigator.clipboard.writeText(text).then(() => toast(done), fail);
 
 /** What a right-click on selected text offers. */
 export function selectionItems(text: string, extra: MenuItem[] = []): MenuItem[] {
   return [
-    { label: "复制", icon: I.copy, run: () => copyText(text) },
-    { label: `在录音库中搜索「${trunc(text, 8)}」`, icon: I.search, run: () => nav(`#/search?q=${encodeURIComponent(text)}`) },
+    { label: tr("复制"), icon: I.copy, run: () => copyText(text) },
+    { label: tr`在录音库中搜索「${trunc(text, 8)}」`, icon: I.search, run: () => nav(`#/search?q=${encodeURIComponent(text)}`) },
     ...extra,
   ];
 }
@@ -336,12 +348,12 @@ export async function loadPeople() {
 }
 export const usePeople = () => people.use();
 export const personOf = (name: string) => people.get().get(name);
-export const ownerName = () => status.get()?.owner || "我";
+export const ownerName = () => status.get()?.owner || tr("我");
 export const mediaBase = () => status.get()?.media_base || "";
 
 export const kindList = (): KindDef[] => status.get()?.kind_list || [];
 export const kindName = (id: string) => kindList().find((k) => k.id === id)?.name || "";
 export const baseKind = (id: string) => kindList().find((k) => k.id === id)?.base || "";
-export const BASES: [string, string][] = [["meeting", "会议"], ["lecture", "课堂"], ["memo", "速记"], ["call", "通话"], ["interview", "访谈"], ["media", "视频/播客"], ["other", "其他"]];
+export const BASES: [string, string][] = [["meeting", tr("会议")], ["lecture", tr("课堂")], ["memo", tr("速记")], ["call", tr("通话")], ["interview", tr("访谈")], ["media", tr("视频/播客")], ["other", tr("其他")]];
 /** How a kind's notes are written, as a choice reads: 按会议写 … 通用写法. */
-export const baseLabel = (b: string) => (b === "other" ? "通用格式" : b === "media" ? "视频格式" : `${BASES.find(([x]) => x === b)?.[1] || "会议"}格式`);
+export const baseLabel = (b: string) => (b === "other" ? tr("通用格式") : b === "media" ? tr("视频格式") : tr`${BASES.find(([x]) => x === b)?.[1] || tr("会议")}格式`);

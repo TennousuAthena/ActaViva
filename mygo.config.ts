@@ -16,10 +16,10 @@ function signingIdentity(): string | undefined {
 }
 
 export default defineConfig({
-  name: "记得",
+  name: "ActaViva",
   slug: "actaviva",
   identifier: "dev.actaviva.app",
-  version: "0.4.2",
+  version: "0.5.0",
   copyright: "© 2026",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.
@@ -36,7 +36,12 @@ export default defineConfig({
   urlSchemes: ["actaviva", "jide"],
   // The icon as an Icon Composer document, which macOS draws in its own
   // shape and in the appearance the user picked; elsewhere, resources/icon.png.
-  macos: { signingIdentity: signingIdentity(), icon: "resources/AppIcon.icon" },
+  // The languages are those of internal/i18n, its own first; what macOS says
+  // of the app in each is in resources/darwin/<language>.lproj.
+  macos: {
+    signingIdentity: signingIdentity(), icon: "resources/AppIcon.icon",
+    infoPlist: { CFBundleDevelopmentRegion: "zh-Hans", CFBundleLocalizations: ["zh-Hans", "zh-Hant", "en"] },
+  },
   // "Open With" and the Dock icon take recordings and videos to import.
   fileAssociations: [
     { ext: ["m4a", "mp3", "wav", "aac", "flac", "ogg", "opus", "amr", "caf", "aiff"], name: "录音", role: "Viewer", platforms: ["darwin"] },

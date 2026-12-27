@@ -6,8 +6,8 @@ package core
 // are fixed in new transcripts and, when asked, in the whole library.
 
 import (
+	"actaviva/internal/i18n"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
 	"unicode"
@@ -109,7 +109,7 @@ func AddVocab(word string, heard []string, note, source string, fixes int) error
 		return nil
 	}
 	if utf8.RuneCountInString(word) > 40 {
-		return fmt.Errorf("「%s」过长，最多 40 个字", word)
+		return i18n.Error("「%s」过长，最多 40 个字", word)
 	}
 	if v := findVocab(word); v != nil {
 		v.Heard = withHeard(v.Heard, heard, v.Word)
@@ -130,14 +130,14 @@ func AddVocab(word string, heard []string, note, source string, fixes int) error
 func RenameVocab(old, new string) error {
 	new = cleanWord(new)
 	if new == "" {
-		return fmt.Errorf("写法不能为空")
+		return i18n.Error("写法不能为空")
 	}
 	if utf8.RuneCountInString(new) > 40 {
-		return fmt.Errorf("最多 40 个字")
+		return i18n.Error("最多 40 个字")
 	}
 	v := findVocab(old)
 	if v == nil {
-		return fmt.Errorf("词表中没有「%s」", old)
+		return i18n.Error("词表中没有「%s」", old)
 	}
 	if other := findVocab(new); other != nil && other.Word != v.Word {
 		other.Heard = withHeard(other.Heard, v.Heard, other.Word)
@@ -161,7 +161,7 @@ func RenameVocab(old, new string) error {
 func SetVocabNote(word, note string) error {
 	v := findVocab(word)
 	if v == nil {
-		return fmt.Errorf("词表中没有「%s」", word)
+		return i18n.Error("词表中没有「%s」", word)
 	}
 	v.Note = strings.TrimSpace(note)
 	return saveVocab(*v, v.Word)
@@ -192,11 +192,11 @@ func AddHeard(word, heard string, force bool) (string, error) {
 		return "", nil
 	}
 	if utf8.RuneCountInString(heard) > 40 {
-		return "", fmt.Errorf("最多 40 个字")
+		return "", i18n.Error("最多 40 个字")
 	}
 	v := findVocab(word)
 	if v == nil {
-		return "", fmt.Errorf("词表中没有「%s」", word)
+		return "", i18n.Error("词表中没有「%s」", word)
 	}
 	if owners := HeardOwners(heard, v.Word); len(owners) > 0 && !force {
 		return owners[0], nil
@@ -225,7 +225,7 @@ func ForgetHeard(word, heard string) error {
 func DeleteVocab(word string) (VocabEntry, error) {
 	v := findVocab(word)
 	if v == nil {
-		return VocabEntry{}, fmt.Errorf("词表中没有「%s」", word)
+		return VocabEntry{}, i18n.Error("词表中没有「%s」", word)
 	}
 	_, err := DB.X("DELETE FROM vocab WHERE word=?", v.Word)
 	return *v, err
@@ -399,7 +399,7 @@ func ApplyVocab(word string) (ApplyResult, error) {
 	v := findVocab(word)
 	res := ApplyResult{Corrections: []int64{}}
 	if v == nil {
-		return res, fmt.Errorf("词表中没有「%s」", word)
+		return res, i18n.Error("词表中没有「%s」", word)
 	}
 	recs := map[string]bool{}
 	for _, p := range fixPairs(Vocab()) {

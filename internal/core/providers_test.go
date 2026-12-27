@@ -128,3 +128,37 @@ func TestTagsAndLooks(t *testing.T) {
 		t.Errorf("a new kind takes its template's icon and a steady color: %+v", k)
 	}
 }
+
+// Whatever leaves this computer says so, a program here that passes it on
+// included.
+func TestReach(t *testing.T) {
+	for _, c := range []struct{ provider, base, model, where, host string }{
+		{"builtin", "", "0.6B", "here", ""},
+		{"omlx", "", "", "here", ""},
+		{"omlx", "http://localhost:8000/v1", "", "here", ""},
+		{"omlx", "http://[::1]:8000/v1", "", "here", ""},
+		{"omlx", "http://192.168.1.5:8000/v1", "", "device", "192.168.1.5"},
+		{"ollama", "http://mini.local:11434/v1", "qwen3", "device", "mini.local"},
+		{"ollama", "http://100.101.1.2:11434/v1", "qwen3", "device", "100.101.1.2"},
+		{"ollama", "", "qwen3:8b", "here", ""},
+		{"ollama", "", "gpt-oss:120b-cloud", "relay", "Ollama"},
+		{"magpie", "", "auto", "relay", "magpie"},
+		{"custom", "http://127.0.0.1:3425/v1", "auto", "relay", "magpie"},
+		{"claude-cli", "", "sonnet", "relay", "Anthropic"},
+		{"deepseek", "", "", "cloud", "api.deepseek.com"},
+		{"custom", "https://example.com/v1", "", "cloud", "example.com"},
+		{"custom", "http://127.0.0.1.example.com/v1", "", "cloud", "127.0.0.1.example.com"},
+		{"custom", "", "", "here", ""},
+		{"custom", "http://127.0.0.1:4000/v1", "", "here", "127.0.0.1:4000"},
+	} {
+		if r := ReachOf(ProviderOf(c.provider), c.base, c.model); r.Where != c.where || r.Host != c.host {
+			t.Errorf("%s at %q with %q goes %+v, not %s %s", c.provider, c.base, c.model, r, c.where, c.host)
+		}
+	}
+	if !ReachOf(ProviderOf("custom"), "http://example.com/v1", "").Plain || ReachOf(ProviderOf("openai"), "", "").Plain {
+		t.Error("a plain connection isn't told from an encrypted one")
+	}
+	if !ReachOf(ProviderOf("omlx"), "http://192.168.1.5:8000/v1", "").Plain || ReachOf(ProviderOf("omlx"), "http://100.101.1.2:8000/v1", "").Plain {
+		t.Error("a virtual network encrypts by itself, a local one doesn't")
+	}
+}

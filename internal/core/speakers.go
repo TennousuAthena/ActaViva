@@ -7,8 +7,8 @@ package core
 // speech CLI now, an engine in this process later.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -128,7 +128,7 @@ func loadVoiceprints(ctx context.Context, dir string, embed embedder) ([]voicepr
 		var v []float64
 		if _, err := os.Stat(npy); err == nil {
 			if v, err = readNpy(npy); err != nil {
-				return nil, fmt.Errorf("无法读取声纹 %s：%v", filepath.Base(npy), err)
+				return nil, i18n.Error("无法读取声纹 %s：%v", filepath.Base(npy), err)
 			}
 		} else {
 			if v, err = embedding(ctx, embed, filepath.Join(dir, e.Name())); err != nil {
@@ -155,7 +155,7 @@ func embedding(ctx context.Context, embed embedder, wav string) ([]float64, erro
 		return nil, ctx.Err()
 	}
 	if err == nil && len(v) == 0 {
-		err = errors.New("未能生成声纹")
+		err = i18n.Error("未能生成声纹")
 	}
 	if err != nil {
 		logf("speakers: no embedding for %s: %v", filepath.Base(wav), err)
@@ -176,11 +176,11 @@ func matchVoice(emb []float64, prints []voiceprint) (SpeakerMatch, error) {
 	scores := make(map[string]float64, len(prints))
 	for i, p := range prints {
 		if len(p.emb) != len(emb) {
-			return SpeakerMatch{}, fmt.Errorf("声纹 %s 为 %d 维，此音频为 %d 维", p.id, len(p.emb), len(emb))
+			return SpeakerMatch{}, i18n.Error("声纹 %s 为 %d 维，此音频为 %d 维", p.id, len(p.emb), len(emb))
 		}
 		s := scoreOf(emb, p.emb)
 		if math.IsNaN(s) || math.IsInf(s, 0) {
-			return SpeakerMatch{}, fmt.Errorf("声纹 %s 无法比对", p.id)
+			return SpeakerMatch{}, i18n.Error("声纹 %s 无法比对", p.id)
 		}
 		ranked[i] = scored{p.id, s}
 		scores[p.id] = pyRound(s, 4)
@@ -288,20 +288,20 @@ func longestTurns(turns []segment) ([]segment, float64) {
 func speakerAudio(wav string, turns []segment, speaker int, dir string) (string, error) {
 	w, err := openWAV(wav)
 	if err != nil {
-		return "", fmt.Errorf("音频剪切失败：%w", err)
+		return "", i18n.Error("音频剪切失败：%v", err)
 	}
 	defer w.f.Close()
 	var joined []byte
 	for _, t := range turns {
 		piece, err := w.cutPackets(t.Start, t.End)
 		if err != nil {
-			return "", fmt.Errorf("音频剪切失败：%w", err)
+			return "", i18n.Error("音频剪切失败：%v", err)
 		}
 		joined = append(joined, piece...)
 	}
 	clip := filepath.Join(dir, fmt.Sprintf("sp%d_combo.wav", speaker))
 	if err := saveWAV(clip, joined); err != nil {
-		return "", fmt.Errorf("音频拼接失败：%w", err)
+		return "", i18n.Error("音频拼接失败：%v", err)
 	}
 	return clip, nil
 }

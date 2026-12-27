@@ -1,5 +1,5 @@
 // Package media reads and writes sound with what macOS has (AVFoundation),
-// for 记得: whether the system can read a file, its audio as a WAV, and AAC
+// for ActaViva: whether the system can read a file, its audio as a WAV, and AAC
 // files made from it. So the usual formats (m4a, mp3, wav, aac, flac, aiff,
 // caf, and the sound of mp4 and mov) need no ffmpeg.
 package media

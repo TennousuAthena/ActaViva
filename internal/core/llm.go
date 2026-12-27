@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -18,7 +17,7 @@ import (
 // LLMError is a failure of the AI service, worded for the user.
 type LLMError struct{ Msg string }
 
-func (e *LLMError) Error() string { return e.Msg }
+func (e *LLMError) Error() string { return tr(e.Msg) }
 
 // refused says in a few words why the AI service turned a request down; what it
 // said goes to the log.
@@ -27,19 +26,19 @@ func refused(status int, body []byte) *LLMError {
 	low := strings.ToLower(string(body))
 	switch {
 	case status == 401 || status == 403:
-		return &LLMError{"大模型的 API Key 无效"}
-	case status == 402 || strings.Contains(low, "quota") || strings.Contains(low, "balance") || strings.Contains(low, "余额"):
-		return &LLMError{"大模型额度已用尽"}
+		return &LLMError{tr("大模型的 API Key 无效")}
+	case status == 402 || strings.Contains(low, "quota") || strings.Contains(low, "balance") || strings.Contains(low, "余额"): // i18n:off
+		return &LLMError{tr("大模型额度已用尽")}
 	case status == 404:
-		return &LLMError{"该服务未提供此模型"}
+		return &LLMError{tr("该服务未提供此模型")}
 	case status == 413 || strings.Contains(low, "context") && (strings.Contains(low, "length") || strings.Contains(low, "too long") || strings.Contains(low, "maximum")):
-		return &LLMError{"内容超出大模型的长度限制"}
+		return &LLMError{tr("内容超出大模型的长度限制")}
 	case status == 429:
-		return &LLMError{"大模型繁忙，请稍后重试"}
+		return &LLMError{tr("大模型繁忙，请稍后重试")}
 	case status >= 500:
-		return &LLMError{"大模型暂时不可用"}
+		return &LLMError{tr("大模型暂时不可用")}
 	}
-	return &LLMError{fmt.Sprintf("大模型拒绝了请求（%d）", status)}
+	return &LLMError{tr("大模型拒绝了请求（%d）", status)}
 }
 
 // unreachable says the AI service can't be reached; a service on this Mac is
@@ -47,13 +46,13 @@ func refused(status int, body []byte) *LLMError {
 func unreachable(url string, err error) *LLMError {
 	logf("llm: %s: %v", url, err)
 	if IsLocalURL(url) {
-		return &LLMError{"无法连接本机大模型，请确认已运行"}
+		return &LLMError{tr("无法连接本机大模型，请确认已运行")}
 	}
-	return &LLMError{"无法连接大模型，请检查网络"}
+	return &LLMError{tr("无法连接大模型，请检查网络")}
 }
 
 // ErrNoLLM means no AI service is set up.
-var ErrNoLLM = &LLMError{"未设置大模型"}
+var ErrNoLLM = &LLMError{"未设置大模型"} // said in the language shown when it is read
 
 var llmGate = make(chan struct{}, 4)
 var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
@@ -114,6 +113,26 @@ type ChatOptions struct {
 	MaxTokens int
 	Effort    string
 	Timeout   time.Duration
+}
+
+type onceKey struct{}
+
+// once has a request go out one time, without trying again: someone is
+// waiting for a test's answer.
+func once(ctx context.Context) context.Context { return context.WithValue(ctx, onceKey{}, true) }
+
+func tries(ctx context.Context) int {
+	if ctx.Value(onceKey{}) != nil {
+		return 1
+	}
+	return 3
+}
+
+// waitRetry waits before the next try, if there is one, longer each time.
+func waitRetry(ctx context.Context, attempt int, step time.Duration) {
+	if attempt+1 < tries(ctx) {
+		sleepCtx(ctx, time.Duration(attempt+1)*step)
+	}
 }
 
 // Chat asks the configured AI service; system carries the material, user the instruction.
@@ -189,7 +208,7 @@ func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatO
 	key := llmKey(s)
 	url := strings.TrimRight(s.BaseURL, "/") + "/chat/completions"
 	var last error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < tries(ctx); attempt++ {
 		raw, _ := json.Marshal(body)
 		cctx, cancel := context.WithTimeout(ctx, o.Timeout)
 		req, _ := http.NewRequestWithContext(cctx, http.MethodPost, url, bytes.NewReader(raw))
@@ -204,7 +223,7 @@ func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatO
 				return "", ctx.Err()
 			}
 			last = unreachable(url, err)
-			sleepCtx(ctx, time.Duration(2*(attempt+1))*time.Second)
+			waitRetry(ctx, attempt, 2*time.Second)
 			continue
 		}
 		data, _ := io.ReadAll(resp.Body)
@@ -213,7 +232,7 @@ func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatO
 		switch {
 		case resp.StatusCode == 429 || resp.StatusCode >= 500:
 			last = refused(resp.StatusCode, data)
-			sleepCtx(ctx, time.Duration(3*(attempt+1))*time.Second)
+			waitRetry(ctx, attempt, 3*time.Second)
 			continue
 		case resp.StatusCode == 400 && dropRefused(body, string(data)):
 			attempt-- // a refused field isn't a failed try; each one goes once
@@ -230,18 +249,18 @@ func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatO
 		}
 		if json.Unmarshal(data, &out) != nil || len(out.Choices) == 0 {
 			logf("llm: unreadable reply: %s", truncate(string(data), 300))
-			return "", &LLMError{"大模型返回的内容无法解析"}
+			return "", &LLMError{tr("大模型返回的内容无法解析")}
 		}
 		content := textOf(out.Choices[0].Message.Content)
 		content = strings.TrimSpace(thinkRe.ReplaceAllString(content, ""))
 		if content == "" {
-			last = &LLMError{"大模型未返回内容"}
+			last = &LLMError{tr("大模型未返回内容")}
 			continue
 		}
 		return content, nil
 	}
 	if last == nil {
-		last = &LLMError{"大模型响应失败"}
+		last = &LLMError{tr("大模型响应失败")}
 	}
 	return "", last
 }
@@ -273,7 +292,7 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 	raw, _ := json.Marshal(body)
 	url := strings.TrimRight(s.BaseURL, "/") + "/messages"
 	var last error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < tries(ctx); attempt++ {
 		cctx, cancel := context.WithTimeout(ctx, o.Timeout)
 		req, _ := http.NewRequestWithContext(cctx, http.MethodPost, url, bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
@@ -286,7 +305,7 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 				return "", ctx.Err()
 			}
 			last = unreachable(url, err)
-			sleepCtx(ctx, time.Duration(2*(attempt+1))*time.Second)
+			waitRetry(ctx, attempt, 2*time.Second)
 			continue
 		}
 		data, _ := io.ReadAll(resp.Body)
@@ -295,7 +314,7 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 		switch {
 		case resp.StatusCode == 429 || resp.StatusCode >= 500:
 			last = refused(resp.StatusCode, data)
-			sleepCtx(ctx, time.Duration(3*(attempt+1))*time.Second)
+			waitRetry(ctx, attempt, 3*time.Second)
 			continue
 		case resp.StatusCode >= 400:
 			return "", refused(resp.StatusCode, data)
@@ -308,7 +327,7 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 		}
 		if json.Unmarshal(data, &out) != nil {
 			logf("llm: unreadable reply: %s", truncate(string(data), 300))
-			return "", &LLMError{"大模型返回的内容无法解析"}
+			return "", &LLMError{tr("大模型返回的内容无法解析")}
 		}
 		var b strings.Builder
 		for _, c := range out.Content {
@@ -319,10 +338,10 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 		if text := strings.TrimSpace(b.String()); text != "" {
 			return text, nil
 		}
-		last = &LLMError{"大模型未返回内容"}
+		last = &LLMError{tr("大模型未返回内容")}
 	}
 	if last == nil {
-		last = &LLMError{"大模型响应失败"}
+		last = &LLMError{tr("大模型响应失败")}
 	}
 	return "", last
 }
@@ -347,13 +366,13 @@ func chatClaude(ctx context.Context, s LLMSettings, system, user string, o ChatO
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if cctx.Err() != nil {
-			return "", &LLMError{"Claude Code 超时"}
+			return "", &LLMError{tr("Claude Code 超时")}
 		}
 		msg := stderr.String()
 		if msg == "" {
 			msg = stdout.String()
 		}
-		return "", &LLMError{"Claude Code 出错：" + truncate(msg, 300)}
+		return "", &LLMError{tr("Claude Code 出错：%s", truncate(msg, 300))}
 	}
 	var out struct {
 		Result string `json:"result"`
@@ -403,13 +422,13 @@ func ChatJSON(ctx context.Context, s LLMSettings, system, user string, o ChatOpt
 			return v, nil
 		}
 	}
-	return nil, &LLMError{"大模型返回的内容无法解析"}
+	return nil, &LLMError{tr("大模型返回的内容无法解析")}
 }
 
 // TestLLM checks that the service answers.
 func TestLLM(ctx context.Context, s LLMSettings) (float64, string, error) {
 	start := time.Now()
-	out, err := Chat(ctx, s, "Reply with exactly: OK", "ping", ChatOptions{MaxTokens: 50, Effort: "low", Timeout: 60 * time.Second})
+	out, err := Chat(once(ctx), s, "Reply with exactly: OK", "ping", ChatOptions{MaxTokens: 50, Effort: "low", Timeout: 60 * time.Second})
 	if err != nil {
 		return 0, "", err
 	}

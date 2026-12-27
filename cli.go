@@ -1,6 +1,7 @@
 package main
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,7 +15,7 @@ import (
 	"actaviva/internal/core"
 )
 
-const usage = `记得：本机 AI 录音纪要库
+const usage = `ActaViva：本机 AI 录音纪要库
 
 用法：actaviva <命令> [参数]
 
@@ -28,11 +29,12 @@ const usage = `记得：本机 AI 录音纪要库
   import <文件或文件夹…> [--kind K] [--speakers N] [--folder 名称]
   import-transcripts <文件夹>          导入 mlx-audio-transcription 已有的转写
   reprocess <id> [--from notes|transcribe|…]
-  process                             在终端中处理队列（「记得」未运行时使用）
+  process                             在终端中处理队列（ActaViva 未运行时使用）
   mcp                                 供 Agent 使用的 MCP 服务（stdio）
   call [工具] [参数 JSON]              调用 MCP 工具；不带参数时列出全部工具
 
-不带命令运行时打开桌面窗口。录音库：` + "%s\n"
+不带命令运行时打开桌面窗口。录音库：%s
+`
 
 var cliCommands = map[string]bool{"list": true, "search": true, "find": true, "show": true, "ask": true, "todos": true,
 	"import": true, "import-transcripts": true, "reprocess": true, "process": true, "mcp": true, "call": true, "help": true,
@@ -45,7 +47,7 @@ func runCLI(args []string) (bool, int) {
 		return false, 0
 	}
 	if cmd == "help" || cmd == "-h" || cmd == "--help" {
-		fmt.Printf(usage, core.Home)
+		fmt.Print(tr(usage, core.Home))
 		return true, 0
 	}
 	if cmd == "version" {
@@ -71,12 +73,12 @@ func runCLI(args []string) (bool, int) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fail := func(err error) (bool, int) {
-		fmt.Fprintln(os.Stderr, "错误：", err)
+		fmt.Fprintln(os.Stderr, tr("错误："), err)
 		return true, 1
 	}
 	need := func(n int) bool {
 		if len(pos) < n {
-			fmt.Printf(usage, core.Home)
+			fmt.Print(tr(usage, core.Home))
 			return false
 		}
 		return true
@@ -98,7 +100,7 @@ func runCLI(args []string) (bool, int) {
 		a := map[string]any{}
 		if len(pos) > 1 {
 			if err := json.Unmarshal([]byte(pos[1]), &a); err != nil {
-				return fail(fmt.Errorf("参数应为 JSON 对象：%w", err))
+				return fail(i18n.Error("参数应为 JSON 对象：%v", err))
 			}
 		}
 		out, err := core.CallTool(ctx, pos[0], a)
@@ -113,7 +115,7 @@ func runCLI(args []string) (bool, int) {
 		}
 		n := 0
 		for _, r := range core.AllRecs("ORDER BY recorded_at DESC") {
-			if f, ok := flags["folder"]; ok && r.Folder != f {
+			if f, ok := flags["folder"]; ok && !core.InFolder(r.Folder, f) {
 				continue
 			}
 			if t := flags["tag"]; t != "" && !containsStr(r.Tags, t) {
@@ -149,7 +151,7 @@ func runCLI(args []string) (bool, int) {
 		}
 		rec := core.GetRec(pos[0])
 		if rec == nil {
-			return fail(fmt.Errorf("没有 id 为 %s 的录音", pos[0]))
+			return fail(i18n.Error("没有 id 为 %s 的录音", pos[0]))
 		}
 		if _, ok := flags["json"]; ok {
 			printJSON(map[string]any{"recording": rec, "lines": core.GetLines(pos[0])})
@@ -205,7 +207,7 @@ func runCLI(args []string) (bool, int) {
 			for _, f := range files {
 				id, err := core.AddMedia(f, flags["kind"], "", false, n)
 				if err != nil {
-					fmt.Fprintln(os.Stderr, f+"：", err)
+					fmt.Fprintln(os.Stderr, tr("%s：%s", f, err))
 					continue
 				}
 				core.FileNew([]string{id}, folder)
@@ -216,7 +218,7 @@ func runCLI(args []string) (bool, int) {
 		if added == 0 {
 			return true, 1
 		}
-		fmt.Println("已加入队列，「记得」运行时会自动处理（或运行 actaviva process）")
+		fmt.Println(tr("已加入队列，ActaViva 运行时会自动处理（或运行 actaviva process）"))
 	case "import-transcripts":
 		if !need(1) {
 			return true, 2
@@ -225,9 +227,9 @@ func runCLI(args []string) (bool, int) {
 			id, err := core.AddTranscript(p, flags["kind"])
 			switch {
 			case err != nil:
-				fmt.Fprintln(os.Stderr, filepath.Base(p)+"：", err)
+				fmt.Fprintln(os.Stderr, tr("%s：%s", filepath.Base(p), err))
 			case id == "":
-				fmt.Printf("%-12s  %s\n", "已在录音库中", filepath.Base(p))
+				fmt.Printf("%-12s  %s\n", tr("已在录音库中"), filepath.Base(p))
 			default:
 				fmt.Printf("%s  %s\n", id, filepath.Base(p))
 			}
@@ -243,7 +245,7 @@ func runCLI(args []string) (bool, int) {
 		if err := core.Requeue(pos[0], from); err != nil {
 			return fail(err)
 		}
-		fmt.Printf("%s 从「%s」重新处理\n", pos[0], core.StageLabel[from])
+		fmt.Print(tr("%s 从「%s」重新处理\n", pos[0], core.StageName(from)))
 	case "process":
 		if err := core.Queue.Start(); err != nil {
 			return fail(err)
@@ -259,7 +261,7 @@ func runCLI(args []string) (bool, int) {
 				if i >= 4 {
 					break
 				}
-				parts = append(parts, fmt.Sprintf("%s %s %d%%", truncateTitle(b.Title), core.StageLabel[b.Stage], int(b.Progress*100)))
+				parts = append(parts, fmt.Sprintf("%s %s %d%%", truncateTitle(b.Title), core.StageName(b.Stage), int(b.Progress*100)))
 			}
 			fmt.Printf("\r  %s   ", strings.Join(parts, " | "))
 			select {
@@ -269,7 +271,7 @@ func runCLI(args []string) (bool, int) {
 			case <-time.After(3 * time.Second):
 			}
 		}
-		fmt.Println("\n队列已处理完毕")
+		fmt.Println(tr("\n队列已处理完毕"))
 	}
 	return true, 0
 }

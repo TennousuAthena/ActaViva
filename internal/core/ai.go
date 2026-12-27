@@ -14,6 +14,7 @@ package core
 // the line.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,7 +36,7 @@ func owner() string { return LoadSettings().OwnerName }
 
 func today() string {
 	d := time.Now()
-	return fmt.Sprintf("%s (星期%s)", d.Format("2006-01-02"), string([]rune(weekdays)[(int(d.Weekday())+6)%7]))
+	return fmt.Sprintf("%s (%s)", d.Format("2006-01-02"), weekday(d))
 }
 
 // Names are the named voices of a recording.
@@ -49,7 +50,7 @@ func Names(rec *Recording) []string {
 	out := []string{}
 	for _, k := range keys {
 		v := rec.Speakers[k]
-		if v == "用户" {
+		if v == "用户" { // i18n:off
 			v = o
 		}
 		// 说话人2 and the like are voices without a name, not people.
@@ -64,13 +65,13 @@ func Names(rec *Recording) []string {
 func head(rec *Recording) string {
 	kind := KindName(rec.Kind)
 	if kind == "" {
-		kind = "录音"
+		kind = "recording"
 	}
 	on := RecordedOn(rec)
 	if on == "" {
-		on = "日期不详"
+		on = "no date"
 	}
-	return fmt.Sprintf("%s | %s | %s | %d 分钟", rec.Title, on, kind, int(rec.Duration)/60)
+	return fmt.Sprintf("%s | %s | %s | %d min", rec.Title, on, kind, int(rec.Duration)/60)
 }
 
 func notesText(rec *Recording, full bool) string {
@@ -80,22 +81,22 @@ func notesText(rec *Recording, full bool) string {
 	}
 	out := []string{}
 	if n.Summary != "" {
-		out = append(out, "摘要："+n.Summary)
+		out = append(out, "Summary: "+n.Summary)
 	}
 	if len(n.Topics) > 0 {
 		ts := make([]string, len(n.Topics))
 		for i, t := range n.Topics {
 			ts[i] = fmt.Sprintf("[%s] %s", Clock(t.Start), t.Title)
 			if full {
-				ts[i] += "：" + t.Summary
+				ts[i] += ": " + t.Summary
 			}
 		}
-		out = append(out, "议题："+strings.Join(ts, "；"))
+		out = append(out, "Topics: "+strings.Join(ts, "; "))
 	}
 	for _, g := range []struct {
 		items []Item
 		label string
-	}{{n.Conclusions, "结论"}, {n.Todos, "待办"}, {n.Questions, "问题"}} {
+	}{{n.Conclusions, "Conclusions"}, {n.Todos, "To-dos"}, {n.Questions, "Questions"}} {
 		if len(g.items) == 0 {
 			continue
 		}
@@ -103,17 +104,17 @@ func notesText(rec *Recording, full bool) string {
 		for i, it := range g.items {
 			xs[i] = it.Text
 			if it.Owner != "" {
-				xs[i] += "（" + it.Owner + "）"
+				xs[i] += " (" + it.Owner + ")"
 			}
 		}
-		out = append(out, g.label+"："+strings.Join(xs, "；"))
+		out = append(out, g.label+": "+strings.Join(xs, "; "))
 	}
 	if full && len(n.Terms) > 0 {
 		ts := make([]string, len(n.Terms))
 		for i, t := range n.Terms {
 			ts[i] = t.Name
 		}
-		out = append(out, "术语："+strings.Join(ts, "、"))
+		out = append(out, "Terms: "+strings.Join(ts, ", "))
 	}
 	return strings.Join(out, "\n")
 }
@@ -362,7 +363,7 @@ func catalog(exclude string) (string, map[string]*Recording) {
 		aliases[a] = r
 		entry := []string{a + " | " + head(r)}
 		if ns := Names(r); len(ns) > 0 {
-			entry = append(entry, "人："+strings.Join(ns, "、"))
+			entry = append(entry, "People: "+strings.Join(ns, ", "))
 		}
 		if text := notesText(r, false); text != "" {
 			entry = append(entry, text)
@@ -373,7 +374,7 @@ func catalog(exclude string) (string, map[string]*Recording) {
 				peek += l.S("text")
 			}
 			if peek != "" {
-				entry = append(entry, "开头："+truncate(peek, 300))
+				entry = append(entry, "It starts: "+truncate(peek, 300))
 			}
 		}
 		rows = append(rows, strings.Join(entry, "\n   "))
@@ -475,11 +476,11 @@ func withHistory(question string, history []Turn) string {
 	}
 	turns := make([]string, len(history))
 	for i, h := range history {
-		who := "你"
+		who := "Assistant"
 		if h.Role == "user" {
-			who = "用户"
+			who = "User"
 		}
-		turns[i] = who + "：" + truncate(h.Text, 2000)
+		turns[i] = who + ": " + truncate(h.Text, 2000)
 	}
 	return "Earlier in this conversation:\n" + strings.Join(turns, "\n") + "\n\nNow the user asks: " + question
 }
@@ -489,13 +490,13 @@ func AskRecording(ctx context.Context, id, question string, history []Turn) (Ans
 	rec := GetRec(id)
 	lines := GetLines(id)
 	if rec == nil || len(lines) == 0 {
-		return Answer{}, fmt.Errorf("此录音暂无原文")
+		return Answer{}, i18n.Error("此录音暂无原文")
 	}
-	system := fmt.Sprintf("You answer the user's questions about one of their recordings. Answer in Simplified Chinese, concisely, "+
+	system := fmt.Sprintf("You answer the user's questions about one of their recordings. Answer in %s, concisely, "+
 		"in Markdown. Use only this recording; when it doesn't say, say so plainly. After each claim cite the "+
 		"line ids in square brackets, like [L12] or [L12-L14].\n\nRecording: %s\n"+
 		"%s. Speakers are told apart by voice and may be wrong.\n\n%s\n\nTranscript (id, mm:ss, speaker, text):\n%s\n\n%s",
-		head(rec), OwnerLine(owner()), notesText(rec, true), transcriptText(rec, lines, ""), SystemTail)
+		writeIn(), head(rec), OwnerLine(owner()), notesText(rec, true), transcriptText(rec, lines, ""), SystemTail)
 	ls := LoadSettings().LLM
 	answer, err := Chat(ctx, ls, system, withHistory(question, history), ChatOptions{MaxTokens: 4000, Effort: "low"})
 	if err != nil {
@@ -522,7 +523,7 @@ func AskLibrary(ctx context.Context, question string, history []Turn) (Answer, e
 			if i >= 4 {
 				break
 			}
-			picked = append(picked, Recalled{ID: x.ID, Title: x.Title, RecordedAt: x.RecordedAt, Why: "含关键词", Lines: []HitLine{}})
+			picked = append(picked, Recalled{ID: x.ID, Title: x.Title, RecordedAt: x.RecordedAt, Why: tr("含关键词"), Lines: []HitLine{}})
 		}
 	}
 	aliases := map[string]*Recording{}
@@ -575,20 +576,20 @@ func AskLibrary(ctx context.Context, question string, history []Turn) (Answer, e
 			}
 		}
 		used += len(body)
-		who := strings.Join(Names(rec), "、")
+		who := strings.Join(Names(rec), ", ")
 		if who == "" {
-			who = "不详"
+			who = "unknown"
 		}
-		parts = append(parts, fmt.Sprintf("## %s | %s\n人：%s\n%s\n\nTranscript:\n%s", a, head(rec), who, notesText(rec, true), body))
+		parts = append(parts, fmt.Sprintf("## %s | %s\nPeople: %s\n%s\n\nTranscript:\n%s", a, head(rec), who, notesText(rec, true), body))
 	}
 	ls := LoadSettings().LLM
 	if len(parts) == 0 {
-		return Answer{Answer: "录音库中未找到与此问题相关的录音。", Refs: map[string]Ref{}, Recordings: []Recalled{}, Keywords: r.Keywords, Model: LLMLabel(ls)}, nil
+		return Answer{Answer: tr("录音库中未找到与此问题相关的录音。"), Refs: map[string]Ref{}, Recordings: []Recalled{}, Keywords: r.Keywords, Model: LLMLabel(ls)}, nil
 	}
 	system := fmt.Sprintf("You answer the user's questions from their own recordings. Today is %s. %s. "+
-		"Answer in Simplified Chinese, concisely, in Markdown. Use only the material below; when it doesn't say, "+
+		"Answer in %s, concisely, in Markdown. Use only the material below; when it doesn't say, "+
 		"say so. After each claim cite the recording and line ids in square brackets, like [R1 L12] or "+
-		"[R2 L3-L5]; cite a recording as a whole like [R1].\n\n%s\n\n%s", today(), OwnerLine(o), strings.Join(parts, "\n\n"), SystemTail)
+		"[R2 L3-L5]; cite a recording as a whole like [R1].\n\n%s\n\n%s", today(), OwnerLine(o), writeIn(), strings.Join(parts, "\n\n"), SystemTail)
 	answer, err := Chat(ctx, ls, system, withHistory(question, history), ChatOptions{MaxTokens: 5000, Effort: "low"})
 	if err != nil {
 		return Answer{}, err
@@ -599,33 +600,41 @@ func AskLibrary(ctx context.Context, question string, history []Turn) (Answer, e
 
 // MARK: - Insights
 
+// insightHeadings are what goes into insightRules, in order: what the result
+// says in the language it is written in.
+var insightHeadings = map[string][]string{
+	"sprout":      {"与以往录音的关联", "延伸的新想法", "后续行动", "（推测）"},
+	"critique":    {"优点", "不足与风险", "建议"},
+	"interrogate": {"首要问题"},
+}
+
 var insightRules = map[string]string{
 	"sprout": `Grow this recording into new ideas, the way a thoughtful friend who has heard all of the user's recordings would. Write Markdown with these sections:
-## 与以往录音的关联
+## %s
 2-4 bullets: how this recording connects to the earlier ones [R#]: what came up again, what changed, what is still unresolved. Skip the section when no earlier recording is related.
-## 延伸的新想法
+## %s
 3-5 ideas this recording suggests that nobody said outright, each with one line on why, citing the lines it grows from [L#].
-## 后续行动
+## %s
 2-4 concrete next steps.
-Mark anything that is your inference rather than what was said with（推测）.`,
+Mark anything that is your inference rather than what was said with %s.`,
 	"critique": `Review this recording as a sharp, fair advisor would. Write Markdown with these sections:
-## 优点
+## %s
 2-3 bullets.
-## 不足与风险
+## %s
 3-5 bullets: gaps in reasoning, unclear decisions, missing owners or dates, risks nobody raised.
-## 建议
+## %s
 3-5 concrete suggestions.
 Cite the lines each point is about [L#].`,
 	"interrogate": `Ask the hardest questions about this recording, like a demanding reviewer, investor or advisor would: challenge its assumptions, claims, plans and logic. Write Markdown: 6-8 numbered questions; each is one bold question, then one line on why it matters, citing the claim it targets [L#]. End with:
-## 首要问题
+## %s
 the one question to answer first, and why.`,
 }
 
 var polishRules = map[string]string{
 	"memo":    "Rewrite this voice memo as a polished article in the speaker's own voice: a title (#), then well-organised paragraphs and lists. Keep every idea and detail, drop fillers and repetition, fix recognition errors. Do not add ideas.",
-	"lecture": "Write study notes (学霸笔记) for this class: a title (#), the outline, key concepts with short explanations, the important examples or formulas, and 3-5 review questions with answers. Cite lines [L#] for key claims.",
+	"lecture": "Write study notes for this class: a title (#), the outline, key concepts with short explanations, the important examples or formulas, and 3-5 review questions with answers. Cite lines [L#] for key claims.",
 	"media":   "Write a clear article-style digest of this talk or video: a title (#), the core argument, the key points with examples, and the takeaways. Cite lines [L#] for key claims.",
-	"default": "Write a shareable brief (会议简报) for people who missed this: a title (#), one-paragraph background, the decisions, action items with owners and dates, and open questions. Clear and concise, ready to paste into Feishu or WeChat. Cite lines [L#] for decisions and action items.",
+	"default": "Write a shareable brief for people who missed this: a title (#), one-paragraph background, the decisions, action items with owners and dates, and open questions. Clear and concise, ready to paste into Feishu or WeChat. Cite lines [L#] for decisions and action items.",
 }
 
 // Insight is a saved result of one of the actions.
@@ -642,14 +651,17 @@ type Insight struct {
 // MakeInsight runs 发芽, 点评, 拷问 or 润色 on a recording and saves the result.
 func MakeInsight(ctx context.Context, id, kind string) (Insight, error) {
 	if Insights[kind] == "" {
-		return Insight{}, fmt.Errorf("未知的操作")
+		return Insight{}, i18n.Error("未知的操作")
 	}
 	rec := GetRec(id)
 	lines := GetLines(id)
 	if rec == nil || len(lines) == 0 {
-		return Insight{}, fmt.Errorf("此录音暂无原文")
+		return Insight{}, i18n.Error("此录音暂无原文")
 	}
 	rule := insightRules[kind]
+	for _, h := range insightHeadings[kind] {
+		rule = strings.Replace(rule, "%s", tr(h), 1)
+	}
 	if kind == "polish" {
 		rule = polishRules[BaseKind(rec.Kind)]
 		if rule == "" {
@@ -659,7 +671,7 @@ func MakeInsight(ctx context.Context, id, kind string) (Insight, error) {
 	aliases := map[string]*Recording{}
 	related := ""
 	if kind == "sprout" {
-		r, err := Recall(ctx, "和这条录音相关的其他录音："+rec.Title+"。"+rec.Summary, id, 5)
+		r, err := Recall(ctx, "Other recordings related to this one: "+rec.Title+". "+rec.Summary, id, 5)
 		if err != nil {
 			return Insight{}, err
 		}
@@ -671,24 +683,24 @@ func MakeInsight(ctx context.Context, id, kind string) (Insight, error) {
 			}
 			a := fmt.Sprintf("R%d", i+1)
 			aliases[a] = other
-			who := strings.Join(Names(other), "、")
+			who := strings.Join(Names(other), ", ")
 			if who == "" {
-				who = "不详"
+				who = "unknown"
 			}
-			blocks = append(blocks, fmt.Sprintf("### %s | %s\n人：%s\n%s", a, head(other), who, notesText(other, true)))
+			blocks = append(blocks, fmt.Sprintf("### %s | %s\nPeople: %s\n%s", a, head(other), who, notesText(other, true)))
 		}
 		related = "\n\n(No earlier related recordings in the library.)"
 		if len(blocks) > 0 {
 			related = "\n\nEarlier related recordings (notes only, ids R#):\n" + strings.Join(blocks, "\n\n")
 		}
 	}
-	who := strings.Join(Names(rec), "、")
+	who := strings.Join(Names(rec), ", ")
 	if who == "" {
-		who = "不详"
+		who = "unknown"
 	}
-	system := fmt.Sprintf("You help the user think with one of their recordings. Write in Simplified Chinese. Today is %s. "+
-		"%s.\n\nRecording: %s\n人：%s\n%s\n\nTranscript (id, mm:ss, speaker, text):\n%s%s\n\n%s",
-		today(), OwnerLine(owner()), head(rec), who, notesText(rec, true), transcriptText(rec, lines, ""), related, SystemTail)
+	system := fmt.Sprintf("You help the user think with one of their recordings. Write in %s. Today is %s. "+
+		"%s.\n\nRecording: %s\nPeople: %s\n%s\n\nTranscript (id, mm:ss, speaker, text):\n%s%s\n\n%s",
+		writeIn(), today(), OwnerLine(owner()), head(rec), who, notesText(rec, true), transcriptText(rec, lines, ""), related, SystemTail)
 	instruction := rule + "\nCite lines of this recording as [L#]"
 	if len(aliases) > 0 {
 		instruction += " and earlier recordings as [R#], always in square brackets."

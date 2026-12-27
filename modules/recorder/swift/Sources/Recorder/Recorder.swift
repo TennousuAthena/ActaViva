@@ -447,7 +447,7 @@ final class SystemTap {
             desc = CATapDescription(stereoMixdownOfProcesses: processes)
             desc.muteBehavior = .muted
         }
-        desc.name = "记得"
+        desc.name = "ActaViva"
         desc.isPrivate = true
         var tapID = AudioObjectID(kAudioObjectUnknown)
         var status = AudioHardwareCreateProcessTap(desc, &tapID)
@@ -457,7 +457,7 @@ final class SystemTap {
         guard let output = CA.defaultOutput(), let outputUID = CA.uid(output) else { throw fail("no output device") }
         deviceName = CA.name(output) ?? ""
         let aggregateDesc: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "记得 录音",
+            kAudioAggregateDeviceNameKey: "ActaViva",
             kAudioAggregateDeviceUIDKey: CA.aggregatePrefix + UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
             kAudioAggregateDeviceIsPrivateKey: true,

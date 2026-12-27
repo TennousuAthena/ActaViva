@@ -7,9 +7,9 @@ package core
 // the queue transcribes as any other.
 
 import (
+	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,7 +31,7 @@ type LiveMeta struct {
 }
 
 // ErrSilent is a recording with no sound in it.
-var ErrSilent = errors.New("未录到声音")
+var ErrSilent = i18n.Error("未录到声音")
 
 // LiveRoot is the folder of recordings being made.
 func LiveRoot() string { return filepath.Join(Home, "live") }
@@ -72,7 +72,7 @@ func PendingLive(except string) []string {
 // LiveTitle is a recording's name until its notes give it one:
 // 录音 12月25日 14:05.
 func LiveTitle(started time.Time) string {
-	return fmt.Sprintf("录音 %d月%d日 %02d:%02d", started.Month(), started.Day(), started.Hour(), started.Minute())
+	return tr("录音 %d月%d日 %02d:%02d", started.Month(), started.Day(), started.Hour(), started.Minute())
 }
 
 // FinishLive makes a recording of the library from a live folder: its
@@ -156,7 +156,7 @@ func mixTracks(ctx context.Context, tracks []string, out string) error {
 	}
 	args = append(args, "-movflags", "+faststart")
 	if err := convert(ctx, out, func() error { return Media.M4A(ctx, tracks, out, 96) }, args...); err != nil {
-		return fmt.Errorf("录音合成失败：%w", err)
+		return i18n.Error("录音合成失败：%v", err)
 	}
 	return nil
 }

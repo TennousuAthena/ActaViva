@@ -188,8 +188,15 @@ export interface Fishbone {
   branches: Branch[];
 }
 
+export interface FolderGone {
+  paths: string[];
+  recordings: Record<string, string>;
+}
+
 export interface FolderInfo {
+  path: string;
   name: string;
+  parent: string;
   count: number;
 }
 
@@ -469,6 +476,7 @@ export interface Provider {
   base_url: string;
   key_url?: string;
   need_key: boolean;
+  relay?: boolean;
   chat: boolean;
   asr: boolean;
   models?: string[];
@@ -484,6 +492,8 @@ export interface PublicASR {
   key_hint: string;
   /** Local tells whether the audio stays on this Mac. */
   local: boolean;
+  /** Reach is where the audio goes. */
+  reach: Reach;
 }
 
 /** PublicLLM are the AI settings without the key. */
@@ -495,6 +505,8 @@ export interface PublicLLM {
   reasoning_effort: string;
   has_key: boolean;
   key_hint: string;
+  /** Reach is where recordings' text goes. */
+  reach: Reach;
 }
 
 /** PublicSettings are the settings the page edits. */
@@ -502,6 +514,8 @@ export interface PublicSettings {
   owner_name: string;
   owner_aliases: string[];
   language: string;
+  /** Shown is the language picked for the app itself, "" for the system's. */
+  shown: string;
   llm: PublicLLM;
   asr: PublicASR;
   /** Keys are the saved keys by service, masked. */
@@ -519,6 +533,12 @@ export interface PublicSettings {
   model_hub: string;
   /** Agent is what agents may do: "" reads and manages, "read" or "off". */
   agent: string;
+}
+
+export interface Reach {
+  where: string;
+  host: string;
+  plain: boolean;
 }
 
 export interface Recalled {
@@ -807,8 +827,6 @@ export interface VoiceResult {
  * features and the settings.
  */
 export const Library = {
-  /** AddFolder makes a folder and returns its name as kept. */
-  addFolder: bind<[string], string>("Library.AddFolder", (name: string) => [name]),
   /**
    * AddHeard adds a form a word is misheard as. When another word has it and
    * force is false, nothing changes and that word comes back.
@@ -880,10 +898,10 @@ export const Library = {
    */
   delete: bind<[string], boolean>("Library.Delete", (id: string) => [id]),
   /**
-   * DeleteFolder takes a folder away and returns the recordings that were in
-   * it, which stay in the library, for RestoreFolder.
+   * DeleteFolder takes a folder away and the ones inside it, and returns what
+   * they were, for RestoreFolder. The recordings stay in the library.
    */
-  deleteFolder: bind<[string], string[]>("Library.DeleteFolder", (name: string) => [name]),
+  deleteFolder: bind<[string], FolderGone>("Library.DeleteFolder", (path: string) => [path]),
   /** DeleteInsight removes a saved insight. */
   deleteInsight: bind<[number], void>("Library.DeleteInsight", (id: number) => [id]),
   /** DeleteKind removes a kind; its recordings become moveTo ("auto" to tell again). */
@@ -961,10 +979,14 @@ export const Library = {
   mergeSuggestions: bind<[], Suggestion[]>("Library.MergeSuggestions", () => []),
   /** Microphones lists the microphones, the system's default first. */
   microphones: bind<[], MicInfo[]>("Library.Microphones", () => []),
+  /** MoveFolder puts a folder inside another, or in none (""), and returns its path. */
+  moveFolder: bind<[string, string], string>("Library.MoveFolder", (path: string, parent: string) => [path, parent]),
   /** MoveKind moves a kind up (-1) or down (+1). */
   moveKind: bind<[string, number], void>("Library.MoveKind", (id: string, by: number) => [id, by]),
   /** MoveToFolder puts recordings in a folder, or in none (""). */
   moveToFolder: bind<[string[], string], void>("Library.MoveToFolder", (ids: string[], folder: string) => [ids, folder]),
+  /** NewFolder makes a folder, inside parent when given, and returns its path. */
+  newFolder: bind<[string, string], string>("Library.NewFolder", (parent: string, name: string) => [parent, name]),
   /**
    * OpenFolder shows one of the folders the settings name (the inbox, a folder
    * imported from, the Markdown folder) in Finder.
@@ -990,6 +1012,11 @@ export const Library = {
   /** Providers are the services the settings offer. */
   providers: bind<[], Provider[]>("Library.Providers", () => []),
   /**
+   * ReachOf says where what a service gets goes, with the address and model
+   * in the form.
+   */
+  reachOf: bind<[string, string, string], Reach>("Library.ReachOf", (provider: string, baseURL: string, model: string) => [provider, baseURL, model]),
+  /**
    * RecordAccess says whether the app may record a microphone and the sound
    * of other apps.
    */
@@ -1000,7 +1027,7 @@ export const Library = {
   recording: bind<[string], Detail>("Library.Recording", (id: string) => [id]),
   /**
    * Recordings lists the library, newest first, optionally of one kind, with
-   * one person, with one tag or in one folder.
+   * one person, with one tag or in one folder (and the ones inside it).
    */
   recordings: bind<[string, string, string, string], Brief[]>("Library.Recordings", (kind: string, person: string, tag: string, folder: string) => [kind, person, tag, folder]),
   /**
@@ -1024,8 +1051,8 @@ export const Library = {
   removeSample: bind<[string], number>("Library.RemoveSample", (id: string) => [id]),
   /** Rename gives a recording its own title, which later notes keep. */
   rename: bind<[string, string], void>("Library.Rename", (id: string, title: string) => [id, title]),
-  /** RenameFolder renames a folder and returns its name as kept. */
-  renameFolder: bind<[string, string], string>("Library.RenameFolder", (old: string, name: string) => [old, name]),
+  /** RenameFolder gives a folder another name and returns its path. */
+  renameFolder: bind<[string, string], string>("Library.RenameFolder", (path: string, name: string) => [path, name]),
   /**
    * RenamePerson renames someone in every recording, note and to-do; a name
    * someone else has merges the two.
@@ -1041,8 +1068,8 @@ export const Library = {
   reprocess: bind<[string, string], void>("Library.Reprocess", (id: string, from: string) => [id, from]),
   /** ResetAgentKey replaces the key; agents connected with the old one are out. */
   resetAgentKey: bind<[], AgentNetwork>("Library.ResetAgentKey", () => []),
-  /** RestoreFolder brings a deleted folder back with its recordings. */
-  restoreFolder: bind<[string, string[]], void>("Library.RestoreFolder", (name: string, ids: string[]) => [name, ids]),
+  /** RestoreFolder brings a deleted folder back with what was in it. */
+  restoreFolder: bind<[FolderGone], void>("Library.RestoreFolder", (gone: FolderGone) => [gone]),
   /** RestoreVocab puts back a deleted word. */
   restoreVocab: bind<[VocabEntry], void>("Library.RestoreVocab", (v: VocabEntry) => [v]),
   /** RestoreVoice puts back a deleted voiceprint. */
@@ -1086,6 +1113,11 @@ export const Library = {
   setKind: bind<[string, string], void>("Library.SetKind", (id: string, kind: string) => [id, kind]),
   /** SetKindLook gives a kind another icon or color. */
   setKindLook: bind<[string, string, string], void>("Library.SetKindLook", (id: string, icon: string, color: string) => [id, icon, color]),
+  /**
+   * SetLanguage has the app shown in one of its languages, or, with "", in the
+   * system's. The page loads again.
+   */
+  setLanguage: bind<[string], void>("Library.SetLanguage", (lang: string) => [lang]),
   /** SetOpenAtLogin starts the app when the user logs in, so the queue keeps running. */
   setOpenAtLogin: bind<[boolean], void>("Library.SetOpenAtLogin", (on: boolean) => [on]),
   /** SetTagColor gives a tag another color. */

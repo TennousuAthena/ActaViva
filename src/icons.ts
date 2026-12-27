@@ -30,6 +30,7 @@ import FaceSmile from "reicon-preact/icons/FaceSmile";
 import Folder from "reicon-preact/icons/Folder";
 import FolderAdd from "reicon-preact/icons/FolderAdd";
 import FolderMinus from "reicon-preact/icons/FolderMinus";
+import FolderMove from "reicon-preact/icons/FolderMove";
 import Forward15Seconds from "reicon-preact/icons/Forward15Seconds";
 import Gallery from "reicon-preact/icons/Gallery";
 import InboxIn from "reicon-preact/icons/InboxIn";
@@ -45,7 +46,6 @@ import Pause from "reicon-preact/icons/Pause";
 import PenSparkle from "reicon-preact/icons/PenSparkle";
 import Play from "reicon-preact/icons/Play";
 import Plug from "reicon-preact/icons/Plug";
-import Radar from "reicon-preact/icons/Radar";
 import Record from "reicon-preact/icons/Record";
 import Restart from "reicon-preact/icons/Restart";
 import Scan from "reicon-preact/icons/Scan";
@@ -77,11 +77,11 @@ export const I = {
   person: Users, merge: Users, newVoice: UserAdd, yes: UserCheck, no: UserX, scan: Scan, target: Target,
   face: FaceSmile, photo: Gallery, color: Palette2, shuffle: Shuffle, words: BookOpen,
   paste: ClipboardImport, undo: Undo, tag: Tag, kinds: Category, models: Cpu, asr: Subtitles, local: Laptop, cloud: Cloud,
-  key: Key, external: ArrowUpRight, radar: Radar, user: User, builtin: Box, download: Download,
+  key: Key, external: ArrowUpRight, user: User, builtin: Box, download: Download,
   search: Search, more: More, back: ChevronLeft, sub: ChevronRight, down: ChevronDown, up: ChevronUp,
   play: Play, pause: Pause, back15: Backward15Seconds, ahead15: Forward15Seconds,
   record: Record, stop: Stop, speaker: VolumeHigh,
-  add: Add, rename: Edit2, redo: Restart, export: Upload, folder: Folder, newFolder: FolderAdd, unfile: FolderMinus, inbox: InboxIn, split: Scissors, agent: Plug,
+  add: Add, rename: Edit2, redo: Restart, export: Upload, folder: Folder, newFolder: FolderAdd, unfile: FolderMinus, moveInto: FolderMove, inbox: InboxIn, split: Scissors, agent: Plug,
   copy: Copy, trash: Trash2, close: X, send: ArrowUp, ai: Sparkles, note: DocumentText,
   sprout: Bulb, critique: MessageText2, interrogate: MessageQuestion, polish: PenSparkle,
   open: Record, done: CheckCircle, check: Check, alert: AlertCircle, loader: Loader,

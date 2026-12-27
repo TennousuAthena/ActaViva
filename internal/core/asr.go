@@ -302,7 +302,7 @@ func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens 
 	return best, nil
 }
 
-// request posts a chunk, three tries in all.
+// request posts a chunk, three tries in all, or one for a test.
 func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (string, error) {
 	fields := [][2]string{{"model", j.model}}
 	if j.api {
@@ -317,7 +317,7 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (stri
 		}
 	}
 	var last error
-	for attempt := 1; attempt <= 3; attempt++ {
+	for attempt := 1; attempt <= tries(ctx); attempt++ {
 		text, err := j.post(ctx, fields, audio)
 		if err == nil {
 			return text, nil
@@ -326,7 +326,7 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (stri
 			return "", ctx.Err()
 		}
 		last = err
-		if attempt < 3 {
+		if attempt < tries(ctx) {
 			sleepCtx(ctx, time.Duration(attempt)*asrRetryWait)
 			if ctx.Err() != nil {
 				return "", ctx.Err()
@@ -405,11 +405,11 @@ func estimateMaxTokens(seconds float64) int {
 }
 
 var langAliases = map[string]string{
-	"zh": "Chinese", "cn": "Chinese", "chinese": "Chinese", "中文": "Chinese",
-	"粤语": "Cantonese", "cantonese": "Cantonese",
+	"zh": "Chinese", "cn": "Chinese", "chinese": "Chinese", "中文": "Chinese", // i18n:off
+	"粤语": "Cantonese", "cantonese": "Cantonese", // i18n:off
 	"en": "English", "english": "English",
-	"ja": "Japanese", "japanese": "Japanese", "日语": "Japanese",
-	"ko": "Korean", "korean": "Korean", "韩语": "Korean",
+	"ja": "Japanese", "japanese": "Japanese", "日语": "Japanese", // i18n:off
+	"ko": "Korean", "korean": "Korean", "韩语": "Korean", // i18n:off
 	"de": "German", "german": "German",
 	"es": "Spanish", "spanish": "Spanish",
 	"fr": "French", "french": "French",
@@ -429,7 +429,7 @@ func normalizeLanguage(v string) string {
 	key := pyTrim(v)
 	low := strings.ToLower(key)
 	switch low {
-	case "", "auto", "自动", "auto-detect", "autodetect":
+	case "", "auto", "自动", "auto-detect", "autodetect": // i18n:off
 		return ""
 	}
 	if name, ok := langAliases[low]; ok {
@@ -882,7 +882,7 @@ func isFiller(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if !strings.ContainsRune("嗯啊哦呃唉诶额呀吧呢嘛哈噢喔、，。.?!？！…", r) && !isPySpace(r) {
+		if !strings.ContainsRune("嗯啊哦呃唉诶额呀吧呢嘛哈噢喔、，。.?!？！…", r) && !isPySpace(r) { // i18n:off
 			return false
 		}
 	}
@@ -991,7 +991,7 @@ func transcriptMarkdown(t Transcript) string {
 		"",
 	}
 	if len(t.Segments) == 0 {
-		lines = append(lines, "（未检测到语音 / no speech detected）", "")
+		lines = append(lines, "（未检测到语音 / no speech detected）", "") // i18n:off
 	}
 	for _, s := range t.Segments {
 		lines = append(lines, "**["+asrClock(s.Start)+"]** "+s.Text, "")

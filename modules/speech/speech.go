@@ -1,5 +1,5 @@
 // Package speech runs speech-swift (github.com/soniqo/speech-swift,
-// Apache-2.0) in the app's process for 记得: who speaks when (pyannote
+// Apache-2.0) in the app's process for ActaViva: who speaks when (pyannote
 // Community-1 on Core ML), speaker embeddings for voiceprints (WeSpeaker,
 // ReDimNet2 and CAM++ on Core ML) and transcription (Qwen3-ASR on MLX), what
 // the app ran the speech CLI and a separate ASR server for. It calls the
