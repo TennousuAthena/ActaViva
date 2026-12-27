@@ -14,14 +14,17 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -295,6 +298,9 @@ func ensureOMLX(ctx context.Context) error {
 	if OMLXUp() {
 		return nil
 	}
+	if runtime.GOOS != "darwin" {
+		return i18n.Error("oMLX 未运行，请在设置的模型页面选择可用的转写服务")
+	}
 	omlxMu.Lock()
 	reopen := time.Since(lastOMLXOpen) > 10*time.Minute
 	if reopen {
@@ -302,12 +308,15 @@ func ensureOMLX(ctx context.Context) error {
 	}
 	omlxMu.Unlock()
 	if reopen {
-		_ = exec.Command("open", "-g", "-a", "oMLX").Run()
-		logf("oMLX is not answering: reopened the app")
-		for i := 0; i < 20; i++ {
-			sleepCtx(ctx, 3*time.Second)
-			if OMLXUp() {
-				return nil
+		if err := exec.CommandContext(ctx, "open", "-g", "-a", "oMLX").Run(); err != nil {
+			logf("oMLX: open failed: %v", err)
+		} else {
+			logf("oMLX is not answering: reopened the app")
+			for i := 0; i < 20 && ctx.Err() == nil; i++ {
+				sleepCtx(ctx, 3*time.Second)
+				if OMLXUp() {
+					return nil
+				}
 			}
 		}
 	}
@@ -365,8 +374,7 @@ func asrReason(msg string) string {
 	return msg
 }
 
-// TestASR transcribes a short spoken clip with the given settings: the whole
-// way a recording goes, so a pass means recordings will go through too.
+// TestASR sends a short clip through the same transcription path as a recording.
 func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 	tmp, err := os.MkdirTemp("", "actaviva-asr-")
 	if err != nil {
@@ -377,8 +385,10 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 	say := func(args ...string) error {
 		return exec.CommandContext(ctx, "say", append([]string{"-o", wav, "--data-format=LEI16@16000"}, args...)...).Run()
 	}
-	if say("-v", "Tingting", "你好，这是一段转写测试。") != nil && say("Hello, this is a transcription test.") != nil { // i18n:off
-		return 0, "", i18n.Error("无法生成测试录音")
+	if runtime.GOOS != "darwin" || say("-v", "Tingting", "你好，这是一段转写测试。") != nil && say("Hello, this is a transcription test.") != nil { // i18n:off
+		if err := os.WriteFile(wav, asrCheckWAV(), 0o600); err != nil {
+			return 0, "", err
+		}
 	}
 	start := time.Now()
 	if a.Provider == "builtin" {
@@ -398,12 +408,25 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 	return time.Since(start).Seconds(), strings.TrimSpace(string(text)), nil
 }
 
+func asrCheckWAV() []byte {
+	const rate = 16000
+	pcm := make([]byte, 2*rate)
+	for i := range rate {
+		sample := int16(1600 * math.Sin(2*math.Pi*440*float64(i)/rate))
+		binary.LittleEndian.PutUint16(pcm[2*i:], uint16(sample))
+	}
+	return wavBytes(pcm, rate, 0, 0)
+}
+
 func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
 	if rec.Stages["transcribe"] == "imported" {
 		return "imported", nil
 	}
 	a := LoadSettings().ASR
-	if a.Provider == "omlx" {
+	if a.Provider == "" {
+		return "", i18n.Error("请在设置的模型页面选择转写服务")
+	}
+	if a.Provider == "omlx" && ASRLocal(a) {
 		if err := ensureOMLX(ctx); err != nil {
 			return "", err
 		}
@@ -1028,7 +1051,9 @@ func Requeue(id, from string) error {
 	if rec == nil {
 		return i18n.Error("录音不存在")
 	}
-	if mediaStage[from] && rec.Stages[from] == "imported" {
+	retranscribe := from == "transcribe" && rec.Stages[from] == "imported"
+	if mediaStage[from] && rec.Stages[from] == "imported" &&
+		(!retranscribe || !isFile(rec.SourcePath) && !isFile(filepath.Join(RecDir(id), "audio.m4a"))) {
 		return i18n.Error("导入的原文没有音频，无法转写")
 	}
 	keep := true
@@ -1036,7 +1061,7 @@ func Requeue(id, from string) error {
 		if s == from {
 			keep = false
 		}
-		if !keep && rec.Stages[s] != "imported" {
+		if !keep && (retranscribe || rec.Stages[s] != "imported") {
 			delete(rec.Stages, s)
 		}
 	}

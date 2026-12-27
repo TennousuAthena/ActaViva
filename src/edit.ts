@@ -8,7 +8,7 @@ import { Library, type Detail, type DetailLine } from "./mygo";
 import { Avatar } from "./avatar";
 import { I, Icon } from "./icons";
 import { Menu, type MenuItem } from "./menu";
-import { confirmBox, fail, minutes, Modal, toast, usePeople, value } from "./ui";
+import { confirmBox, fail, minutes, Modal, onMac, toast, usePeople, value } from "./ui";
 import { tr, UNNAMED } from "./i18n";
 
 /** Who says a part: a voice of the recording, or someone by name. */
@@ -253,7 +253,7 @@ export function ParagraphEditor({ rec, at, voices, close, reload, play, ask }: {
         <${Icon} of=${busy === "voice" ? I.loader : I.voices} spin=${busy === "voice"} />${tr("按声音拆分")}</button>`}
       <span class="grow"></span>
       <button class="btn sm quiet" title=${tr("取消（esc）")} onClick=${cancel}>${tr("取消")}</button>
-      <button class="btn sm primary" title=${tr("保存（⌘回车）")} disabled=${busy === "save" || busy === "voice"} onClick=${save}>${tr("保存")}</button>
+      <button class="btn sm primary" title=${onMac ? tr("保存（⌘回车）") : tr("保存（Ctrl+回车）")} disabled=${busy === "save" || busy === "voice"} onClick=${save}>${tr("保存")}</button>
     </div>
     ${menu && open && html`<${Menu} anchor=${menu.el} align="start" onClose=${() => setMenu(null)}
       items=${whoItems(rec, people, open, (w) => setWho(open.key, w), () => setNaming(open.key), parts)} />`}

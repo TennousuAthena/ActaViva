@@ -280,17 +280,29 @@ func Markdown(id string, transcript bool) string {
 
 func exportIndexPath() string { return filepath.Join(Home, "export-index.json") }
 
+// PrepareExportFolder creates the export directory or reports why it cannot be used.
+func PrepareExportFolder(folder string) (string, error) {
+	if strings.HasPrefix(folder, "~/") {
+		home, _ := os.UserHomeDir()
+		folder = filepath.Join(home, folder[2:])
+	}
+	if isFile(folder) {
+		return "", i18n.Error("导出路径不是文件夹")
+	}
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return "", err
+	}
+	return folder, nil
+}
+
 // WriteFolder saves a recording's Markdown into the export folder, if one is set.
 func WriteFolder(id string) (string, error) {
 	folder := strings.TrimSpace(LoadSettings().Export.Folder)
 	if folder == "" {
 		return "", nil
 	}
-	if strings.HasPrefix(folder, "~/") {
-		home, _ := os.UserHomeDir()
-		folder = filepath.Join(home, folder[2:])
-	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	folder, err := PrepareExportFolder(folder)
+	if err != nil {
 		return "", err
 	}
 	index := map[string]string{}

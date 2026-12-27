@@ -578,6 +578,29 @@ func TestTranscribeFileAPI(t *testing.T) {
 	}
 }
 
+func TestASRWithService(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, reply string
+		status            int
+	}{
+		{"text", `{"text":"works"}`, "works", http.StatusOK},
+		{"no speech", `{"text":""}`, "", http.StatusOK},
+		{"rejected", `{"error":"invalid key"}`, "", http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeASR{answer: func(int, asrRequest) (int, string) { return tc.status, tc.body }}
+			a := ASRSettings{Provider: "custom", BaseURL: f.start(t) + "/v1", Model: "test"}
+			_, got, err := TestASR(context.Background(), a)
+			if got != tc.reply || (err == nil) != (tc.status == http.StatusOK) {
+				t.Fatalf("got %q, %v", got, err)
+			}
+			if f.failure != nil || len(f.requests) == 0 {
+				t.Fatalf("ASR was not sent audio: %v", f.failure)
+			}
+		})
+	}
+}
+
 // A chunk that fails its three tries is left out and listed; the rest go on.
 func TestTranscribeFileChunkFails(t *testing.T) {
 	asrTestSetup(t, "k")

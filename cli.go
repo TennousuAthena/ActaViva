@@ -271,6 +271,13 @@ func runCLI(args []string) (bool, int) {
 			case <-time.After(3 * time.Second):
 			}
 		}
+		if failed := core.AllRecs("WHERE status='failed' ORDER BY created_at"); len(failed) > 0 {
+			fmt.Fprintln(os.Stderr, tr("\n处理失败："))
+			for _, r := range failed {
+				fmt.Fprintf(os.Stderr, "%s  %s: %s\n", r.ID, r.Title, r.Error)
+			}
+			return true, 1
+		}
 		fmt.Println(tr("\n队列已处理完毕"))
 	}
 	return true, 0

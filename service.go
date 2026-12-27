@@ -152,7 +152,7 @@ func (Library) Status() Status {
 		LLM: LLMStatus{Configured: core.RouteFor("").Ready(), Model: core.LLMLabel(s.LLM), Backend: s.LLM.Backend,
 			Provider: core.LLMProvider(s.LLM)},
 		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),
-			Up: s.ASR.Provider != "omlx" || omlxCache.up},
+			Up: s.ASR.Provider != "" && (s.ASR.Provider != "omlx" || omlxCache.up)},
 		Kinds: kinds, KindList: core.KindList(), Stages: stageNames(), Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
 	if row != nil {
 		st.Total, st.Failed, st.Seconds = int(row.I("total")), int(row.I("failed")), row.F("seconds")
@@ -719,12 +719,19 @@ func (Library) ExportAll(folder string) (int, error) {
 	if folder == "" {
 		return 0, i18n.Error("请先选择导出文件夹")
 	}
+	if _, err := core.PrepareExportFolder(folder); err != nil {
+		return 0, err
+	}
 	if _, err := core.UpdateSettings(func(s *core.Settings) { s.Export.Folder = folder }); err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, r := range core.AllRecs("WHERE status='ready'") {
-		if p, err := core.WriteFolder(r.ID); err == nil && p != "" {
+		p, err := core.WriteFolder(r.ID)
+		if err != nil {
+			return n, err
+		}
+		if p != "" {
 			n++
 		}
 	}

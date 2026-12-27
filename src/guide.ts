@@ -143,7 +143,7 @@ function SetupASR() {
     const iv = setInterval(() => Library.settings().then(setS).catch(() => {}), 2000);
     return () => { off(); clearInterval(iv); };
   }, []);
-  if (!s || !engine) return html`<b>${tr("选择转写服务")}</b>`;
+  if (!s?.asr.provider || !engine) return html`<b>${tr("选择转写服务")}</b>`;
   if (s.asr.provider !== "builtin") return html`<b>${s.asr.provider === "omlx" ? tr("将使用本机的 oMLX 转写") : tr("转写服务已设置")}</b>`;
   if (!engine.available) return html`<b>${tr("选择转写服务")}</b>`;
   const m = engine.models.find((x) => x.name === (s.asr.model || engine.default)) || engine.models[0];

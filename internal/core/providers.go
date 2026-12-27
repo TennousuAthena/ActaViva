@@ -639,17 +639,13 @@ func ASRModel(a ASRSettings) string {
 
 // ASRLocal tells whether transcribing keeps the audio on this Mac.
 func ASRLocal(a ASRSettings) bool {
-	p := ProviderOf(a.Provider)
-	if a.Provider == "" {
-		p = ProviderOf("omlx")
-	}
-	return ReachOf(p, a.BaseURL, a.Model).Where == "here"
+	return a.Provider != "" && ReachOf(ProviderOf(a.Provider), a.BaseURL, a.Model).Where == "here"
 }
 
 // ASRName names the transcription service for the page.
 func ASRName(a ASRSettings) string {
 	if a.Provider == "" {
-		return "oMLX"
+		return ""
 	}
 	return tr(ProviderOf(a.Provider).Name)
 }

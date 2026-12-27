@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,8 @@ var (
 	appMenu    *mygo.Menu
 	mainWindow *mygo.Window
 	windowMu   sync.Mutex
+	pendingNav string
+	pageReady  bool
 	mediaBase  string
 	processing bool
 )
@@ -187,6 +190,7 @@ func openMainWindow() *mygo.Window {
 	mainWindow.OnClosed(func() {
 		windowMu.Lock()
 		mainWindow = nil
+		pageReady = false
 		windowMu.Unlock()
 	})
 	mainWindow.Page().OnContextMenu(nativeMenu)
@@ -216,7 +220,24 @@ func nativeMenu(e *mygo.ContextMenuEvent) {
 
 func navigate(route string) {
 	win := openMainWindow()
+	windowMu.Lock()
+	if !pageReady || mainWindow != win {
+		pendingNav = route
+		windowMu.Unlock()
+		return
+	}
+	windowMu.Unlock()
 	_ = Navigate.Emit(win, route)
+}
+
+// TakeNavigation returns the route waiting for the page to subscribe.
+func (Library) TakeNavigation() string {
+	windowMu.Lock()
+	defer windowMu.Unlock()
+	pageReady = true
+	route := pendingNav
+	pendingNav = ""
+	return route
 }
 
 // openDeepLink opens actaviva://r/<id>?t=<seconds>, and jide:// the same:
@@ -275,6 +296,12 @@ func notifyReady(rec *core.Recording) {
 // MARK: - Menus
 
 func buildMenu() *mygo.Menu {
+	inboxLabel, libraryLabel := tr("打开收件箱"), tr("打开录音库")
+	if runtime.GOOS == "darwin" {
+		inboxLabel, libraryLabel = tr("在访达中显示收件箱"), tr("在访达中显示录音库")
+	} else if runtime.GOOS == "windows" {
+		inboxLabel, libraryLabel = tr("在文件资源管理器中显示收件箱"), tr("在文件资源管理器中显示录音库")
+	}
 	go_ := func(route string) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) { navigate(route) }
 	}
@@ -291,7 +318,7 @@ func buildMenu() *mygo.Menu {
 			{Role: mygo.RoleQuit, Label: tr("退出 ActaViva")},
 		}},
 		{Label: tr("文件"), Submenu: []*mygo.MenuItem{
-			{ID: "record", Label: tr("开始录音"), Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) { toggleRecording() }},
+			{ID: "record", Label: tr("开始录音"), Accelerator: "CmdOrCtrl+R", Disabled: runtime.GOOS != "darwin", Click: func(*mygo.MenuItem, *mygo.Window) { toggleRecording() }},
 			{Label: tr("导入录音…"), Accelerator: "CmdOrCtrl+O", Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 				go func() {
 					paths, err := chooseMedia(w)
@@ -305,8 +332,8 @@ func buildMenu() *mygo.Menu {
 					navigate("#/")
 				}()
 			}},
-			{Label: tr("在访达中显示收件箱"), Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.InboxDir()) }},
-			{Label: tr("在访达中显示录音库"), Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.Home) }},
+			{Label: inboxLabel, Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.InboxDir()) }},
+			{Label: libraryLabel, Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(core.Home) }},
 			mygo.Separator(),
 			{Role: mygo.RoleClose, Label: tr("关闭窗口")},
 		}},
@@ -329,6 +356,9 @@ func buildMenu() *mygo.Menu {
 // extendPath lets an app opened from Finder find ffmpeg, claude and the rest,
 // which live outside the short PATH macOS gives it.
 func extendPath() {
+	if runtime.GOOS == "windows" {
+		return
+	}
 	home, _ := os.UserHomeDir()
 	dirs := []string{filepath.Join(home, ".local/bin"), "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"}
 	have := map[string]bool{}

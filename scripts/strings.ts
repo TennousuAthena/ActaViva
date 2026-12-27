@@ -27,7 +27,7 @@ function offLines(src: string): Set<number> {
 }
 
 function goTexts(file: string) {
-  const src = readFileSync(join(root, file), "utf8"), off = offLines(src);
+  const src = readFileSync(join(root, file), "utf8").replace(/\r\n/g, "\n"), off = offLines(src);
   const token = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])+'|"(?:\\.|[^"\\\n])*"|`[^`]*`/g;
   for (const m of src.matchAll(token)) {
     const s = m[0], line = src.slice(0, m.index).split("\n").length, said = src.slice(0, m.index).endsWith("tr(");
@@ -39,7 +39,7 @@ function goTexts(file: string) {
 
 const loose: string[] = []; // texts of the page nobody translates
 function pageTexts(file: string) {
-  const src = readFileSync(join(root, file), "utf8"), off = offLines(src);
+  const src = readFileSync(join(root, file), "utf8").replace(/\r\n/g, "\n"), off = offLines(src);
   const lines = [0];
   for (let i = 0; i < src.length; i++) if (src[i] === "\n") lines.push(i + 1);
   const at = (pos: number) => { let n = lines.findIndex(l => l > pos); if (n < 0) n = lines.length; return n; };

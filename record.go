@@ -104,7 +104,7 @@ type MicInfo struct {
 }
 
 var (
-	errNoRecorder = i18n.Error("此 Mac 不支持录音")
+	errNoRecorder = i18n.Error("此设备不支持录音")
 	errMicDenied  = i18n.Error("未获得麦克风权限")
 )
 
