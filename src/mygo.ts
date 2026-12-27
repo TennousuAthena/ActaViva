@@ -545,6 +545,7 @@ export interface PublicSettings {
   language: string;
   /** Shown is the language picked for the app itself, "" for the system's. */
   shown: string;
+  appearance: string;
   /**
    * LLMs are the AI services, the default first; LLMUses the ones that
    * notes, answers and insights have of their own, by use; LLMBackup
@@ -1162,6 +1163,8 @@ export const Library = {
    * which port.
    */
   setAgentNetwork: bind<[string, number], AgentNetwork>("Library.SetAgentNetwork", (mode: string, port: number) => [mode, port]),
+  /** SetAppearance changes the window and the page together, without reloading it. */
+  setAppearance: bind<[string], void>("Library.SetAppearance", (value: string) => [value]),
   /** SetAvatar keeps someone's avatar ("" for the default). */
   setAvatar: bind<[string, string], void>("Library.SetAvatar", (name: string, avatar: string) => [name, avatar]),
   /** SetKind says what kind of recording this is. */

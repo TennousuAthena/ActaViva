@@ -212,6 +212,9 @@ type Settings struct {
 	// Languages is set once the app has settled which language to show this
 	// library in: one from before it had others stays in Chinese.
 	Languages bool `json:"languages,omitempty"`
+	// Appearance is the user's choice, never the current system color scheme.
+	// An empty value or "system" follows the desktop.
+	Appearance string `json:"appearance,omitempty"`
 	// Agent is what agents may do through MCP: "" reads and manages, "read"
 	// only reads, "off" neither.
 	Agent string `json:"agent,omitempty"`

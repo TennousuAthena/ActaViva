@@ -144,6 +144,29 @@ func (Library) SetLanguage(lang string) error {
 	return nil
 }
 
+// Old libraries and unrecognized values follow the system.
+func appearanceSource(value string) mygo.ThemeSource {
+	switch source := mygo.ThemeSource(value); source {
+	case mygo.ThemeLight, mygo.ThemeDark:
+		return source
+	default:
+		return mygo.ThemeSystem
+	}
+}
+
+// SetAppearance changes the window and the page together, without reloading it.
+func (Library) SetAppearance(value string) error {
+	source := appearanceSource(value)
+	if string(source) != value {
+		return i18n.Error("不支持此外观")
+	}
+	if _, err := core.UpdateSettings(func(s *core.Settings) { s.Appearance = value }); err != nil {
+		return err
+	}
+	mygo.Theme.SetSource(source)
+	return nil
+}
+
 func tr(text string, a ...any) string { return i18n.T(text, a...) }
 
 // File associations and deep links are desktop launches. Everything else
@@ -179,8 +202,9 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
-	// DESIGN.md's colors are for the light appearance; keep it in dark mode too.
-	mygo.Theme.SetSource(mygo.ThemeLight)
+	if os.Getenv("MYGO_GENERATE") == "" {
+		mygo.Theme.SetSource(appearanceSource(core.LoadSettings().Appearance))
+	}
 	appMenu = buildMenu()
 	mygo.App.SetMenu(appMenu)
 	mygo.App.OnOpenURL(func(raw string) { mygo.App.WhenReady(func() { openDeepLink(raw) }) })

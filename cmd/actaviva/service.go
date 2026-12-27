@@ -606,7 +606,8 @@ type PublicSettings struct {
 	OwnerAliases []string `json:"owner_aliases"`
 	Language     string   `json:"language"`
 	// Shown is the language picked for the app itself, "" for the system's.
-	Shown string `json:"shown"`
+	Shown      string `json:"shown"`
+	Appearance string `json:"appearance"`
 	// LLMs are the AI services, the default first; LLMUses the ones that
 	// notes, answers and insights have of their own, by use; LLMBackup
 	// whether the next is asked when one can't answer.
@@ -658,7 +659,8 @@ func publicSettings() PublicSettings {
 			Reach: core.ReachOf(v.Service(), v.BaseURL, v.Model)})
 	}
 	return PublicSettings{OwnerName: s.OwnerName, OwnerAliases: s.OwnerAliases, Language: s.Language, Shown: pickedLanguage(),
-		LLMs: llms, LLMUses: s.LLMUses, LLMBackup: s.LLMBackup,
+		Appearance: string(mygo.Theme.Source()),
+		LLMs:       llms, LLMUses: s.LLMUses, LLMBackup: s.LLMBackup,
 		ASR: PublicASR{Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
 			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR),
 			Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model)},

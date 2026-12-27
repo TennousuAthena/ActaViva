@@ -62,6 +62,12 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
   const setAutofix = async (on: boolean) => {
     try { await Library.setVocabAutofix(on); setS({ ...s, vocab_autofix: on }); } catch (e) { fail(e); }
   };
+  const setAppearance = async (appearance: string) => {
+    try {
+      await Library.setAppearance(appearance);
+      setS((current) => current && { ...current, appearance });
+    } catch (e) { fail(e); load(); }
+  };
   const folderRow = (path: string, label: string, tip: string, remove?: () => void) => html`<div class="folder-row intent" key=${path}>
     <${Icon} of=${label ? I.inbox : I.folder} /><span class="grow" title=${tip}>${label && html`<b>${label}</b>`}<span class="path">${homeShort(path)}</span></span>
     <button class="btn sm quiet reveal" onClick=${() => Library.openFolder(path).catch(fail)}>${folderLabel()}</button>
@@ -76,6 +82,12 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
         <div class="form">
           <label class="lbl" for="app-lang">${tr("语言")}</label><select id="app-lang" class="input" value=${s.shown} onChange=${(e: Event) => Library.setLanguage(value(e)).catch(fail)}>
             <option value="">${tr("跟随系统")}</option>${LANGS.map(([v, n]) => html`<option value=${v} lang=${v}>${n}</option>`)}</select>
+          <label class="lbl" for="app-appearance">${tr("外观")}</label>
+          <select id="app-appearance" class="input" value=${s.appearance} onChange=${(e: Event) => setAppearance(value(e))}>
+            <option value="system">${tr("跟随系统")}</option>
+            <option value="light">${tr("浅色")}</option>
+            <option value="dark">${tr("深色")}</option>
+          </select>
           <label class="lbl" for="mac-login">${tr("登录时打开")}</label>
           <div><input id="mac-login" type="checkbox" class="toggle" checked=${s.open_at_login} title=${tr("登录后自动处理新录音")}
             onChange=${async (e: Event) => { const on = (e.target as HTMLInputElement).checked; try { await Library.setOpenAtLogin(on); setS({ ...s, open_at_login: on }); } catch (x) { fail(x); load(); } }} /></div>

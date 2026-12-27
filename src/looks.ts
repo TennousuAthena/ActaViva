@@ -41,23 +41,20 @@ export const KIND_ICONS: [string, IconComponent, string][] = [
 export const kindIconOf = (k: string) => KIND_ICONS.find(([id]) => id === k)?.[1] || Folder;
 const iconOf = kindIconOf;
 
-/** The soft colors: a pale ground and a deep ink of the same hue. */
-export const COLORS: Record<string, { bg: string; fg: string; label: string }> = {
-  blue: { bg: "#E3ECFA", fg: "#3B6FB6", label: tr("蓝") },
-  green: { bg: "#DDF0E6", fg: "#2F7D55", label: tr("绿") },
-  yellow: { bg: "#F6EDC9", fg: "#7A610F", label: tr("黄") },
-  orange: { bg: "#F8E4D3", fg: "#A9592A", label: tr("橙") },
-  purple: { bg: "#ECE2F6", fg: "#7450A8", label: tr("紫") },
-  pink: { bg: "#F6E0EA", fg: "#A6476F", label: tr("粉") },
-  teal: { bg: "#DAEFEF", fg: "#2B7A80", label: tr("青") },
-  red: { bg: "#F6DEDB", fg: "#AA463D", label: tr("红") },
-  gray: { bg: "#EBEBEB", fg: "#6A6A6A", label: tr("灰") },
+/** Only a known color name can be interpolated into the inline style. */
+const COLORS = {
+  blue: tr("蓝"), green: tr("绿"), yellow: tr("黄"), orange: tr("橙"), purple: tr("紫"),
+  pink: tr("粉"), teal: tr("青"), red: tr("红"), gray: tr("灰"),
 };
-const paint = (color: string) => { const c = COLORS[color] || COLORS.gray!; return `--k-bg:${c.bg};--k-fg:${c.fg}`; };
+const tint = (color: string) => Object.hasOwn(COLORS, color) ? color : "gray";
+const paint = (color: string) => {
+  const name = tint(color);
+  return `--k-bg:var(--${name}-bg);--k-fg:var(--${name}-fg)`;
+};
 
 export const kindOf = (id: string) => kindList().find((k) => k.id === id);
-/** The deep ink of a color, for an icon on the page's own ground. */
-export const kindInk = (color?: string) => (COLORS[color || "gray"] || COLORS.gray!).fg;
+/** An icon in its own color on the page background. */
+export const kindInk = (color?: string) => `var(--${tint(color || "gray")}-fg)`;
 
 /** A kind's icon on its color. */
 export function KindIcon({ id, icon, color, size = 24 }: { id?: string; icon?: string; color?: string; size?: number }) {
@@ -132,7 +129,7 @@ export function LookPop({ anchor, icon, color, close, pick }: {
       style=${at ? `left:${at.left}px;top:${at.top}px` : "visibility:hidden;left:0;top:0"}>
     ${icon !== undefined && html`<div class="look-icons">${KIND_ICONS.map(([k, C, label]) => html`<button class=${"look-icon" + (k === icon ? " on" : "")}
       style=${paint(k === icon ? color : "gray")} title=${label} aria-label=${label} onClick=${() => pick(k, color)}><${Icon} of=${C} /></button>`)}</div>`}
-    <div class="look-colors">${Object.entries(COLORS).map(([k, c]) => html`<button class=${"swatch" + (k === color ? " on" : "")}
-      style=${`background:${c.bg};--ring:${c.fg}`} title=${c.label} aria-label=${c.label} onClick=${() => pick(icon || "", k)}></button>`)}</div>
+    <div class="look-colors">${Object.entries(COLORS).map(([k, label]) => html`<button class=${"swatch" + (k === color ? " on" : "")}
+      style=${paint(k)} title=${label} aria-label=${label} onClick=${() => pick(icon || "", k)}></button>`)}</div>
   </div>`;
 }

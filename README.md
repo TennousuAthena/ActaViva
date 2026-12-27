@@ -32,6 +32,8 @@ Install FFmpeg to import media on Windows or Linux, or for formats macOS can't d
 
 ## First run and privacy
 
+ActaViva follows your system appearance by default. Choose Light or Dark in **Settings → General → Appearance** to keep one appearance.
+
 Open **Settings → Models** to choose where recordings and text go. The library stays on your computer.
 
 - **Transcription** runs locally on supported Macs using an available oMLX speech model or the built-in Qwen3-ASR model, which downloads on first use. A remote transcription service receives the audio.

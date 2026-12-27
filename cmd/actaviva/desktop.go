@@ -185,7 +185,7 @@ func openMainWindow() *mygo.Window {
 		URL:           "/",
 		TitleBarStyle: mygo.TitleBarHiddenInset,
 		// Solid neutrals only (DESIGN.md): the page paints the sidebar itself.
-		BackgroundColor: "#FFFFFF",
+		BackgroundColor: "light-dark(#FFFFFF, #181818)",
 	})
 	mainWindow.OnClosed(func() {
 		windowMu.Lock()
