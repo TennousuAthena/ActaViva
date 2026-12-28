@@ -1,14 +1,13 @@
 name: Build
 
-# Every push and pull request checks the code and builds the apps of every
-# platform, kept as the run's artifacts. MyGo needs no cgo, so an Ubuntu
-# runner builds the Windows apps as well as the Linux ones; the macOS app
-# needs a macOS runner, for its Swift modules (recording, sound files, the
-# speech engine) and its disk image.
+# Test both SQLite drivers and package the three desktop apps. Native
+# HarmonyOS packaging uses a separate DevEco environment (harmony/README.md).
 on:
   push:
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -36,6 +35,10 @@ jobs:
       - run: CGO_ENABLED=0 go test ./...
       - run: bun run typecheck
       - run: bun run strings
+      - name: Test the HarmonyOS backend with SQLite FTS5
+        run: bun run test:harmony
+      - name: Check versions, resources and documentation links
+        run: bun test ./scripts
 
   build:
     name: ${{ matrix.name }}
@@ -79,6 +82,13 @@ jobs:
       - name: Test recording and live audio mixing with synthetic samples
         if: runner.os == 'macOS'
         run: swift test --package-path modules/recorder/swift
+      - name: Identify a published stable release
+        if: github.event_name == 'release' && !github.event.release.prerelease
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          flags="$(bun scripts/version.ts release "$RELEASE_TAG")"
+          echo "MYGO_LDFLAGS=$flags" >> "$GITHUB_ENV"
       - name: Build
         env:
           MYGO_NATIVE_CACHE: ${{ runner.temp }}/native-builds

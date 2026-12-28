@@ -8,10 +8,13 @@
     "dev:ios": "mygo dev -platform ios",
     "dev:android": "mygo dev -platform android",
     "build": "mygo build",
+    "bump": "bun scripts/version.ts bump",
     "generate": "mygo generate",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "test:harmony": "go test -tags 'harmony sqlite_fts5 sqlite_omit_load_extension' ./cmd/harmony ./internal/core",
+    "check": "go vet ./... && CGO_ENABLED=0 go test ./... && bun run test:harmony && bun run typecheck && bun run strings && bun test ./scripts",
     "strings": "bun scripts/strings.ts",
     "licenses": "bun scripts/licenses.ts"
   },

@@ -6,6 +6,16 @@ node_modules/
 mygo_windows_*.syso
 .build/
 .swiftpm/
+*.log
+
+# DevEco Studio creates these if the HarmonyOS project is opened directly.
+/harmony/**/.hvigor/
+/harmony/**/.idea/
+/harmony/**/oh_modules/
+/harmony/**/build/
+/harmony/local.properties
+*.hap
+*.hsp
 
 # Kept on the machine that made them: the earlier Python version and its
 # data, screenshots of a real library, and reviews that quote one
@@ -27,11 +37,22 @@ __pycache__/
 *.pfx
 *.pem
 *.key
+*.cer
+*.csr
+*.p7b
+*.jks
+signing.json
+*.mobileprovision
 
 # Libraries and their copies
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
+/settings.json
+/recordings/
+/voiceprints/
+/backups/
 
 .DS_Store
 

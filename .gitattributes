@@ -6,3 +6,9 @@
 *.md   text eol=lf
 *.yml  text eol=lf
 *.yaml text eol=lf
+*.sh    text eol=lf
+*.ets   text eol=lf
+*.json5 text eol=lf
+*.swift text eol=lf
+*.wav   binary
+*.png   binary
