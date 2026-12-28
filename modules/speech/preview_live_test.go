@@ -35,6 +35,7 @@ func TestLivePreview(t *testing.T) {
 		}
 		audio := append(bytes.Clone(wav[data+8:]), make([]byte, 32000)...)
 		partial := false
+		samples, committed := 0, 0
 		var text string
 		for len(audio) > 0 {
 			n := min(3200, len(audio))
@@ -43,9 +44,14 @@ func TestLivePreview(t *testing.T) {
 				t.Fatal(err)
 			}
 			audio = audio[n:]
+			samples += n / 2
 			for _, c := range captions {
+				if c.StartSample < committed || c.EndSample <= c.StartSample || c.EndSample > samples {
+					t.Fatalf("caption range [%d,%d), committed %d, fed %d", c.StartSample, c.EndSample, committed, samples)
+				}
 				t.Logf("final=%v, text=%q", c.Final, c.Text)
 				if c.Final {
+					committed = c.EndSample
 					text += c.Text
 				} else if c.Text != "" {
 					partial = true

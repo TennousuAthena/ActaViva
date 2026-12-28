@@ -83,6 +83,8 @@ type Preview interface {
 type Caption struct {
 	Text  string
 	Final bool
+	// Half-open sample range in the 16 kHz stream, independent of decoding latency.
+	StartSample, EndSample int
 }
 
 // Hub is where models download from.

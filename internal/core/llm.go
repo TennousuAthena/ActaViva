@@ -109,6 +109,7 @@ func LLMLabel(s LLMSettings) string {
 // ChatOptions tune one call.
 type ChatOptions struct {
 	JSON      bool
+	Live      bool // prefer a quick answer for the live map only
 	MaxTokens int
 	Effort    string
 	Timeout   time.Duration
@@ -142,7 +143,7 @@ func chatWith(ctx context.Context, s LLMSettings, system, user string, o ChatOpt
 }
 
 // optional are request fields some services refuse; a 400 drops them.
-var optional = []string{"response_format", "reasoning_effort", "chat_template_kwargs"}
+var optional = []string{"response_format", "reasoning_effort", "chat_template_kwargs", "thinking"}
 
 // dropRefused removes the optional field a 400 names, or all of them when it
 // names none. It tells whether anything is left to try.
@@ -196,6 +197,10 @@ func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatO
 	}
 	if s.DisableThinking {
 		body["chat_template_kwargs"] = map[string]bool{"enable_thinking": false}
+	}
+	if o.Live && (s.Provider == "deepseek" || s.Provider == "magpie" && strings.Contains(strings.ToLower(s.Model), "deepseek")) {
+		body["thinking"] = map[string]string{"type": "disabled"}
+		delete(body, "reasoning_effort")
 	}
 	key := llmKey(s)
 	url := strings.TrimRight(s.BaseURL, "/") + "/chat/completions"

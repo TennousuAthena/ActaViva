@@ -27,6 +27,8 @@ type LiveMeta struct {
 	System     bool   `json:"system"`
 	// Folder is the library's folder it goes into.
 	Folder string `json:"folder,omitempty"`
+	// A user title belongs to the recording, never to its file path.
+	Title string `json:"title,omitempty"`
 	// Recording is the recording of the library made from the folder: once
 	// set, the folder is only left to remove.
 	Recording string `json:"recording,omitempty"`
@@ -75,6 +77,28 @@ func PendingLive(except string) []string {
 // 录音 12月25日 14:05.
 func LiveTitle(started time.Time) string {
 	return tr("录音 %d月%d日 %02d:%02d", started.Month(), started.Day(), started.Hour(), started.Minute())
+}
+
+// A crash between naming and stopping must not lose the name or the tracks.
+func NameLive(dir, title string) error {
+	path := filepath.Join(dir, "live.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var meta LiveMeta
+	if err = json.Unmarshal(raw, &meta); err != nil {
+		return err
+	}
+	meta.Title = title
+	raw, err = json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(path+".tmp", raw, 0600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
 
 // FinishLive makes a recording of the library from a live folder: its
@@ -127,13 +151,16 @@ func FinishLive(ctx context.Context, dir string, heard map[string]bool) (string,
 	if err := mixTracks(ctx, tracks, out); err != nil {
 		return "", err
 	}
-	id, err := AddMedia(out, "auto", "", true, 0)
+	id, err := AddMedia(out, "auto", meta.Title, true, 0)
 	if err != nil {
 		return "", err
 	}
 	meta.Recording = id
 	if raw, err := json.MarshalIndent(meta, "", "  "); err == nil {
 		_ = os.WriteFile(metaPath, raw, 0o644)
+	}
+	if meta.Title != "" {
+		title = meta.Title
 	}
 	if err := UpdateRec(id, F{"recorded_at": localISO(started), "title": title}); err != nil {
 		return id, err

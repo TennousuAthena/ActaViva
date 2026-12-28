@@ -42,7 +42,9 @@ final class LiveRecognizer: Preview, @unchecked Sendable {
         func emit(to stop: Int, final: Bool) async throws {
             guard let start, stop > start else { return }
             let text = try await decode(Array(audio[(start - base)..<(stop - base)]))
-            if final || !text.isEmpty { out.append(Caption(text: text, final: final)) }
+            if final || !text.isEmpty {
+                out.append(Caption(text: text, final: final, startSample: start, endSample: stop))
+            }
             lastPartial = stop
         }
         var committed = base
@@ -62,7 +64,7 @@ final class LiveRecognizer: Preview, @unchecked Sendable {
             if end - first >= Self.limit {
                 try await emit(to: end, final: true)
                 start = end
-            } else if end - lastPartial >= Self.rate * 3 / 2 {
+            } else if end - lastPartial >= (lastPartial - first < Self.rate ? Self.rate : Self.rate * 3 / 2) {
                 try await emit(to: end, final: false)
             }
         }
