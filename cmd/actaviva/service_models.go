@@ -30,10 +30,12 @@ type LLMInput struct {
 	Model           string `json:"model"`
 	ReasoningEffort string `json:"reasoning_effort"`
 	APIKey          string `json:"api_key"`
+	Consent         string `json:"consent"`
 }
 
 // ASRInput keeps a saved key only if the transcription address still matches.
 type ASRInput struct {
+	Consent  string `json:"consent"`
 	Provider string `json:"provider"`
 	BaseURL  string `json:"base_url"`
 	Model    string `json:"model"`
@@ -66,9 +68,8 @@ func remember(s *core.Settings) {
 	keep(s.ASR.Provider, s.ASR.BaseURL, s.ASR.APIKey)
 }
 
-// serviceOf is the service in the form, with the key it is used with.
-func serviceOf(s *core.Settings, in LLMInput) core.LLMService {
-	remember(s)
+// The notice and the saved service must use exactly the same destination.
+func destinationOf(in LLMInput) core.LLMService {
 	p := core.ProviderOf(in.Provider)
 	v := core.LLMService{ID: in.ID, Provider: p.ID, Name: strings.TrimSpace(in.Name), BaseURL: core.FixBase(in.BaseURL),
 		Model: strings.TrimSpace(in.Model), ReasoningEffort: in.ReasoningEffort}
@@ -78,6 +79,17 @@ func serviceOf(s *core.Settings, in LLMInput) core.LLMService {
 	if v.BaseURL == "" {
 		v.BaseURL = p.BaseURL
 	}
+	return v
+}
+
+func (Library) LLMNotice(provider, api, base, model string) core.ModelNotice {
+	return destinationOf(LLMInput{Provider: provider, API: api, BaseURL: base, Model: model}).Notice()
+}
+
+// serviceOf is the service in the form, with the key it is used with.
+func serviceOf(s *core.Settings, in LLMInput) core.LLMService {
+	remember(s)
+	v := destinationOf(in)
 	v.APIKey = strings.TrimSpace(in.APIKey)
 	if v.APIKey == "" || strings.HasPrefix(v.APIKey, "•") {
 		v.APIKey = s.KeyFor(v)
@@ -91,7 +103,7 @@ func applyASR(s *core.Settings, in ASRInput) {
 	if !p.ASR {
 		p = core.ProviderOf("omlx")
 	}
-	a := core.ASRSettings{Provider: p.ID, DisableSystem: s.ASR.DisableSystem}
+	a := core.ASRSettings{Provider: p.ID, DisableSystem: s.ASR.DisableSystem, Consent: in.Consent}
 	a.BaseURL = strings.TrimSpace(in.BaseURL)
 	if a.BaseURL == "" {
 		a.BaseURL = p.BaseURL
@@ -116,8 +128,12 @@ func applyASR(s *core.Settings, in ASRInput) {
 //
 // The first one writes the notes of what was transcribed without one.
 func (Library) SaveLLM(in LLMInput) (PublicSettings, error) {
+	if in.Consent == "" || in.Consent != destinationOf(in).Notice().Scope {
+		return PublicSettings{}, i18n.Error("请确认大模型的使用范围")
+	}
 	return changeLLMs(func(s *core.Settings) error {
 		v := serviceOf(s, in)
+		v.Consent = in.Consent
 		if v.ID == "" {
 			v.ID = core.NewServiceID()
 		}
@@ -175,12 +191,14 @@ var errNoService = i18n.Error("大模型服务不存在")
 func changeLLMs(fn func(*core.Settings) error) (PublicSettings, error) {
 	had := core.RouteFor(core.UseNotes).Ready()
 	var failed error
-	if _, err := core.UpdateSettings(func(s *core.Settings) { failed = fn(s) }); err != nil {
+	saved, err := core.UpdateSettings(func(s *core.Settings) { failed = fn(s) })
+	if err != nil {
 		return PublicSettings{}, err
 	}
 	if failed != nil {
 		return PublicSettings{}, failed
 	}
+	liveSummaryChanged(saved.LiveSummary().Selection)
 	if !had && core.RouteFor(core.UseNotes).Ready() {
 		core.WriteMissingNotes()
 	}
@@ -189,7 +207,14 @@ func changeLLMs(fn func(*core.Settings) error) (PublicSettings, error) {
 
 // SaveASR saves which service transcribes. Where the app has no speech
 // engine, the built-in transcription can't be chosen.
-func (Library) SaveASR(in ASRInput) (PublicSettings, error) {
+func (l Library) SaveASR(in ASRInput) (PublicSettings, error) {
+	n := l.ASRNotice(in.Provider, in.BaseURL, in.Model)
+	if n.Reach.Where == "invalid" {
+		return PublicSettings{}, i18n.Error("地址无效")
+	}
+	if in.Consent != n.Scope {
+		return PublicSettings{}, i18n.Error("请确认录音的发送范围")
+	}
 	if in.Provider == "builtin" && engine == nil && core.LoadSettings().ASR.Provider != "builtin" {
 		return PublicSettings{}, errNoEngine
 	}
@@ -347,7 +372,7 @@ func (Library) ListModels(ctx context.Context, provider, baseURL, key string) Mo
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	list, err := core.ListModels(cctx, core.ProviderOf(provider), strings.TrimSpace(baseURL), key)
+	list, err := core.ListASRModels(cctx, core.ProviderOf(provider), strings.TrimSpace(baseURL), key)
 	out := ModelsResult{ModelList: list}
 	if err != nil {
 		out.Error = err.Error()
@@ -370,10 +395,9 @@ func (Library) LLMModels(ctx context.Context, in LLMInput) ModelsResult {
 	return out
 }
 
-// ReachOf says where what a service gets goes, with the address and model
-// in the form.
-func (Library) ReachOf(provider, baseURL, model string) core.Reach {
-	return core.ReachOf(core.ProviderOf(provider), core.FixBase(baseURL), model)
+// ASRNotice previews the exact destination used by SaveASR.
+func (Library) ASRNotice(provider, baseURL, model string) core.ModelNotice {
+	return (core.ASRSettings{Provider: provider, BaseURL: baseURL, Model: model}).Notice()
 }
 
 // GuessKey names the services a pasted key may belong to.

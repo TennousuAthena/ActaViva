@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { events, Library, type Found, type PublicSettings, type SpeechModels } from "./mygo";
 import { I, Icon } from "./icons";
 import { fail, listed, nav, pct, store } from "./ui";
+import { builtinModelLabel, Signal, reachTone } from "./service";
 import { tr } from "./i18n";
 
 type Step = {
@@ -26,7 +27,7 @@ const STEPS: Step[] = [
   { at: () => "#/", target: "[data-rec='$']", text: tr("从示例录音开始"), next: tr("打开"), sample: true },
   { at: (s) => "#/r/" + s, target: ".topic-h .t", text: tr("点按时间，播放原话"), sample: true },
   { at: (s) => "#/r/" + s, target: ".whos .who:nth-child(2)", text: tr("点按名字，为说话人命名"), sample: true },
-  { at: (s) => "#/r/" + s, target: ".navs .nav:nth-child(3)", text: tr("会议中的承诺汇总在「待办」"), sample: true },
+  { at: (s) => "#/r/" + s, target: ".navs [data-page='todos']", text: tr("会议中的承诺汇总在「待办」"), sample: true },
   { at: () => "#/", target: ".rec-btn", text: tr("开会时在此录音") },
   { at: () => "#/settings?tab=models", target: "#set-asr", text: "", setup: "asr" },
   { at: () => "#/settings?tab=models", target: "#set-llm", text: "", setup: "llm", next: tr("完成") },
@@ -144,36 +145,41 @@ function SetupASR() {
     return () => { off(); clearInterval(iv); };
   }, []);
   if (!s?.asr.provider || !engine) return html`<b>${tr("选择转写服务")}</b>`;
-  if (s.asr.provider !== "builtin") return html`<b>${s.asr.provider === "omlx" && s.asr.local ? tr("将使用本机的 oMLX 转写") : tr("转写服务已设置")}</b>`;
+  if (s.asr.reach.where === "invalid") return html`<${Signal} tone="error" text=${tr("地址无效")} />`;
+  if (s.asr.provider !== "builtin") return html`<${Signal} tone=${reachTone(s.asr.reach)} text=${s.asr.provider === "omlx" && reachTone(s.asr.reach) === "good" ? tr("将使用本机的 oMLX 转写") : tr("转写服务已设置")} />`;
   if (!engine.available) return html`<b>${tr("选择转写服务")}</b>`;
-  const m = engine.models.find((x) => x.name === (s.asr.model || engine.default)) || engine.models[0];
-  if (!m || m.present) return html`<b>${tr("内置转写已就绪")}</b>`;
+  const m = engine.models.find(x => x.id === s.asr.model || x.name.toLowerCase() === (s.asr.model || engine.default).toLowerCase());
+  if (!m || m.present) return html`<${Signal} tone="good" text=${tr("内置转写已就绪")} />${m && html`<div class="dim trim" title=${m.id}>${builtinModelLabel(m.id)}</div>`}`;
   const d = m.download;
-  return html`<b>${tr("内置转写需要下载模型")}</b>
+  return html`<b>${tr("内置转写需要下载模型")}</b><div class="dim">${builtinModelLabel(m.id)}</div>
     ${d.state === "downloading" ? html`<div class="mark-load"><span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span><span class="dim">${d.fraction > 0 ? `${pct(d.fraction)}%` : tr("连接中")}</span></div>`
-      : html`<button class="btn sm mark-do" onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}>
-          <${Icon} of=${I.download} />${d.state === "failed" ? tr("下载失败，重试") : tr`下载 · ${Math.round(m.size / 1e6)} MB`}</button>`}`;
+      : html`<button class="btn sm mark-do" data-tone=${d.state === "failed" ? "error" : undefined} onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}>
+          <${Icon} of=${d.state === "failed" ? I.error : I.download} />${d.state === "failed" ? tr("下载失败，重试") : tr`下载 · ${Math.round(m.size / 1e6)} MB`}</button>`}`;
 }
 
 /** The AI service, naming one that already runs here. */
 function SetupLLM() {
   const [found, setFound] = useState<Found[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
-  const [done, setDone] = useState(false);
+  const [configured, setConfigured] = useState<"none" | "review" | "local" | "remote">("none");
   useEffect(() => {
     Library.providers().then((ps) => setNames(Object.fromEntries(ps.filter((p) => p.chat).map((p) => [p.id, p.name])))).catch(() => {});
     Library.detectServices().then(setFound).catch(() => {});
-    const look = () => Library.status().then((s) => setDone(!!s.llm?.configured)).catch(() => {});
+    const look = () => Library.settings().then((s) => {
+      const model = s.llms.find(v => v.id === s.llm_uses.notes) || s.llms[0];
+      setConfigured(!model ? "none" : !model.consent ? "review" : reachTone(model.reach) === "good" ? "local" : "remote");
+    }).catch(() => {});
     look();
     const iv = setInterval(look, 1500);
     return () => clearInterval(iv);
   }, []);
-  if (done) return html`<b>${tr("大模型已设置")}</b>`;
+  if (configured === "local" || configured === "remote") return html`<${Signal} tone=${configured === "local" ? "good" : "info"} text=${tr("实时总结和纪要将使用同一个模型")} />`;
+  if (configured === "review") return html`<${Signal} tone="info" text=${tr("点按已有模型，确认转写文字的发送范围")} />`;
   const up = found.filter((f) => f.up && names[f.provider] && (f.provider === "claude-cli" || f.models.chat.length > 0)).slice(0, 2);
-  return html`<b>${up.length ? tr`选择生成纪要的大模型，可直接使用：${listed(up.map((f) => names[f.provider]!))}` : tr("选择生成纪要的大模型，并填写 API Key")}</b>`;
+  return html`<b>${up.length ? tr`为实时总结和纪要选择大模型，可用服务有 ${listed(up.map((f) => names[f.provider]!))}` : tr("为实时总结和纪要添加大模型，保存前请确认文字的发送范围")}</b>`;
 }
 
 /** Where the AI is needed and none is chosen: the way to choose one. */
 export function NoLLM() {
-  return html`<div class="empty sm"><span>${tr("未设置大模型")}</span><button class="btn" onClick=${() => nav("#/settings?tab=models", { root: true })}>${tr("前往设置")}</button></div>`;
+  return html`<div class="empty sm"><${Signal} tone="info" text=${tr("未设置大模型")} /><button class="btn" onClick=${() => nav("#/settings?tab=models", { root: true })}>${tr("前往设置")}</button></div>`;
 }

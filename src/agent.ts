@@ -8,6 +8,7 @@ import { I, Icon } from "./icons";
 import { Menu, type MenuItem } from "./menu";
 import { confirmBox, copyText, fail, Modal, toast, value } from "./ui";
 import { tr } from "./i18n";
+import { Signal } from "./service";
 
 const MODES: [string, string, string][] = [
   ["", tr("查阅和管理"), tr("可搜索、阅读、导入、整理和修改原文，不能删除录音")],
@@ -38,7 +39,7 @@ export function AgentPanel({ mode, saved }: { mode: string; saved: (mode: string
   return html`<section class="set">
       <h2 class="sec-h"><${Icon} of=${I.key} />${tr("权限")}</h2>
       <${Pick} label=${tr("权限")} of=${MODES} now=${mode} pick=${set} />
-      ${about && html`<p class="agent-note">${about}<br />${tr("读取的内容会发送至 Agent 所用的模型")}</p>`}
+      ${about && html`<p class="agent-note">${about}<br /><${Signal} tone="info" text=${tr("读取的内容会发送至 Agent 所用的模型")} /></p>`}
     </section>
     ${mode !== "off" && html`<section class="set">
       <div class="sec-row"><h2 class="sec-h agent-h"><${Icon} of=${I.agent} />${tr("连接")}</h2><${Pick} label=${tr("连接方式")} of=${WAYS} now=${way} pick=${setWay} /></div>
@@ -81,10 +82,10 @@ function ByNetwork() {
     <div class="row wrap agent-net"><${Pick} label=${tr("访问范围")} of=${SCOPES} now=${net.mode} pick=${(k: string) => save(k, net.port)} /><span class="grow"></span>
       ${net.mode !== "off" && net.hosts.length > 1 && html`<button class="chip" title=${tr("地址")} aria-haspopup="menu" onClick=${(e: MouseEvent) => open(e, net.hosts.map((h) => ({ label: h, checked: h === host, run: () => setHost(h) })))}>
         ${host}<${Icon} of=${I.down} /></button>`}</div>
-    ${net.error && html`<p class="agent-note warned"><${Icon} of=${I.alert} />${net.error}<button class="btn sm quiet" onClick=${() => setPorting(true)}>${tr("更改端口…")}</button></p>`}
+    ${net.error && html`<p class="agent-note warned" role="alert"><${Signal} tone="error" text=${net.error} /><button class="btn sm quiet" onClick=${() => setPorting(true)}>${tr("更改端口…")}</button></p>`}
     ${net.mode !== "off" && code && html`<${Config} code=${code} copy=${() => copied(Library.copyAgentNetworkConfig(host))}>
       <button class="ibtn" aria-label=${tr("更多")} aria-haspopup="menu" onClick=${(e: MouseEvent) => open(e, more)}><${Icon} of=${I.more} /></button></${Config}>`}
-    ${net.mode === "lan" && html`<p class="agent-note"><${Icon} of=${I.alert} />${tr("传输未加密，请仅在可信网络中使用")}</p>`}
+    ${net.mode === "lan" && html`<p class="agent-note"><${Signal} tone="error" text=${tr("传输未加密，请仅在可信网络中使用")} /></p>`}
     ${menu && html`<${Menu} anchor=${menu.el} items=${menu.items} onClose=${() => setMenu(null)} />`}
     ${porting && html`<${Port} now=${net.port} close=${() => setPorting(false)} save=${(p: number) => save(net.mode, p)} />`}
   </div>`;

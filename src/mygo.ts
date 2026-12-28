@@ -6,6 +6,7 @@ import { bind, event } from "mygo-runtime";
 
 /** ASRInput keeps a saved key only if the transcription address still matches. */
 export interface ASRInput {
+  consent: string;
   provider: string;
   base_url: string;
   model: string;
@@ -110,6 +111,7 @@ export interface CorrectionInfo {
 
 /** Detail is one recording with everything the page shows. */
 export interface Detail {
+  builtin_model: string;
   system_asr: boolean;
   id: string;
   title: string;
@@ -312,14 +314,39 @@ export interface LLMInput {
   model: string;
   reasoning_effort: string;
   api_key: string;
+  consent: string;
 }
 
 /** LLMStatus says which AI service is set up. */
 export interface LLMStatus {
+  destinations: Record<string, ModelPrivacy>;
   configured: boolean;
   model: string;
   backend: string;
   provider: string;
+}
+
+export interface LiveBranch {
+  title: string;
+  points: LivePoint[];
+}
+
+/**
+ * High-frequency meter events carry a revision, never the entire meeting.
+ * All mutable fields below are protected by live.Mutex. Speakers and AI run
+ * separately so a slow model cannot hold up captions, capture or Stop.
+ */
+export interface LiveDocument {
+  session: number;
+  title: string;
+  revision: number;
+  lines: LiveLine[];
+  topics: LiveBranch[];
+  model: string;
+  reach: Reach;
+  summarized: number;
+  updating: boolean;
+  failed: boolean;
 }
 
 /**
@@ -334,11 +361,33 @@ export interface LiveEnding {
   seconds: number;
 }
 
+export interface LiveLine {
+  index: number;
+  start: number;
+  end: number;
+  text: string;
+  speaker: number;
+  name: string;
+}
+
+export interface LivePoint {
+  index: number;
+  start: number;
+  text: string;
+  kind?: string;
+  label?: string;
+  through?: number;
+}
+
 /**
  * LivePreview is only the latest part of a recording. The saved audio always
  * goes through the full pipeline, including speaker identification and timing.
  */
 export interface LivePreview {
+  builtin_model: string;
+  session: number;
+  revision: number;
+  pending: string;
   system: boolean;
   /** connecting, listening, missing, system_unavailable, failed or changed */
   state: string;
@@ -420,6 +469,17 @@ export interface ModelList {
   asr: ModelInfo[];
 }
 
+export interface ModelNotice {
+  reach: Reach;
+  scope: string;
+}
+
+export interface ModelPrivacy {
+  local: boolean;
+  text: string;
+  warning?: string;
+}
+
 /** ModelsResult is a service's models, or why it gave none. */
 export interface ModelsResult {
   chat: ModelInfo[];
@@ -489,6 +549,16 @@ export interface Point {
   t: number | null;
 }
 
+export interface ProjectInfo {
+  version: string;
+  commit: string;
+  build: string;
+  development: boolean;
+  website: string;
+  github: string;
+  releases: string;
+}
+
 export interface Provider {
   id: string;
   name: string;
@@ -509,6 +579,7 @@ export interface Provider {
 
 /** PublicASR are the transcription settings without the key. */
 export interface PublicASR {
+  consent: string;
   system_asr: boolean;
   provider: string;
   base_url: string;
@@ -539,6 +610,7 @@ export interface PublicLLM {
   key_hint: string;
   /** Reach is where recordings' text goes. */
   reach: Reach;
+  consent: string;
 }
 
 /** PublicSettings are the settings the page edits. */
@@ -557,6 +629,7 @@ export interface PublicSettings {
   llms: PublicLLM[];
   llm_uses: Record<string, string>;
   llm_backup: boolean;
+  privacy: ModelPrivacy;
   asr: PublicASR;
   /** Keys are the saved keys by service, masked. */
   keys: Record<string, string>;
@@ -797,6 +870,11 @@ export interface Turn {
   text: string;
 }
 
+export interface UpdateResult {
+  state: string;
+  text: string;
+}
+
 export interface VocabEntry {
   word: string;
   heard: string[];
@@ -871,6 +949,8 @@ export interface VoiceResult {
  * features and the settings.
  */
 export const Library = {
+  /** ASRNotice previews the exact destination used by SaveASR. */
+  asrNotice: bind<[string, string, string], ModelNotice>("Library.ASRNotice", (provider: string, baseURL: string, model: string) => [provider, baseURL, model]),
   /**
    * AddHeard adds a form a word is misheard as. When another word has it and
    * force is false, nothing changes and that word comes back.
@@ -903,6 +983,7 @@ export const Library = {
   askMicrophone: bind<[], boolean>("Library.AskMicrophone", () => []),
   /** AskRecording answers a question from one recording. */
   askRecording: bind<[string, string, Turn[]], Answer>("Library.AskRecording", (id: string, question: string, history: Turn[]) => [id, question, history]),
+  checkUpdate: bind<[], UpdateResult>("Library.CheckUpdate", () => []),
   /** CheckVoice tells how well someone's voiceprint tells them apart. */
   checkVoice: bind<[string], VoiceCheck>("Library.CheckVoice", (name: string) => [name]),
   /**
@@ -1007,8 +1088,10 @@ export const Library = {
    * address that answered, which may be the one given with /v1 at its end.
    */
   llmModels: bind<[LLMInput], ModelsResult>("Library.LLMModels", (in_: LLMInput) => [in_]),
+  llmNotice: bind<[string, string, string, string], ModelNotice>("Library.LLMNotice", (provider: string, api: string, base: string, model: string) => [provider, api, base, model]),
   /** ListModels asks a service for its models; without a key typed in, the saved one is used. */
   listModels: bind<[string, string, string], ModelsResult>("Library.ListModels", (provider: string, baseURL: string, key: string) => [provider, baseURL, key]),
+  liveDocument: bind<[number], LiveDocument>("Library.LiveDocument", (session: number) => [session]),
   /** LiveState says how recording goes. */
   liveState: bind<[], LiveState>("Library.LiveState", () => []),
   /**
@@ -1052,19 +1135,17 @@ export const Library = {
    * ("microphone") or the sound of other apps ("system").
    */
   openPrivacy: bind<[string], void>("Library.OpenPrivacy", (what: string) => [what]),
+  /** The page selects a destination, never a URL from an HTTP response. */
+  openProject: bind<[string], void>("Library.OpenProject", (page: string) => [page]),
   /** PauseRecording pauses or resumes recording. */
   pauseRecording: bind<[boolean], LiveState>("Library.PauseRecording", (paused: boolean) => [paused]),
   /** People lists everyone heard in the library and everyone whose voice is remembered. */
   people: bind<[], Person[]>("Library.People", () => []),
   /** Person is everything about one person: their recordings, voiceprint and its clips. */
   person: bind<[string], PersonDetail>("Library.Person", (name: string) => [name]),
+  project: bind<[], ProjectInfo>("Library.Project", () => []),
   /** Providers are the services the settings offer. */
   providers: bind<[], Provider[]>("Library.Providers", () => []),
-  /**
-   * ReachOf says where what a service gets goes, with the address and model
-   * in the form.
-   */
-  reachOf: bind<[string, string, string], Reach>("Library.ReachOf", (provider: string, baseURL: string, model: string) => [provider, baseURL, model]),
   /**
    * RecordAccess says whether the app may record a microphone and the sound
    * of other apps.
@@ -1074,6 +1155,7 @@ export const Library = {
   recordChoice: bind<[], RecordOptions>("Library.RecordChoice", () => []),
   /** Recording is one recording with its transcript, notes, to-dos and insights. */
   recording: bind<[string], Detail>("Library.Recording", (id: string) => [id]),
+  recordingMap: bind<[string], LiveBranch[]>("Library.RecordingMap", (id: string) => [id]),
   /**
    * Recordings lists the library, newest first, optionally of one kind, with
    * one person, with one tag or in one folder (and the ones inside it).
@@ -1107,6 +1189,8 @@ export const Library = {
   rename: bind<[string, string], void>("Library.Rename", (id: string, title: string) => [id, title]),
   /** RenameFolder gives a folder another name and returns its path. */
   renameFolder: bind<[string, string], string>("Library.RenameFolder", (path: string, name: string) => [path, name]),
+  /** RenameLive applies only to the session the person was editing. */
+  renameLive: bind<[number, string], void>("Library.RenameLive", (session: number, title: string) => [session, title]),
   /**
    * RenamePerson renames someone in every recording, note and to-do; a name
    * someone else has merges the two.

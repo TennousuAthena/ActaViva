@@ -172,30 +172,35 @@ func systemTranscript(ctx context.Context, wav, lang string, progress func(float
 	return localTranscript(wav, lang, "system", t), nil
 }
 
-// Read just the header of our own transcript. The engine is the second
-// property, before the potentially very long text and segments.
-func UsedSystemASR(id string) bool {
+// SavedASR reads the actual built-in model or system fallback from the
+// transcript header. Never infer a recording's model from today's settings.
+func SavedASR(id string) (builtinModel string, system bool) {
 	f, err := os.Open(filepath.Join(RecDir(id), "asr", "audio16k.json"))
 	if err != nil {
-		return false
+		return "", false
 	}
 	defer f.Close()
 	dec := json.NewDecoder(io.LimitReader(f, 16384))
 	if _, err := dec.Token(); err != nil {
-		return false
+		return "", false
 	}
 	for dec.More() {
 		key, err := dec.Token()
-		if err != nil {
-			return false
+		if err != nil || key == "text" || key == "segments" {
+			break
 		}
 		var value string
 		if dec.Decode(&value) != nil {
-			return false
+			break
 		}
 		if key == "engine" {
-			return value == "system"
+			for _, prefix := range i18n.All("内置 / ") {
+				if model, ok := strings.CutPrefix(value, prefix); ok {
+					return model, false
+				}
+			}
+			return "", value == "system"
 		}
 	}
-	return false
+	return "", false
 }

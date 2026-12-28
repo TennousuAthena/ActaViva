@@ -230,8 +230,13 @@ func (Library) PauseRecording(paused bool) LiveState {
 			live.paused = paused
 			if paused && live.preview.active() {
 				// Finish the current utterance with silence, never paused audio.
-				live.preview.offer(r.ReadPreview())
-				live.preview.offer(make([]byte, 32000))
+				pcm := r.ReadPreview()
+				live.preview.book.audio(pcm)
+				live.preview.offer(pcm)
+				if m := live.preview.book; m != nil {
+					m.commit(m.pending)
+				}
+				live.preview.flushPause()
 			}
 		}
 		live.Unlock()
@@ -338,6 +343,7 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 	live.last = LiveState{}
 	if preview && core.LoadSettings().ASR == settings.ASR {
 		live.preview = startPreview(settings)
+		live.preview.book = newMeeting(settings.LiveSummary())
 	}
 	live.Unlock()
 	log.Printf("live: recording into %s (mic %v, system %v)", dir, mic, wantSystem)
@@ -361,6 +367,17 @@ func stopRecording(why string) (LiveState, error) {
 	}
 	dir := live.dir
 	close(live.stop)
+	var doc LiveDocument
+	if live.preview != nil && live.preview.book != nil {
+		m := live.preview.book
+		m.close()
+		if m.pending != "" {
+			m.commit(m.pending)
+		} else if draft := live.preview.view.Draft; draft != "" {
+			m.commit(draft)
+		}
+		doc = m.document()
+	}
 	live.preview.finish()
 	live.preview = nil
 	live.dir, live.paused, live.watch, live.meeting = "", false, nil, ""
@@ -385,6 +402,12 @@ func stopRecording(why string) (LiveState, error) {
 	go func() {
 		defer close(done)
 		id, err := core.FinishLive(context.Background(), dir, heard)
+		if err == nil && id != "" && len(doc.Lines) > 0 {
+			doc.outline(doc.Summarized)
+			if core.SaveLiveOutline(id, doc.Topics) != nil {
+				log.Print("live: could not save topic map")
+			}
+		}
 		live.Lock()
 		live.saving, live.saved = false, id
 		live.err = ""
@@ -452,7 +475,9 @@ func watchLive(r recorder.Recorder, stop <-chan struct{}) {
 			return
 		}
 		if live.preview.active() && !live.paused {
-			live.preview.offer(r.ReadPreview())
+			pcm := r.ReadPreview()
+			live.preview.book.audio(pcm)
+			live.preview.offer(pcm)
 		}
 		sound := st.Microphone.Level >= speechLevel || st.System.Level >= speechLevel
 		stopFor := live.watch.tick(now, calls, sound, live.paused)
@@ -612,10 +637,10 @@ func showTray() {
 		}},
 		{ID: "stop", Label: tr("停止录音"), Click: func(*mygo.MenuItem, *mygo.Window) { go stopRecording("") }},
 		mygo.Separator(),
-		{Label: tr("打开 ActaViva"), Click: func(*mygo.MenuItem, *mygo.Window) { navigate("#/") }},
+		{Label: tr("打开记得"), Click: func(*mygo.MenuItem, *mygo.Window) { navigate("#/") }},
 	})
 	t, err := mygo.NewTray(mygo.TrayOptions{ID: "recording", Icon: trayRecording, IconIsTemplate: true, Title: clockTitle(0),
-		ToolTip: tr("ActaViva · 录音中"), Menu: menu})
+		ToolTip: tr("记得 · 录音中"), Menu: menu})
 	if err != nil {
 		log.Printf("tray: %v", err)
 		return
@@ -660,14 +685,14 @@ func updateTray() {
 	t.SetTitle(clockTitle(seconds))
 	if paused {
 		_ = t.SetIcon(trayPaused, true)
-		t.SetToolTip(tr("ActaViva · 已暂停"))
+		t.SetToolTip(tr("记得 · 已暂停"))
 	} else {
 		_ = t.SetIcon(trayRecording, true)
-		t.SetToolTip(tr("ActaViva · 录音中"))
+		t.SetToolTip(tr("记得 · 录音中"))
 	}
 	if item := menu.ItemByID("pause"); item != nil {
 		if paused {
-			item.SetLabel(tr("继续"))
+			item.SetLabel(tr("继续@@录音"))
 		} else {
 			item.SetLabel(tr("暂停"))
 		}
@@ -716,7 +741,7 @@ func toggleRecording() {
 		if _, err := startRecording(context.Background(), Library{}.RecordChoice()); err != nil {
 			if errors.Is(err, errMicDenied) {
 				res, _ := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: tr("未获得麦克风权限"),
-					Detail: tr("请在系统设置中允许 ActaViva 使用麦克风"), Buttons: []string{tr("取消"), tr("打开设置")}, CancelButton: 0})
+					Detail: tr("请在系统设置中允许「记得」使用麦克风"), Buttons: []string{tr("取消"), tr("打开设置")}, CancelButton: 0})
 				if res.Button == 1 {
 					_ = Library{}.OpenPrivacy("microphone")
 				}
@@ -746,6 +771,9 @@ func holdQuit(e *mygo.QuitEvent) {
 				live.Lock()
 				if live.preview != nil {
 					live.preview.cancel()
+					if m := live.preview.book; m != nil {
+						m.close()
+					}
 					live.preview = nil
 				}
 				live.Unlock()

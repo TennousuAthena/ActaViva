@@ -91,11 +91,18 @@ func appFolders(opening bool) {
 // as far as the app has it, or the one picked in the settings. The page
 // loads again by itself (src/i18n.ts); the menus are made again here.
 func followLanguage() {
-	mygo.App.SetLanguages(i18n.Languages()...)
+	// MyGo falls back to the first tag when no system language matches.
+	mygo.App.SetLanguages(i18n.En, i18n.Hans, i18n.Hant)
 	i18n.Set(mygo.App.Locale())
 	languagePicked.Store(mygo.App.ChosenLocale() != "")
 	mygo.App.OnLocaleChanged(func(lang string) {
 		i18n.Set(lang)
+		windowMu.Lock()
+		w := mainWindow
+		windowMu.Unlock()
+		if w != nil {
+			w.SetTitle(tr("记得"))
+		}
 		if appMenu != nil {
 			appMenu = buildMenu()
 			mygo.App.SetMenu(appMenu)

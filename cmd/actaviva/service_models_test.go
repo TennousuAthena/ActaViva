@@ -19,6 +19,73 @@ func isolatedHome(t *testing.T) {
 	t.Cleanup(func() { core.Home, core.VoiceprintDir = home, vp })
 }
 
+func TestASRPrivacyPreview(t *testing.T) {
+	for _, address := range []string{"localhost:8000/v1", "http://127.0.0.1:8000", "https://service.example/v1", "http://[::1]:3425/v1", "http://user@example.org"} {
+		in := ASRInput{Provider: "custom", BaseURL: address, Model: "speech"}
+		var s core.Settings
+		applyASR(&s, in)
+		got := (Library{}).ASRNotice(in.Provider, in.BaseURL, in.Model).Reach
+		if got != core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model) {
+			t.Fatalf("privacy preview for %q differs from saved ASR", address)
+		}
+	}
+}
+
+func TestModelNoticeRequiredAtSave(t *testing.T) {
+	isolatedHome(t)
+	l := Library{}
+	in := LLMInput{ID: "existing", Provider: "custom", BaseURL: "https://service.example/v1", Model: "chat"}
+	old := destinationOf(in)
+	old.APIKey = "keep-private"
+	if _, err := core.UpdateSettings(func(s *core.Settings) { s.PutService(old) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.SaveLLM(in); err == nil {
+		t.Fatal("saved without acknowledgement")
+	}
+	in.Consent = l.LLMNotice(in.Provider, in.API, in.BaseURL, in.Model).Scope
+	for _, other := range []LLMInput{
+		{Provider: in.Provider, BaseURL: in.BaseURL + "/other", Model: in.Model, Consent: in.Consent},
+		{Provider: in.Provider, BaseURL: in.BaseURL, Model: in.Model, API: "anthropic", Consent: in.Consent},
+		{Provider: in.Provider, BaseURL: in.BaseURL, Model: "different", Consent: in.Consent},
+	} {
+		if _, err := l.SaveLLM(other); err == nil {
+			t.Fatal("saved a stale form")
+		}
+	}
+	if got := core.LoadSettings(); len(got.LLMs) != 1 || got.LiveSummary().Selection != "" {
+		t.Fatal("invalid save changed settings")
+	}
+	s := core.LoadSettings()
+	if v := serviceOf(&s, in); v.Notice().Scope != in.Consent || v.APIKey != old.APIKey {
+		t.Fatal("confirmed destination or saved key lost")
+	}
+}
+
+func TestSavedASRNotice(t *testing.T) {
+	isolatedHome(t)
+	l := Library{}
+	in := ASRInput{Provider: "ling", BaseURL: core.ProviderOf("ling").BaseURL, Model: "Ming-3.0-asr-tiny", APIKey: "synthetic-token"}
+	if _, err := l.SaveASR(in); err == nil {
+		t.Fatal("saved an unconfirmed service")
+	}
+	in.Consent = l.ASRNotice(in.Provider, in.BaseURL, in.Model).Scope
+	// Successful SaveASR also reads the application's login item on the UI
+	// thread. Exercise its write and reload without starting a desktop loop.
+	if _, err := core.UpdateSettings(func(s *core.Settings) { applyASR(s, in) }); err != nil {
+		t.Fatal(err)
+	}
+	in.APIKey = ""
+	got := core.LoadSettings().ASR
+	if n := got.Notice(); n.Accepted(got.Consent) == "" || got.Consent != in.Consent || n.Reach.Where != "cloud" || got.APIKey == "" {
+		t.Fatal("reopening lost the approved destination")
+	}
+	in.BaseURL += "/other"
+	if _, err := l.SaveASR(in); err == nil || core.LoadSettings().ASR.BaseURL == in.BaseURL {
+		t.Fatal("another endpoint reused the old approval")
+	}
+}
+
 func TestASRAddressChange(t *testing.T) {
 	isolatedHome(t)
 	t.Setenv("PATH", t.TempDir()) // exercise the portable speech sample even on a Mac

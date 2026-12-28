@@ -176,7 +176,7 @@ func openMainWindow() *mygo.Window {
 		return mainWindow
 	}
 	mainWindow = mygo.NewWindow(mygo.WindowOptions{
-		Title:         "ActaViva",
+		Title:         tr("记得"),
 		Width:         1280,
 		Height:        860,
 		MinWidth:      760,
@@ -306,16 +306,16 @@ func buildMenu() *mygo.Menu {
 		return func(*mygo.MenuItem, *mygo.Window) { navigate(route) }
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "ActaViva", Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleAbout, Label: tr("关于 ActaViva")},
+		{Label: tr("记得"), Submenu: []*mygo.MenuItem{
+			{Label: tr("关于记得"), Click: go_("#/settings?tab=about")},
 			mygo.Separator(),
 			{Label: tr("设置…"), Accelerator: "CmdOrCtrl+,", Click: go_("#/settings")},
 			mygo.Separator(),
-			{Role: mygo.RoleHide, Label: tr("隐藏 ActaViva")},
+			{Role: mygo.RoleHide, Label: tr("隐藏记得")},
 			{Role: mygo.RoleHideOthers, Label: tr("隐藏其他")},
 			{Role: mygo.RoleUnhide, Label: tr("全部显示")},
 			mygo.Separator(),
-			{Role: mygo.RoleQuit, Label: tr("退出 ActaViva")},
+			{Role: mygo.RoleQuit, Label: tr("退出记得")},
 		}},
 		{Label: tr("文件"), Submenu: []*mygo.MenuItem{
 			{ID: "record", Label: tr("开始录音"), Accelerator: "CmdOrCtrl+R", Disabled: runtime.GOOS != "darwin", Click: func(*mygo.MenuItem, *mygo.Window) { toggleRecording() }},

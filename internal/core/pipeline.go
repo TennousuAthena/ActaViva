@@ -773,7 +773,7 @@ func (p *Pipeline) start(batch bool) error {
 	defer p.mu.Unlock()
 	if p.started {
 		if batch {
-			return i18n.Error("另一个 ActaViva 正在处理录音")
+			return i18n.Error("另一个「记得」正在处理录音")
 		}
 		return nil
 	}
@@ -783,7 +783,7 @@ func (p *Pipeline) start(batch bool) error {
 	}
 	if err := tryLock(f); err != nil {
 		f.Close()
-		return i18n.Error("另一个 ActaViva 正在处理录音")
+		return i18n.Error("另一个「记得」正在处理录音")
 	}
 	if _, err = DB.X("UPDATE recordings SET status='queued' WHERE status='processing'"); err == nil {
 		_, err = DB.X("UPDATE recordings SET notes_status='none' WHERE notes_status='running'")

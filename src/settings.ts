@@ -1,10 +1,11 @@
-// 设置: 通用, 模型, 词表, 分类 and Agent, one tab each.
+// Settings tabs share the same navigation as the app menu.
 import { html } from "htm/preact";
 import { useEffect, useState } from "preact/hooks";
 import { Library, type PublicSettings } from "./mygo";
 import { I, Icon, type IconType } from "./icons";
 import { ModelsPanel, NO_ENGINE } from "./models";
 import { AgentPanel } from "./agent";
+import { AboutPanel } from "./about";
 import { fail, listed, loadPeople, loadStatus, nav, onMac, onWindows, status as statusStore, toast, value } from "./ui";
 import { KindsPanel, TagsPanel, VocabPanel } from "./words";
 import { lang, tr } from "./i18n";
@@ -15,7 +16,7 @@ const folderLabel = () => onMac ? tr("在访达中显示") : onWindows ? tr("在
 const LANGS = [["zh-Hans", "简体中文"], ["zh-Hant", "繁體中文"], ["en", "English"]]; // i18n:off
 
 type Form = PublicSettings & { aliases_text: string };
-const TABS: [string, string, IconType][] = [["general", tr("通用"), I.settings], ["models", tr("模型"), I.models], ["words", tr("词表"), I.words], ["kinds", tr("分类"), I.kinds], ["agent", "Agent", I.agent]];
+const TABS: [string, string, IconType][] = [["general", tr("通用"), I.settings], ["models", tr("模型"), I.models], ["words", tr("词表"), I.words], ["kinds", tr("分类"), I.kinds], ["agent", "Agent", I.agent], ["about", tr("关于"), I.info]];
 
 const Head = ({ icon, children }: { icon: IconType; children: unknown }) => html`<h2 class="sec-h"><${Icon} of=${icon} />${children}</h2>`;
 
@@ -29,7 +30,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
   const fromPublic = (p: PublicSettings): Form => ({ ...p, aliases_text: listed(p.owner_aliases) });
   const load = () => Library.settings().then((p) => setS(fromPublic(p))).catch(fail);
   useEffect(() => { load(); }, []);
-  const tabs = html`<div class="tabs" role="tablist">${TABS.map(([k, l, icon]) => html`<button class=${"chip" + (tab === k ? " on" : "")} role="tab"
+  const tabs = html`<div class="tabs settings-tabs" role="tablist">${TABS.map(([k, l, icon]) => html`<button class=${"chip" + (tab === k ? " on" : "")} role="tab"
     aria-selected=${tab === k} onClick=${() => nav(k === "general" ? "#/settings" : `#/settings?tab=${k}`, { replace: true })}><${Icon} of=${icon} />${l}</button>`)}</div>`;
   if (!s) return html`<div class="page narrow"><header class="head"><h1>${tr("设置")}</h1></header>${tabs}<div class="empty"><${Icon} of=${I.loader} spin /></div></div>`;
   // Every change here is kept as it's made: no save buttons.
@@ -91,7 +92,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
           <label class="lbl" for="mac-login">${tr("登录时打开")}</label>
           <div><input id="mac-login" type="checkbox" class="toggle" checked=${s.open_at_login} title=${tr("登录后自动处理新录音")}
             onChange=${async (e: Event) => { const on = (e.target as HTMLInputElement).checked; try { await Library.setOpenAtLogin(on); setS({ ...s, open_at_login: on }); } catch (x) { fail(x); load(); } }} /></div>
-          ${st && !st.speech && html`<span class="lbl">${tr("区分说话人")}</span><span class="warn" title=${NO_ENGINE}><${Icon} of=${I.alert} />${tr("不可用")}</span>`}
+          ${st && !st.speech && html`<span class="lbl">${tr("区分说话人")}</span><span class="signal" data-tone="error" title=${NO_ENGINE}><${Icon} of=${I.error} />${tr("不可用")}</span>`}
           <span class="lbl">${tr("录音库")}</span><div class="row wrap"><span class="path grow">${homeShort(s.home)}</span>
             <button class="btn sm quiet" onClick=${() => Library.openLibraryFolder().catch(fail)}><${Icon} of=${I.folder} />${folderLabel()}</button></div>
         </div>
@@ -122,6 +123,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
     ${tab === "models" && html`<${ModelsPanel} s=${s} saved=${(p: PublicSettings) => setS(fromPublic(p))} />`}
     ${tab === "words" && html`<${VocabPanel} autofix=${s.vocab_autofix} setAutofix=${setAutofix} />`}
     ${tab === "kinds" && html`<${KindsPanel} /><${TagsPanel} />`}
+    ${tab === "about" && html`<${AboutPanel} />`}
     ${tab === "agent" && html`<${AgentPanel} mode=${s.agent} saved=${(agent: string) => setS({ ...s, agent })} />`}
   </div>`;
 }

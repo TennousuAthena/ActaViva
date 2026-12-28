@@ -33,17 +33,25 @@ import FolderMinus from "reicon-preact/icons/FolderMinus";
 import FolderMove from "reicon-preact/icons/FolderMove";
 import Forward15Seconds from "reicon-preact/icons/Forward15Seconds";
 import Gallery from "reicon-preact/icons/Gallery";
+import Github from "reicon-preact/icons/Github";
+import Globe from "reicon-preact/icons/Globe";
+import History from "reicon-preact/icons/History";
+import Hierarchy2 from "reicon-preact/icons/Hierarchy2";
 import InboxIn from "reicon-preact/icons/InboxIn";
+import InfoCircle from "reicon-preact/icons/InfoCircle";
 import Key from "reicon-preact/icons/Key";
 import Laptop from "reicon-preact/icons/Laptop";
 import Loader from "reicon-preact/icons/Loader";
+import Maximize from "reicon-preact/icons/Maximize";
 import MessageQuestion from "reicon-preact/icons/MessageQuestion";
 import MessageText2 from "reicon-preact/icons/MessageText2";
 import Microphone from "reicon-preact/icons/Microphone";
+import Minimize from "reicon-preact/icons/Minimize";
 import More from "reicon-preact/icons/More";
 import Palette2 from "reicon-preact/icons/Palette2";
 import Pause from "reicon-preact/icons/Pause";
 import PenSparkle from "reicon-preact/icons/PenSparkle";
+import Playlist from "reicon-preact/icons/Playlist";
 import Play from "reicon-preact/icons/Play";
 import Plug from "reicon-preact/icons/Plug";
 import Record from "reicon-preact/icons/Record";
@@ -52,6 +60,7 @@ import Scan from "reicon-preact/icons/Scan";
 import Scissors from "reicon-preact/icons/Scissors";
 import Search from "reicon-preact/icons/Search";
 import Settings2 from "reicon-preact/icons/Settings2";
+import ShieldCheck from "reicon-preact/icons/ShieldCheck";
 import Shuffle from "reicon-preact/icons/Shuffle";
 import Soundwave from "reicon-preact/icons/Soundwave";
 import Stop from "reicon-preact/icons/Stop";
@@ -69,22 +78,25 @@ import UserX from "reicon-preact/icons/UserX";
 import Users from "reicon-preact/icons/Users";
 import VolumeHigh from "reicon-preact/icons/VolumeHigh";
 import X from "reicon-preact/icons/X";
+import XCircle from "reicon-preact/icons/XCircle";
 
 export type IconType = IconComponent;
 
 export const I = {
-  library: Microphone, ask: ChatRoundDots, todos: Checklist, voices: Soundwave, settings: Settings2,
+  library: Microphone, playlist: Playlist, ask: ChatRoundDots, todos: Checklist, voices: Soundwave, settings: Settings2,
   person: Users, merge: Users, newVoice: UserAdd, yes: UserCheck, no: UserX, scan: Scan, target: Target,
   face: FaceSmile, photo: Gallery, color: Palette2, shuffle: Shuffle, words: BookOpen,
   paste: ClipboardImport, undo: Undo, tag: Tag, kinds: Category, models: Cpu, asr: Subtitles, local: Laptop, cloud: Cloud,
+  website: Globe, github: Github, releases: History, privacy: ShieldCheck,
   key: Key, external: ArrowUpRight, user: User, builtin: Box, download: Download,
   search: Search, more: More, back: ChevronLeft, sub: ChevronRight, down: ChevronDown, up: ChevronUp,
   play: Play, pause: Pause, back15: Backward15Seconds, ahead15: Forward15Seconds,
-  record: Record, stop: Stop, speaker: VolumeHigh,
+  stop: Stop, speaker: VolumeHigh,
+  branches: Hierarchy2, expand: Maximize, shrink: Minimize,
   add: Add, rename: Edit2, redo: Restart, export: Upload, folder: Folder, newFolder: FolderAdd, unfile: FolderMinus, moveInto: FolderMove, inbox: InboxIn, split: Scissors, agent: Plug,
   copy: Copy, trash: Trash2, close: X, send: ArrowUp, ai: Sparkles, note: DocumentText,
   sprout: Bulb, critique: MessageText2, interrogate: MessageQuestion, polish: PenSparkle,
-  open: Record, done: CheckCircle, check: Check, alert: AlertCircle, loader: Loader,
+  open: Record, done: CheckCircle, check: Check, alert: AlertCircle, info: InfoCircle, error: XCircle, loader: Loader,
 } satisfies Record<string, IconType>;
 
 // Reicon strokes are drawn on a 24 grid (1.5 by default); at 18px they shrink

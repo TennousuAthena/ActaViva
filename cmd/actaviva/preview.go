@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,21 +16,49 @@ import (
 // LivePreview is only the latest part of a recording. The saved audio always
 // goes through the full pipeline, including speaker identification and timing.
 type LivePreview struct {
-	System bool   `json:"system"`
-	State  string `json:"state"` // connecting, listening, missing, system_unavailable, failed or changed
-	Text   string `json:"text"`
-	Draft  string `json:"draft"`
+	BuiltinModel string `json:"builtin_model"`
+	Session      int    `json:"session"`
+	Revision     int    `json:"revision"`
+	Pending      string `json:"pending"`
+	System       bool   `json:"system"`
+	State        string `json:"state"` // connecting, listening, missing, system_unavailable, failed or changed
+	Text         string `json:"text"`
+	Draft        string `json:"draft"`
 }
 
 // The preview belongs to a single recording and a single ASR destination.
 // live.Mutex protects the view and the producer. The worker never touches the
 // recorder, even when the next recording starts before it has disconnected.
 type previewSession struct {
+	book     *meeting
 	asr      core.ASRSettings
 	language string
 	view     LivePreview
 	frames   chan []byte
 	cancel   context.CancelFunc
+	// The recognizer starts at zero again on retry and sees an extra second
+	// of silence on every pause. Neither should move the recording clock.
+	origin float64
+	pauses []int
+}
+
+func (p *previewSession) flushPause() {
+	if p.asr.Provider == "builtin" && p.book != nil {
+		at := int(math.Round((p.book.end-p.origin)*16000)) + len(p.pauses)*16000
+		p.pauses = append(p.pauses, at)
+	}
+	p.offer(make([]byte, 32000))
+}
+
+func (p *previewSession) seconds(sample int) float64 {
+	position := sample
+	for _, at := range p.pauses {
+		if sample <= at {
+			break
+		}
+		position -= min(sample-at, 16000)
+	}
+	return p.origin + float64(position)/16000
 }
 
 type systemListener interface {
@@ -54,6 +83,11 @@ func (p *previewSession) snapshot() *LivePreview {
 		return nil
 	}
 	v := p.view
+	if m := p.book; m != nil {
+		v.Session = m.Session
+		v.Revision = m.Revision
+		v.Pending = m.pending
+	}
 	return &v
 }
 
@@ -141,7 +175,7 @@ func (p *previewSession) run(ctx context.Context) {
 			}
 			ready()
 		}, func(delta string) {
-			p.update(func(v *LivePreview) { v.add(delta, true) })
+			p.update(func(v *LivePreview) { v.add(delta, true); p.book.delta(delta) })
 		})
 	} else if p.asr.Provider == "builtin" && engine != nil {
 		err = p.builtin(ctx, ready)
@@ -149,7 +183,13 @@ func (p *previewSession) run(ctx context.Context) {
 	// A remote service is never opened for preview. If the selected local
 	// stream breaks, continue with new frames and retain its final words.
 	if backup && err != nil && ctx.Err() == nil {
-		p.update(func(v *LivePreview) { v.State = "connecting"; v.Draft = "" })
+		p.update(func(v *LivePreview) {
+			if p.book != nil {
+				p.book.commit(p.book.pending)
+			}
+			v.State = "connecting"
+			v.Draft = ""
+		})
 		stream, openErr := sys.Listen(ctx, core.SystemLocale(p.language))
 		if openErr != nil && !errors.Is(err, speech.ErrDownload) {
 			if ctx.Err() == nil {
@@ -161,6 +201,7 @@ func (p *previewSession) run(ctx context.Context) {
 			defer stream.Close()
 			p.update(func(v *LivePreview) {
 				v.System = true
+				v.BuiltinModel = ""
 				v.State = "listening"
 				if v.Text != "" && !strings.HasSuffix(v.Text, "\n") {
 					v.add("\n", true)
@@ -172,7 +213,7 @@ func (p *previewSession) run(ctx context.Context) {
 					return err
 				}
 				for _, c := range captions {
-					p.caption(c.Text, c.Final)
+					p.caption(c.Text, c.Final, 0, 0)
 				}
 				return nil
 			})
@@ -194,6 +235,9 @@ func (p *previewSession) builtin(ctx context.Context, ready func()) error {
 		return err
 	}
 	defer stream.Close()
+	if m, ok := speechModel(p.asr.Model); ok {
+		p.update(func(v *LivePreview) { v.BuiltinModel = m.ID })
+	}
 	ready()
 	return p.feed(ctx, func(pcm []byte) error {
 		captions, err := stream.Feed(ctx, pcm)
@@ -201,17 +245,26 @@ func (p *previewSession) builtin(ctx context.Context, ready func()) error {
 			return err
 		}
 		for _, c := range captions {
-			p.caption(c.Text, c.Final)
+			p.caption(c.Text, c.Final, c.StartSample, c.EndSample)
 		}
 		return nil
 	})
 }
 
-func (p *previewSession) caption(text string, final bool) {
+func (p *previewSession) caption(text string, final bool, first, end int) {
 	if final && text != "" {
 		text += "\n"
 	}
-	p.update(func(v *LivePreview) { v.add(text, final) })
+	p.update(func(v *LivePreview) {
+		v.add(text, final)
+		if final && p.book != nil {
+			if end > first {
+				p.book.commitRange(text, p.seconds(first), p.seconds(end))
+			} else {
+				p.book.commit(text)
+			}
+		}
+	})
 }
 
 func (p *previewSession) feed(ctx context.Context, feed func([]byte) error) error {
@@ -243,6 +296,14 @@ func (Library) RetryLivePreview() {
 	p.cancel()
 	_ = live.rec.ReadPreview()
 	live.preview = startPreview(s)
+	live.preview.book = p.book
+	live.preview.origin = live.last.Seconds
+	if m := p.book; m != nil {
+		m.commit(m.pending)
+		m.samples = nil
+		m.start = live.last.Seconds
+		m.end = m.start
+	}
 	if text := strings.TrimSpace(p.view.Text); text != "" {
 		live.preview.view.Text = previewTail(text + "\n")
 	}

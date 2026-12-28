@@ -160,6 +160,28 @@ func TestSystemASRDoesNotMaskCancellationOrServiceTest(t *testing.T) {
 	}
 }
 
+func TestSavedASRSource(t *testing.T) {
+	library(t)
+	const id = "recording"
+	const model = "aufklarer/Qwen3-ASR-1.7B-MLX-4bit"
+	check := func(engine, want string, fallback bool) {
+		t.Helper()
+		if err := WriteTranscript(filepath.Join(RecDir(id), "asr"), "audio16k", Transcript{Engine: engine, Model: model}); err != nil {
+			t.Fatal(err)
+		}
+		if got, system := SavedASR(id); got != want || system != fallback {
+			t.Fatalf("source %q: model=%q system=%v", engine, got, system)
+		}
+	}
+	for _, prefix := range i18n.All("内置 / ") {
+		check(prefix+model, model, false)
+	}
+	// The same model ID can also be served by a separate application.
+	check("oMLX / "+model, "", false)
+	check("ElevenLabs / scribe_v3", "", false)
+	check("system", "", true)
+}
+
 func TestStageSystemASR(t *testing.T) {
 	library(t)
 	r := testOffline(t)
@@ -174,7 +196,8 @@ func TestStageSystemASR(t *testing.T) {
 	if _, err := UpdateSettings(func(s *Settings) { s.ASR = ASRSettings{Provider: "builtin"} }); err != nil {
 		t.Fatal(err)
 	}
-	if stage, err := stageTranscribe(t.Context(), rec, nil); err != nil || stage != "done" || !UsedSystemASR(rec.ID) {
+	stage, err := stageTranscribe(t.Context(), rec, nil)
+	if model, system := SavedASR(rec.ID); err != nil || stage != "done" || !system || model != "" {
 		t.Fatal(stage, err)
 	}
 	base := filepath.Join(RecDir(rec.ID), "asr", "audio16k")

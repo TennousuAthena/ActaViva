@@ -206,7 +206,7 @@ export function Toast() {
     return () => clearTimeout(id);
   }, [t]);
   if (!t) return null;
-  return html`<div class="toast" role="status">${t.bad && html`<${Icon} of=${I.alert} />`}<span>${t.text}</span>
+  return html`<div class="toast" data-tone=${t.bad ? "error" : undefined} role=${t.bad ? "alert" : "status"}>${t.bad && html`<${Icon} of=${I.error} />`}<span>${t.text}</span>
     ${t.action && html`<button class="toast-act" onClick=${() => { t.action!.fn(); setT(null); }}>${t.action.label}</button>`}</div>`;
 }
 
@@ -255,7 +255,7 @@ export function parseHash(h: string): Route {
   if (m) return { page: "rec", id: m[1], t: m[2] != null ? +m[2] : null, params, raw };
   const v = path.match(/^\/voices\/(.+)$/);
   if (v) return { page: "person", name: decodeURIComponent(v[1]!), params, raw };
-  const page = ({ "/search": "search", "/ask": "ask", "/todos": "todos", "/voices": "voices", "/people": "voices", "/settings": "settings" } as Record<string, string>)[path] || "library";
+  const page = ({ "/live": "live", "/search": "search", "/ask": "ask", "/todos": "todos", "/voices": "voices", "/people": "voices", "/settings": "settings" } as Record<string, string>)[path] || "library";
   return { page, params, raw };
 }
 
@@ -286,9 +286,9 @@ export function back() {
 /** The scroll to put back after back(), once. */
 export function takeRestore() { const r = restore; restore = null; return r; }
 
-const pageNames: Record<string, string> = { library: tr("录音"), search: tr("搜索"), ask: tr("问答"), todos: tr("待办"), voices: tr("声纹"), settings: tr("设置"), rec: tr("返回") };
+const pageNames: Record<string, string> = { library: tr("全部录音"), search: tr("搜索"), ask: tr("问答"), todos: tr("待办"), voices: tr("声纹"), settings: tr("设置"), rec: tr("返回") };
 /** The name of where back() goes. */
-export function backLabel(fallback = tr("录音")) {
+export function backLabel(fallback = tr("全部录音")) {
   const prev = stack[stack.length - 1];
   if (!prev) return fallback;
   const r = parseHash(prev.hash);

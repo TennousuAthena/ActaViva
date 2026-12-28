@@ -49,7 +49,9 @@ function scrollParents(el: Element | null) {
 
 /** The first panel opens under anchor, lined up with its edge align, or at
  * a point (a context menu at the pointer). */
-export function Menu({ anchor, at, items, onClose, align = "end" }: {
+export function Menu({ anchor, trigger = anchor, at, items, onClose, align = "end" }: {
+  /** For a split button, the menu sits under the group but the arrow receives focus. */
+  trigger?: HTMLElement;
   anchor?: HTMLElement; at?: { x: number; y: number }; items: MenuItem[]; onClose: () => void; align?: "start" | "end";
 }) {
   // path[k]: the item, in the panel at level k, whose submenu is open.
@@ -194,7 +196,7 @@ export function Menu({ anchor, at, items, onClose, align = "end" }: {
       removeEventListener("blur", close);
       removeEventListener("resize", close);
       for (const s of scrollers) s.removeEventListener("scroll", close);
-      if (layer.current?.contains(document.activeElement)) anchor?.focus({ preventScroll: true });
+      if (layer.current?.contains(document.activeElement)) trigger?.focus({ preventScroll: true });
     };
   }, []);
 

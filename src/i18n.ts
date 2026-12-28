@@ -9,7 +9,7 @@ import hant from "../internal/i18n/zh-Hant.json";
 
 export type Lang = "zh-Hans" | "zh-Hant" | "en";
 const tag = locale();
-export const lang: Lang = tag === "en" || tag === "zh-Hant" ? tag : "zh-Hans";
+export const lang: Lang = tag === "zh-Hans" || tag === "zh-Hant" ? tag : "en";
 const table: Record<string, string> = lang === "en" ? en : lang === "zh-Hant" ? hant : {};
 
 document.documentElement.lang = lang;
@@ -25,6 +25,8 @@ export function tr(text: string | TemplateStringsArray, ...args: unknown[]): str
   const key = typeof text === "string" ? text : text.reduce((s, part, i) => s + `{${i - 1}}` + part);
   return fill(table[key] || key.split("@@")[0]!, args);
 }
+
+document.title = tr("记得");
 
 /** Sentences one after another: a space between them in English. */
 export const sentences = (...xs: (string | false | undefined)[]) => xs.filter(Boolean).join(lang === "en" ? " " : "");

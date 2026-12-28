@@ -110,10 +110,11 @@ type Status struct {
 
 // LLMStatus says which AI service is set up.
 type LLMStatus struct {
-	Configured bool   `json:"configured"`
-	Model      string `json:"model"`
-	Backend    string `json:"backend"`
-	Provider   string `json:"provider"`
+	Destinations map[string]core.ModelPrivacy `json:"destinations"`
+	Configured   bool                         `json:"configured"`
+	Model        string                       `json:"model"`
+	Backend      string                       `json:"backend"`
+	Provider     string                       `json:"provider"`
 }
 
 // ASRStatus reports the selected service. With no service, a ready system
@@ -149,9 +150,13 @@ func (Library) Status() Status {
 	for _, k := range core.KindList() {
 		kinds[k.ID] = k.Name
 	}
+	destinations := make(map[string]core.ModelPrivacy, len(core.LLMUses))
+	for _, use := range core.LLMUses {
+		destinations[use] = s.TextPrivacy(use)
+	}
 	st := Status{Queue: queue, OMLX: omlxCache.up, Speech: core.Speech != nil, Voiceprints: names,
 		LLM: LLMStatus{Configured: core.RouteFor("").Ready(), Model: core.LLMLabel(s.LLM), Backend: s.LLM.Backend,
-			Provider: core.LLMProvider(s.LLM)},
+			Provider: core.LLMProvider(s.LLM), Destinations: destinations},
 		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),
 			Up: s.ASR.Provider != "" && (s.ASR.Provider != "omlx" || !core.ProviderOf("omlx").AtDefault(s.ASR.BaseURL) || omlxCache.up)},
 		Kinds: kinds, KindList: core.KindList(), Stages: stageNames(), Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
@@ -241,38 +246,39 @@ type CorrectionInfo struct {
 
 // Detail is one recording with everything the page shows.
 type Detail struct {
-	SystemASR   bool              `json:"system_asr"`
-	ID          string            `json:"id"`
-	Title       string            `json:"title"`
-	TitleLocked bool              `json:"title_locked"`
-	Kind        string            `json:"kind"`
-	Status      string            `json:"status"`
-	Stage       string            `json:"stage"`
-	StageLabel  string            `json:"stage_label"`
-	Progress    float64           `json:"progress"`
-	Error       string            `json:"error"`
-	Duration    float64           `json:"duration"`
-	RecordedAt  string            `json:"recorded_at"`
-	CreatedAt   string            `json:"created_at"`
-	Language    string            `json:"language"`
-	Notes       *core.Notes       `json:"notes"`
-	NotesStatus string            `json:"notes_status"`
-	NotesModel  string            `json:"notes_model"`
-	NotesAt     string            `json:"notes_at"`
-	Tags        []string          `json:"tags"`
-	Folder      string            `json:"folder"`
-	Summary     string            `json:"summary"`
-	SourceName  string            `json:"source_name"`
-	SourcePath  string            `json:"source_path"`
-	Stages      map[string]string `json:"stages"`
-	Lines       []DetailLine      `json:"lines"`
-	Speakers    []SpeakerInfo     `json:"speakers"`
-	Todos       []core.TodoRow    `json:"todos"`
-	Insights    []core.Insight    `json:"insights"`
-	Corrections []CorrectionInfo  `json:"corrections"`
-	HasAudio    bool              `json:"has_audio"`
-	AudioURL    string            `json:"audio_url"`
-	People      []string          `json:"people"`
+	BuiltinModel string            `json:"builtin_model"`
+	SystemASR    bool              `json:"system_asr"`
+	ID           string            `json:"id"`
+	Title        string            `json:"title"`
+	TitleLocked  bool              `json:"title_locked"`
+	Kind         string            `json:"kind"`
+	Status       string            `json:"status"`
+	Stage        string            `json:"stage"`
+	StageLabel   string            `json:"stage_label"`
+	Progress     float64           `json:"progress"`
+	Error        string            `json:"error"`
+	Duration     float64           `json:"duration"`
+	RecordedAt   string            `json:"recorded_at"`
+	CreatedAt    string            `json:"created_at"`
+	Language     string            `json:"language"`
+	Notes        *core.Notes       `json:"notes"`
+	NotesStatus  string            `json:"notes_status"`
+	NotesModel   string            `json:"notes_model"`
+	NotesAt      string            `json:"notes_at"`
+	Tags         []string          `json:"tags"`
+	Folder       string            `json:"folder"`
+	Summary      string            `json:"summary"`
+	SourceName   string            `json:"source_name"`
+	SourcePath   string            `json:"source_path"`
+	Stages       map[string]string `json:"stages"`
+	Lines        []DetailLine      `json:"lines"`
+	Speakers     []SpeakerInfo     `json:"speakers"`
+	Todos        []core.TodoRow    `json:"todos"`
+	Insights     []core.Insight    `json:"insights"`
+	Corrections  []CorrectionInfo  `json:"corrections"`
+	HasAudio     bool              `json:"has_audio"`
+	AudioURL     string            `json:"audio_url"`
+	People       []string          `json:"people"`
 	// AutoFixed lines the word list fixed by itself, AutoFixes undoes them.
 	AutoFixed int     `json:"auto_fixed"`
 	AutoFixes []int64 `json:"auto_fixes"`
@@ -294,13 +300,16 @@ func (Library) Recording(id string) (Detail, error) {
 	}
 	owner := core.LoadSettings().OwnerName
 	lines := core.GetLines(id)
-	out := Detail{SystemASR: rec.Stages["transcribe"] == "done" && core.UsedSystemASR(id), ID: rec.ID, Title: rec.Title, TitleLocked: rec.TitleLocked, Kind: rec.Kind, Status: rec.Status,
+	out := Detail{ID: rec.ID, Title: rec.Title, TitleLocked: rec.TitleLocked, Kind: rec.Kind, Status: rec.Status,
 		Stage: rec.Stage, StageLabel: stageLabel(rec), Progress: rec.Progress, Error: rec.Error, Duration: rec.Duration,
 		RecordedAt: rec.RecordedAt, CreatedAt: rec.CreatedAt, Language: rec.Language, Notes: core.UnquoteMe(rec.Notes),
 		NotesStatus: rec.NotesStatus, NotesModel: rec.NotesModel, NotesAt: rec.NotesAt, Tags: rec.Tags, Summary: core.UnquoteMeIn(rec.Summary),
 		SourceName: rec.SourceName, SourcePath: rec.SourcePath, Stages: rec.Stages, People: core.Names(rec),
 		Lines: make([]DetailLine, len(lines)), Speakers: []SpeakerInfo{}, Todos: core.TodosOf(id), Insights: core.InsightsOf(id),
 		Corrections: []CorrectionInfo{}}
+	if rec.Stages["transcribe"] == "done" {
+		out.BuiltinModel, out.SystemASR = core.SavedASR(id)
+	}
 	by := map[int]*SpeakerInfo{}
 	order := []int{}
 	for i, l := range lines {
@@ -588,11 +597,13 @@ type PublicLLM struct {
 	HasKey          bool   `json:"has_key"`
 	KeyHint         string `json:"key_hint"`
 	// Reach is where recordings' text goes.
-	Reach core.Reach `json:"reach"`
+	Reach   core.Reach `json:"reach"`
+	Consent string     `json:"consent"`
 }
 
 // PublicASR are the transcription settings without the key.
 type PublicASR struct {
+	Consent   string `json:"consent"`
 	SystemASR bool   `json:"system_asr"`
 	Provider  string `json:"provider"`
 	BaseURL   string `json:"base_url"`
@@ -619,6 +630,7 @@ type PublicSettings struct {
 	LLMs      []PublicLLM       `json:"llms"`
 	LLMUses   map[string]string `json:"llm_uses"`
 	LLMBackup bool              `json:"llm_backup"`
+	Privacy   core.ModelPrivacy `json:"privacy"`
 	ASR       PublicASR         `json:"asr"`
 	// Keys are the saved keys by service, masked.
 	Keys         map[string]string `json:"keys"`
@@ -659,16 +671,19 @@ func publicSettings() PublicSettings {
 		if id := core.GuessURL(v.BaseURL); mark == "custom" && id != "" {
 			mark = id
 		}
+		notice := v.Notice()
+		approved := notice.Accepted(v.Consent)
 		llms = append(llms, PublicLLM{ID: v.ID, Provider: v.Provider, Title: v.Title(), Name: v.Name, Mark: mark, API: v.API,
 			BaseURL: v.BaseURL, Model: v.Model, ReasoningEffort: v.ReasoningEffort, HasKey: v.APIKey != "", KeyHint: core.MaskKey(v.APIKey),
-			Reach: core.ReachOf(v.Service(), v.BaseURL, v.Model)})
+			Reach: notice.Reach, Consent: approved})
 	}
 	return PublicSettings{OwnerName: s.OwnerName, OwnerAliases: s.OwnerAliases, Language: s.Language, Shown: pickedLanguage(),
 		Appearance: string(mygo.Theme.Source()),
 		LLMs:       llms, LLMUses: s.LLMUses, LLMBackup: s.LLMBackup,
+		Privacy: s.ModelPrivacy(),
 		ASR: PublicASR{SystemASR: !s.ASR.DisableSystem, Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
 			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR),
-			Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model)},
+			Consent: s.ASR.Notice().Accepted(s.ASR.Consent), Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model)},
 		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),
 		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix(), ModelHub: s.ModelHub, Agent: s.Agent}
 }
@@ -810,7 +825,7 @@ func (Library) SetOpenAtLogin(on bool) error {
 		log.Printf("open at login: %v", err)
 		switch runtime.GOOS {
 		case "darwin":
-			return i18n.Error("设置失败：请从「应用程序」中打开 ActaViva")
+			return i18n.Error("设置失败：请从「应用程序」中打开「记得」")
 		case "linux":
 			return i18n.Error("无法更改登录启动设置，请检查 autostart 文件夹的写入权限")
 		default:

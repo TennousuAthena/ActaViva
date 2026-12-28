@@ -2,7 +2,7 @@
 // goes, said before it is used (Reach in internal/core/providers.go), and the
 // list a model is picked from.
 import { html } from "htm/preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { ModelInfo, Reach } from "./mygo";
 import { I, Icon } from "./icons";
 import { value } from "./ui";
@@ -10,31 +10,65 @@ import { sentences, tr } from "./i18n";
 
 export type What = "asr" | "llm";
 export type Models = { list: ModelInfo[]; error: string } | null;
-export const HERE: Reach = { where: "here", host: "", plain: false };
+
+// The built-in catalog records the actual precision in the repository ID.
+// Leave custom models alone and keep the original ID for requests.
+export function builtinModelLabel(id: string): string {
+  const m = /^aufklarer\/Qwen3-ASR-(0\.6|1\.7)B-MLX-([48])bit$/i.exec(id);
+  if (m) return "Qwen3-ASR " + m[1] + "B (" + m[2] + "-bit)";
+  return id;
+}
+
+// Keep the field visible while an optional-key service is being corrected.
+export function useKeyPrompt(models: Models, supplied: boolean) {
+  const rejected = models?.error === tr("API Key 无效");
+  const [prompt, setPrompt] = useState(false);
+  useEffect(() => { if (rejected) setPrompt(true); }, [rejected]);
+  const message = supplied ? tr("API Key 无效") : tr("请填写 API Key");
+  return { keyBad: rejected, promptKey: prompt || rejected, keyError: message };
+}
 
 // MARK: - Where it goes
 
-/** Where what a service gets goes, in a few words. */
-export function Where({ what, reach: r }: { what: What; reach: Reach }) {
-  const text = r.where === "here" && r.host ? tr`本机 · ${r.host}` : r.where === "here" ? (what === "asr" ? tr("录音不离开本机") : tr("内容不离开本机")) : r.where === "relay" ? tr`经 ${r.host} 上传` : tr`上传到 ${r.host}`;
-  return html`<span class=${"where" + (r.where === "here" ? "" : " out")}><${Icon} of=${r.where === "here" ? I.local : I.cloud} />${text}</span>`;
+export type Tone = "good" | "info" | "error";
+export const toneIcon = { good: I.done, info: I.info, error: I.error };
+export const reachTone = (r: Reach): Tone => r.where === "invalid" ? "error" : r.where === "here" && !r.host ? "good" : "info";
+
+export function Signal({ tone, text }: { tone: Tone; text: string }) {
+  return html`<span class="signal" data-tone=${tone}><${Icon} of=${toneIcon[tone]} /><span>${text}</span></span>`;
 }
 
-/** Tells, before a service is used, who will have the recordings. */
-export function Privacy({ what, reach: r, name }: { what: What; reach: Reach; name: string }) {
-  const asr = what === "asr";
-  if (r.where === "here") {
-    return r.host ? html`<div class="privacy" role="note"><${Icon} of=${I.local} /><div><b>${tr("此服务运行在本机")}</b>
-      <p>${asr ? tr("如果它会转发到其他服务，录音也会上传，对方可以读取。") : tr("如果它会转发到其他服务，原文和纪要也会上传，对方可以读取。")}</p></div></div>` : null;
-  }
-  const title = r.where === "device" ? (asr ? tr("录音会发送到另一台设备") : tr("原文和纪要会发送到另一台设备"))
-    : asr ? tr`录音会上传到 ${name}` : r.where === "relay" && r.host === "magpie" ? tr`原文和纪要会经 ${r.host} 上传` : tr`原文和纪要会上传到 ${name}`;
-  const what_ = asr ? tr`转写时，整段录音会发送到 ${r.host}。` : r.where === "relay" ? tr`${r.host === "magpie" ? "magpie" : name} 会把录音的全部原文和纪要转发给所选模型的服务方。` : tr`生成纪要和问答时，录音的全部原文和纪要会发送到 ${r.host}。`;
-  const read = r.where === "device" ? tr("能管理该设备的人可以读取这些内容。") : tr("服务方可以读取这些内容。");
-  return html`<div class="privacy" role="note"><${Icon} of=${I.cloud} /><div>
-    <b>${title}</b>
-    <p>${sentences(what_, read, r.plain && r.where !== "relay" && tr("连接未加密，同一网络中的其他人也可能看到。"))}</p>
-    <p>${asr ? tr("涉及他人隐私或机密的录音，建议使用本机转写。") : tr("涉及他人隐私或机密的录音，建议使用本机的模型。")}</p></div></div>`;
+// Show one short state. The editor retains the recipient and full disclosure.
+export function Where({ what, reach: r, error, review }: { what: What; reach: Reach; error?: string; review?: boolean }) {
+  const text = r.where === "invalid" ? tr("地址无效") : r.where === "here" && r.host ? tr`本机接口 · ${r.host}`
+    : r.where === "here" ? (what === "asr" ? tr("本机转写") : tr("本机处理"))
+    : r.where === "relay" ? tr`经 ${r.host} 上传` : tr`上传到 ${r.host}`;
+  const label = r.where === "invalid" ? text : review ? tr("待确认") : r.where === "cloud" || r.where === "relay" ? tr("云端") : text;
+  return html`<span class="where" title=${error || text}>
+    ${error ? html`<${Signal} tone="error" text=${error} />` : html`<${Signal} tone=${review && r.where !== "invalid" ? "info" : reachTone(r)} text=${label} />`}
+    ${!error && r.plain && html`<${Signal} tone="error" text=${tr("连接未加密")} />`}
+  </span>`;
+}
+
+/** Describe this service only. Local transcription does not imply local notes. */
+export function Privacy({ what, reach: r, accepted }: { what: What; reach: Reach; accepted?: boolean }) {
+  const [expanded, expand] = useState(false);
+  const tone = reachTone(r);
+  if (tone === "error") return html`<div class="svc-err" role="alert"><${Signal} tone="error" text=${tr("地址无效")} /></div>`;
+  const audio = what === "asr", local = tone === "good", gateway = r.where === "here" && !!r.host;
+  const title = local ? (audio ? tr("录音仅在本机转写") : tr("此模型仅在本机处理文字"))
+    : gateway ? tr`本机接口 · ${r.host}` : audio ? (r.where === "relay" ? tr`录音会经 ${r.host} 上传` : tr`录音会上传至 ${r.host}`)
+    : r.where === "relay" ? tr`原文和纪要会经 ${r.host} 上传` : tr`原文和纪要会发送至 ${r.host}`;
+  const who = local ? "" : gateway ? (audio ? tr("如果它会转发到其他服务，录音也会上传，对方可以读取。") : tr("如果此服务转发文字，接收方也可以读取。"))
+    : r.where === "device" ? tr("能管理该设备的人可以读取这些内容。") : tr("服务方可以读取这些内容。");
+  const body = audio ? sentences(!local && tr("转写服务会收到整段录音。"), who)
+    : sentences(tr("开启实时转写后，纪要模型会分批接收转写文字，自动生成实时总结，不接收音频。"),
+        tr("生成纪要、问答和洞察时，模型会接收相关原文和纪要。"), who);
+  return html`${accepted && html`<button class="privacy-toggle" data-tone=${tone} aria-expanded=${expanded} onClick=${() => expand(!expanded)}>
+    <${Icon} of=${toneIcon[tone]} />${tr("使用范围")}<${Icon} of=${expanded ? I.up : I.down} /></button>`}
+  ${(!accepted || expanded) && html`<div class="privacy" role="note" data-tone=${tone}>
+    <${Icon} of=${toneIcon[tone]} /><div><b>${title}</b>${body && html`<p>${body}</p>`}</div>
+  </div>`}${r.plain && html`<div class="svc-err" role="alert"><${Signal} tone="error" text=${tr("连接未加密，同一网络中的其他人也可能看到。")} /></div>`}`;
 }
 
 // MARK: - Its models
@@ -43,7 +77,7 @@ export function Privacy({ what, reach: r, name }: { what: What; reach: Reach; na
 export function PickModel({ models, value: v, set, fallback }: { models: Models; value: string; set: (id: string) => void; fallback: boolean }) {
   const [q, setQ] = useState("");
   if (models === null) return html`<div class="mdls-wait"><${Icon} of=${I.loader} spin />${tr("正在获取模型")}</div>`;
-  const all = v && !models.list.some((m) => m.id === v) ? [{ id: v }, ...models.list] : models.list;
+  const all = models.list.length && v && !models.list.some((m) => m.id === v) ? [{ id: v }, ...models.list] : models.list;
   const k = q.trim().toLowerCase();
   const shown = all.filter((m) => !k || m.id.toLowerCase().includes(k) || (m.label || "").toLowerCase().includes(k));
   const row = (id: string, label: string) => html`<button class=${"mdl" + (v === id ? " on" : "")} role="radio" aria-checked=${v === id ? "true" : "false"} key=${id} onClick=${() => set(id)}>
@@ -55,5 +89,5 @@ export function PickModel({ models, value: v, set, fallback }: { models: Models;
       ${fallback && !k && row("", tr("默认模型"))}
       ${shown.slice(0, 60).map((m) => row(m.id, m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id))}
       ${k && !all.some((m) => m.id.toLowerCase() === k) && row(q.trim(), tr`使用「${q.trim()}」`)}</div>`}
-    ${models.error && html`<p class="mdls-note dim">${models.error}</p>`}</div>`;
+    ${models.error && html`<p class="mdls-note" role="alert"><${Signal} tone="error" text=${models.error} /></p>`}</div>`;
 }
