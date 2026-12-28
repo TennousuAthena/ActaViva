@@ -1,4 +1,4 @@
-// Collects the license texts of what the app bundles into
+// Collects license texts for bundled components and optional models into
 // resources/licenses.txt, which ships in it (THIRD_PARTY_NOTICES.md lists
 // them). Run it after changing dependencies, once the speech module was
 // built: bun run licenses
@@ -28,9 +28,28 @@ const add = (name: string, dir: string) => {
   found.push({ name, text });
 };
 
+// The optional model files are downloaded separately on supported Macs.
+// Put their credit and full license first, sharing the text with dependencies.
+const models = ["0.6B", "1.7B"];
+const modelNotice = [
+  "Qwen3-ASR · Apache-2.0",
+  "ActaViva for macOS · Optional transcription models downloaded on demand",
+  "",
+  "Original models by the Qwen team, Alibaba Cloud",
+  ...models.map(size => "https://huggingface.co/Qwen/Qwen3-ASR-" + size),
+  "",
+  "MLX conversions by aufklarer (4-bit downloads, 8-bit for existing settings)",
+  ...[4, 8].flatMap(bits => models.map(size => "https://huggingface.co/aufklarer/Qwen3-ASR-" + size + "-MLX-" + bits + "bit")),
+].join("\n");
+found.push({ name: "Qwen3-ASR (originals and MLX conversions)", text: [readFileSync("licenses/Apache-2.0.txt", "utf8").trim()] });
+
 // The page: package.json's dependencies are what it bundles.
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-for (const name of Object.keys(pkg.dependencies)) add(name, join("node_modules", name));
+for (const name of Object.keys(pkg.dependencies)) {
+  // LobeHub's npm archive omits its license. Keep the upstream text with the logo notices.
+  add(name, name === "@lobehub/icons-static-svg" ? "licenses/lobe-icons" : join("node_modules", name));
+}
+add("magpie logo (github.com/yetone/magpie)", "licenses/magpie");
 
 // Go: the modules the program links.
 const mods = execSync(`go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' ./cmd/actaviva`, { encoding: "utf8", env: { ...process.env, CGO_ENABLED: "0" } });
@@ -53,7 +72,7 @@ for (const name of ["mlx", "mlx-c", "metal-cpp", "fmt", "json"]) add(`${name} (i
 // Components under the very same text share it.
 const byText = new Map<string, string[]>();
 for (const f of found) for (const t of f.text) byText.set(t, [...(byText.get(t) || []), f.name]);
-const rule = "=".repeat(78);
-writeFileSync("resources/licenses.txt", "The components ActaViva bundles, and their licenses.\n\n" +
+const rule = "=".repeat(68);
+writeFileSync("resources/licenses.txt", modelNotice + "\n\n" +
   [...byText].map(([text, names]) => `${rule}\n${names.join("\n")}\n${rule}\n\n${text}\n`).join("\n"));
 console.log(`${found.length} components, ${byText.size} texts`);

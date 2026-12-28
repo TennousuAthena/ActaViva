@@ -1,6 +1,6 @@
 # Third-party notices
 
-ActaViva is licensed under the MIT License ([LICENSE](LICENSE)). It builds on the works below, each under its own license. The full texts of what the app bundles are in [resources/licenses.txt](resources/licenses.txt), which ships inside it (`bun run licenses` collects them).
+ActaViva is licensed under the MIT License ([LICENSE](LICENSE)). It builds on the works below, each under its own license. The license texts for the built-in Qwen3-ASR models and bundled components are in [resources/licenses.txt](resources/licenses.txt), which ships inside it (`bun run licenses` collects them).
 
 ## Adapted from Cicada
 
@@ -25,7 +25,8 @@ Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), w
 | [htm](https://github.com/developit/htm) | Apache-2.0 |
 | Reicon (`reicon-preact`) | MIT |
 | [Geist](https://vercel.com/font) | OFL-1.1 |
-| LobeHub icons (`@lobehub/icons-static-svg`) | MIT; each mark belongs to its company |
+| [LobeHub icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg`) | [MIT](licenses/lobe-icons/LICENSE), Copyright (c) 2023 LobeHub |
+| [magpie logo](https://github.com/yetone/magpie/blob/main/site/public/img/magpie.svg), via LobeHub | [MIT](licenses/magpie/LICENSE), Copyright (c) 2026 yetone ([upstream license](https://github.com/yetone/magpie/blob/main/LICENSE)) |
 | [DiceBear](https://www.dicebear.com) (`@dicebear/core`) | MIT |
 | Notionists, Notionists Neutral (`@dicebear/notionists`, `@dicebear/notionists-neutral`) | code MIT; artwork by Zoish, CC0 1.0 |
 | [go-sqlite3](https://github.com/mattn/go-sqlite3) and [SQLite](https://sqlite.org/copyright.html) (HarmonyOS) | MIT and public domain |
@@ -34,6 +35,8 @@ Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), w
 | [golang.org/x](https://pkg.go.dev/golang.org/x) (crypto, image, [net/websocket](https://pkg.go.dev/golang.org/x/net/websocket), sys, text) | BSD-3-Clause |
 | [go-text/typesetting](https://github.com/go-text/typesetting) | Unlicense or BSD-3-Clause |
 | [CIRCL](https://github.com/cloudflare/circl) | BSD-3-Clause |
+
+Service names and logos identify compatible services. They belong to their respective owners. Their use does not imply affiliation or endorsement.
 
 In the speech engine of the macOS app:
 
@@ -55,7 +58,7 @@ The app doesn't contain these models. It downloads the ones it needs from Huggin
 |---|---|---|
 | [Pyannote-Community-1-CoreML](https://huggingface.co/aufklarer/Pyannote-Community-1-CoreML): who speaks when | [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), by pyannote | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [WeSpeaker-ResNet34-LM-CoreML](https://huggingface.co/aufklarer/WeSpeaker-ResNet34-LM-CoreML): voiceprints | [pyannote/wespeaker-voxceleb-resnet34-LM](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM) | MIT |
-| [Qwen3-ASR-0.6B-MLX-4bit](https://huggingface.co/aufklarer/Qwen3-ASR-0.6B-MLX-4bit), [Qwen3-ASR-1.7B-MLX-4bit](https://huggingface.co/aufklarer/Qwen3-ASR-1.7B-MLX-4bit): the built-in transcription | [Qwen/Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B), [Qwen/Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) | Apache-2.0 |
+| [Qwen3-ASR-0.6B-MLX-4bit](https://huggingface.co/aufklarer/Qwen3-ASR-0.6B-MLX-4bit), [Qwen3-ASR-1.7B-MLX-4bit](https://huggingface.co/aufklarer/Qwen3-ASR-1.7B-MLX-4bit), [Qwen3-ASR-0.6B-MLX-8bit](https://huggingface.co/aufklarer/Qwen3-ASR-0.6B-MLX-8bit), [Qwen3-ASR-1.7B-MLX-8bit](https://huggingface.co/aufklarer/Qwen3-ASR-1.7B-MLX-8bit). The app offers the 4-bit versions and also supports previously selected 8-bit models. | [Qwen/Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B), [Qwen/Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) | Apache-2.0 |
 | [Silero-VAD-v6.2.1-MLX](https://huggingface.co/aufklarer/Silero-VAD-v6.2.1-MLX): where someone speaks | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) | MIT |
 | [ReDimNet2-B6-CoreML](https://huggingface.co/aufklarer/ReDimNet2-B6-CoreML), only for a voiceprint folder shared with another program | [PalabraAI/redimnet2](https://github.com/PalabraAI/redimnet2) | MIT |
 | [CamPlusPlus-Speaker-CoreML](https://huggingface.co/aufklarer/CamPlusPlus-Speaker-CoreML), likewise | [3D-Speaker](https://github.com/modelscope/3D-Speaker) | Apache-2.0 |
