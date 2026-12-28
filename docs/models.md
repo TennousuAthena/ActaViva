@@ -1,0 +1,34 @@
+# Transcription, notes and live maps
+
+[ActaViva](../README.md) · [简体中文](models.zh-CN.md) · [Privacy policy](privacy.md)
+
+## Choose a transcription engine
+
+Open **Settings → Models → Transcription** and select the spoken language. For offline use, prepare the model or language pack before the meeting. A language model is optional.
+
+| Option | What runs where |
+| --- | --- |
+| Built-in · Standard | Qwen3-ASR 0.6B, MLX 4-bit, about 713 MB on Apple silicon with macOS 15+ |
+| Built-in · High accuracy | Qwen3-ASR 1.7B, MLX 4-bit, about 2.2 GB on the same Macs |
+| Local service | A new Mac library prefers oMLX if a speech model is available. Other desktop options include whisper.cpp and OpenAI-compatible services. Check the address of the server. |
+| System transcription | Offline Apple Speech on Mac, SAPI on Windows, English PocketSphinx on Linux, or Mandarin Core Speech Kit on HarmonyOS PC |
+| Cloud service | Saved audio goes to Ant Ling, Qwen, Zhipu, OpenAI, SiliconFlow, Groq, Mistral, ElevenLabs (Scribe v3 or v2) or your chosen custom endpoint. |
+
+The built-in models download on first use. You can download them ahead of time and choose the source under **More options**. Automatic mode tries Hugging Face, then hf-mirror.com. **Settings → About → Third-party licenses** lists the original models, the MLX conversions and the Apache-2.0 license.
+
+System transcription is enabled by default. If the primary recognizer fails or returns no text, the app can retry the whole recording offline. **Test** checks only the selected service. On Ubuntu, install `pocketsphinx` and `pocketsphinx-en-us` for offline English dictation.
+
+## Follow a meeting
+
+![Live transcript and locally extracted decisions, actions and questions from a synthetic meeting](images/recording-live.en.png)
+
+Use the arrow beside **Record** to enable the live transcript. Live audio stays on the device. Select a map point to see the corresponding words. After saving, use the time link to replay the audio. Speaker matches are estimates. You can correct them in the transcript.
+
+- **Mac** groups points locally until you approve a notes model. It then sends that model batches of confirmed text. If the model changes or becomes unavailable, local extraction continues. Live summaries never switch to a backup service.
+- **HarmonyOS PC** uses offline Mandarin recognition. You can enable a local model for the current recording. The [HarmonyOS guide](../harmony/README.md) covers interrupted sessions and recovery.
+
+## Connect a language model
+
+In **Settings → Models**, add GPT, Gemini, Claude, DeepSeek or a custom service. Assign models to notes, questions and insights separately. Review the recipient and data before saving. Reopen **Data sharing** for details. A change of service, endpoint or model requires confirmation again.
+
+A local gateway can forward content to the cloud. If you turn on automatic switching, backup models can also receive text for the selected task. It is off by default. [Connected agents](cli.md#connect-an-mcp-client) have separate permissions.
