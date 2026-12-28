@@ -31,6 +31,38 @@
     {
       "name": "tint",
       "value": "#E3ECFA"
+    },
+    {
+      "name": "good",
+      "value": "#137344"
+    },
+    {
+      "name": "info",
+      "value": "#155CAC"
+    },
+    {
+      "name": "error",
+      "value": "#B4232F"
+    },
+    {
+      "name": "good_soft",
+      "value": "#EAF7EF"
+    },
+    {
+      "name": "info_soft",
+      "value": "#EBF3FF"
+    },
+    {
+      "name": "error_soft",
+      "value": "#FDEFF0"
+    },
+    {
+      "name": "development",
+      "value": "#AC4C00"
+    },
+    {
+      "name": "development_soft",
+      "value": "#FFF0DE"
     }
   ]
 }

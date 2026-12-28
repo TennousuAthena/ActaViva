@@ -1,17 +1,28 @@
 # ActaViva for HarmonyOS PC
 
-Experimental native build for ARM64 2-in-1 devices running HarmonyOS 7 (API 26). The window uses ArkUI. AudioKit records, MediaKit plays audio and the platform codecs decode imported files. The app runs its own signed copy of the Go recording library and SQLite with FTS5 in its sandbox. The two processes communicate over a private socket pair. There is no desktop host, browser or listening port.
+Experimental native build for ARM64 2-in-1 devices running HarmonyOS 7 (API 26). The window uses ArkUI. AudioKit records, MediaKit plays audio and the platform codecs decode imported files. The app runs its own signed copy of the Go recording library and SQLite with FTS5 in its sandbox. The two processes communicate over a private socket pair. The app needs no desktop host or browser. A loopback port opens only when you enable MCP in Settings.
 
-## Use
+## Recording and playback
 
-- Select **Record**, choose the microphone and/or supported system audio, then **Start recording**. Allow the system prompts for the chosen inputs. Pause and resume control capture. Keep the app open during a recording. If interrupted, use **Recover recording** in the library.
-- The live Mandarin transcript uses offline Core Speech Kit. With both inputs enabled the preview follows the microphone. **Finish** saves the mixed audio. Select **On device · Mandarin** for a full transcript of the saved file. A compatible offline engine must be present. The preview is never submitted to a service.
-- If you confirm transcription through a configured service and it fails or returns no text, ActaViva retries the saved recording with offline Mandarin dictation. Turn this off under the transcription service in **Settings**. The switch only controls automatic retries.
-- Import WAV, M4A, MP3, AAC, MP4 or transcript JSON with `segments`. Media imports store the first audio track as 16 kHz mono PCM, about 115 MB per hour. Keep the original for full fidelity. JSON imports ignore `source_file`.
-- Click timestamps to listen. Double-click text to edit, use the recording menu to undo, and export Markdown from the toolbar. Search covers titles, transcripts and indexed notes. Folders support one level of subfolders.
-- **Settings** follows the system appearance and language by default. It also accepts one OpenAI-compatible base URL and model for transcription, and another for notes and questions. Include the API prefix, usually `/v1`. No service is preconfigured. Review the destination before confirming. A transcription service receives the audio, while a text service can read transcripts, notes and questions. Use HTTPS. Keys are stored in the sandbox, never returned to the UI.
+- Use the arrow next to **Record** to select the microphone, system audio where supported, or both. The app remembers your choices. Enable **Live transcript** and start recording to open the meeting view. Click the sidebar timer to return after switching pages.
+- Offline Core Speech Kit recognizes Mandarin on supported devices. When both inputs are selected, the app aligns and mixes them on the recording clock. The recording continues if recognition stops. Retry when recording resumes.
+- Live speaker numbers are estimates based on short samples. Overlapping speech, similar voices and noise can cause mistakes. In **Voiceprints**, choose a single-speaker recording with the speaker’s consent. The app keeps features from the first 20 seconds locally for future matches.
+- The mind map groups nearby turns on device. Click a point to locate the speaker’s words. Optional **AI** organization needs a separate confirmation for each recording. Only recent transcript text goes to the chosen loopback model. Make sure your local service does not forward it. An unavailable or changed model returns the map to local extraction.
+- Keep the app open while recording. Pause, resume or stop in the recording controls. **Stop** saves audio, a time-linked map when available, and confirmed turns from an uninterrupted session. If transcription was interrupted, run recognition on the saved audio. If the app closed unexpectedly, choose **Recover recording** in the library.
+- Click timestamps or saved map points to listen. Double-click a paragraph to edit, press Enter to split it and choose a speaker for each part. Undo from the recording menu. Export Markdown from the toolbar.
+- Import WAV, M4A, MP3, AAC, MP4 or transcript JSON with `segments`. Media imports keep the first audio track as 16 kHz mono PCM, about 115 MB per hour. Keep the original for full fidelity. JSON imports ignore `source_file`.
+- Search titles, transcripts and indexed notes. Organize recordings with folders, subfolders, categories and tags. Ask across recordings from the sidebar or open a single recording for notes, insights and answers with citations.
 
-This version has its own library. It does not sync with a Mac. The macOS speech models, voiceprints, automatic speaker identification, multiple language-model routes, CLI and MCP are not included.
+## Settings and privacy
+
+- **General** follows the system language and appearance by default. Set your name and aliases here.
+- **Models** supports Ant Ling, Qwen, Zhipu, OpenAI, SiliconFlow, Groq, Mistral, ElevenLabs (Scribe v3 or v2) and custom OpenAI-compatible services for saved recordings without a transcript. If a confirmed service request fails or returns no text, the app can retry the whole file with offline Mandarin dictation. Turn off system fallback here to disable those retries.
+- Add GPT, Gemini, Claude, DeepSeek or multiple custom text services. The picker also checks the default loopback addresses of Ollama, llama.cpp and LM Studio for available models. Select separate models for notes, questions and insights. Use the service menu to order backups. Automatic switching is off by default and never applies to the live map. No service is preconfigured. Review the recipient when you first save a service or change its endpoint, protocol or model. After confirmation, open **Data sharing** to see the details. Transcription services receive audio. Text services can read transcripts, notes and questions. Use HTTPS for remote services.
+- **Vocabulary** manages corrections and automatic replacements. **Categories** manages recording types and tags.
+- **Agent** grants read-only or management access for this session. Copy the standard MCP configuration to a trusted local client. Its model can see what the client reads. Only `127.0.0.1` is supported. Closing the app stops the server.
+- **About** lists the website and GitHub separately. Click the version and short commit hash to copy the build number. Development builds carry an orange label. Read the [privacy policy](../docs/privacy.md) and licenses offline or check GitHub for the latest stable release. Updates are manual.
+
+This build keeps its own library in the app sandbox. It does not sync with a Mac. The macOS speech models, watched desktop folders, automatic Markdown export, launch at login, CLI and LAN MCP are unavailable.
 
 ## Build
 
@@ -29,6 +40,8 @@ harmony/build.sh
 hdc -t "$TARGET" install -r build/harmony-pc/ActaViva-signed.hap
 hdc -t "$TARGET" shell aa start -a EntryAbility -b dev.actaviva.app
 ```
+
+Local builds default to development mode. For an official release, use a clean checkout of the matching tag, a suitable signing profile and `ACTAVIVA_RELEASE_TAG=vX.Y.Z harmony/build.sh`. The build verifies the tag and selects release mode. `LLVM_OBJCOPY` can select a compatible local LLVM executable.
 
 ## Tests
 
@@ -53,7 +66,7 @@ hdc -t "$TARGET" shell aa start -a EntryAbility -b dev.actaviva.app
 hdc -t "$TARGET" shell hilog -x | grep 'ActaViva TEST'
 ```
 
-4. Check for `PASS service failure to offline transcript`. The empty reply fixture must fail with fallback off and produce “图书馆” with fallback on. A successful service response must skip offline recognition. After `PASS recording through Markdown`, force-stop and reopen this test app. Check for `PASS restart and cleanup`. The test also covers live partial results, pause and resume with injected audio, muted playback and seeking, decoding and import, search, edits, citations, tasks and Markdown generation. It does not grant permissions, record the room, automate the file picker or evaluate the quality of a text model.
+4. Check for `PASS live map, on-device AI route and saved evidence` and `PASS service failure to offline transcript`. The empty reply fixture must fail with fallback off and produce “图书馆” with fallback on. A successful service response must skip offline recognition. After `PASS recording through Markdown`, force-stop and reopen this test app. Check for `PASS restart and cleanup`. The test also covers input alignment, live partial results, switching back from the local test model to extraction, pause and resume with injected audio, muted playback and seeking, decoding and import, search, edits, citations, tasks and Markdown generation. It does not grant permissions, record the room, automate the file picker or evaluate the quality of a text model.
 5. Stop the fixture server and remove only the forwarding rule created for this test. Restore the ordinary package.
 
 ```sh

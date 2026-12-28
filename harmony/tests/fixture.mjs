@@ -44,6 +44,11 @@ Bun.serve({
       const request = await req.json()
       if (request.model !== 'fixture') return denied()
       const question = request.messages.at(-1).content
+      if (request.messages.some(m => m.role === 'system' && m.content.includes('topic tree'))) {
+        if (!question.includes('[0]')) return denied()
+        const content = JSON.stringify({topics:[{title:'Library', points:[{index:0, text:'Opening hours'}]}]})
+        return Response.json({ choices: [{ message: { role:'assistant', content }, finish_reason:'stop' }] })
+      }
       const content = question.includes('When?') ? '09:00 [L1]' : JSON.stringify(question.includes('English') ? english : chinese)
       return Response.json({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] })
     }

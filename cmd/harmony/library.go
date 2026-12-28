@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,16 +17,19 @@ import (
 )
 
 type card struct {
-	ID       string  `json:"id"`
-	Title    string  `json:"title"`
-	Date     string  `json:"date"`
-	Duration float64 `json:"duration"`
-	Folder   string  `json:"folder"`
-	Summary  string  `json:"summary"`
+	Kind     string   `json:"kind"`
+	Tags     []string `json:"tags"`
+	Audio    bool     `json:"audio"`
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	Date     string   `json:"date"`
+	Duration float64  `json:"duration"`
+	Folder   string   `json:"folder"`
+	Summary  string   `json:"summary"`
 }
 
 func summary(rec *core.Recording) card {
-	return card{rec.ID, rec.Title, rec.RecordedAt, rec.Duration, rec.Folder, rec.Summary}
+	return card{rec.Kind, append([]string{}, rec.Tags...), rec.AudioFile == "audio.wav", rec.ID, rec.Title, rec.RecordedAt, rec.Duration, rec.Folder, rec.Summary}
 }
 
 func library(r request) core.F {
@@ -44,7 +48,15 @@ func library(r request) core.F {
 		records = append(records, summary(rec))
 	}
 	folders := append([]core.FolderInfo{}, core.Folders()...)
-	return core.F{"records": records, "folders": folders, "todos": core.AllTodos("all"), "config": config(), "pending": core.PendingLive("")}
+	return core.F{
+		"kinds":   core.KindInfos(),
+		"tags":    append([]core.TagInfo{}, core.TagInfos()...),
+		"records": records,
+		"folders": folders,
+		"todos":   core.AllTodos("all"),
+		"config":  config(),
+		"pending": core.PendingLive(""),
+	}
 }
 
 func detail(rec *core.Recording) core.F {
@@ -52,17 +64,59 @@ func detail(rec *core.Recording) core.F {
 	if rec.AudioFile != "" {
 		path = filepath.Join(core.RecDir(rec.ID), filepath.Base(rec.AudioFile))
 	}
-	return core.F{"item": summary(rec), "audio": path, "lines": append([]core.Line{}, core.GetLines(rec.ID)...), "notes": rec.Notes, "undo": core.LastEdit(rec.ID) > 0, "speakers": rec.Speakers}
+	return core.F{
+		"item":     summary(rec),
+		"audio":    path,
+		"lines":    append([]core.Line{}, core.GetLines(rec.ID)...),
+		"notes":    rec.Notes,
+		"insights": append([]core.Insight{}, core.InsightsOf(rec.ID)...),
+		"topics":   core.SavedLiveOutline(rec.ID),
+		"undo":     core.LastEdit(rec.ID) > 0,
+		"speakers": rec.Speakers,
+	}
 }
 
 func run(method string, r request) (any, error) {
+	if method == "agentListen" {
+		return localAgent(context.Background(), method, r)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	switch method {
+	case "project":
+		return core.Project(), nil
+	case "checkUpdate":
+		return core.CheckUpdate(ctx)
+	case "liveTurn":
+		return liveTurn(ctx, r)
+	case "liveMap":
+		return core.RefineLiveMap(ctx, r.Model, r.Turns)
+	case "voiceList", "voiceAdd", "voiceDelete":
+		return voiceAction(method, r)
 	case "open":
 		return library(r), nil
+	case "modelNotice":
+		return draftNotice(r), nil
+	case "askLibrary":
+		// A missing recording ID must never broaden a single-recording question.
+		if !core.RouteFor(core.UseAsk).Ready() {
+			return nil, i18n.Error("未设置大模型")
+		}
+		return core.AskLibrary(ctx, r.Value, r.History)
+	case "llmLocal", "llmMove", "llmSave", "llmTest", "llmList", "llmDrop", "llmDefault", "llmUse", "llmBackup", "asrSave", "asrTest", "asrList":
+		return modelAction(ctx, method, r)
 	case "settings":
 		return saveConfig(r)
+	case "config":
+		return config(), nil
+	case "renameFolder":
+		return core.RenameFolder(r.Folder, r.Value)
+	case "deleteFolder":
+		return core.DeleteFolder(r.Folder)
+	case "words", "addWord", "applyWord", "dropWord", "autofix", "owner", "addKind", "updateKind", "dropKind", "renameTag", "dropTag":
+		return preferences(method, r)
+	case "agentSet", "agentInfo", "agentCopy", "agentRotate":
+		return localAgent(ctx, method, r)
 	case "newFolder":
 		return core.NewFolder(r.Folder, r.Value)
 	case "todo":
@@ -75,7 +129,7 @@ func run(method string, r request) (any, error) {
 	case "finish":
 		for _, dir := range core.PendingLive("") {
 			if dir == r.Value {
-				return core.FinishLive(ctx, dir, nil)
+				return finishMeeting(ctx, dir, r)
 			}
 		}
 		return nil, core.ErrSilent
@@ -87,6 +141,14 @@ func run(method string, r request) (any, error) {
 		return nil, i18n.Error("录音不存在")
 	}
 	switch method {
+	case "classify":
+		if r.Value != "auto" && core.KindName(r.Value) == "" {
+			return nil, i18n.Error("未知的场景")
+		}
+		if _, err := core.SetTags(rec.ID, r.Values); err != nil {
+			return nil, err
+		}
+		return true, core.UpdateRec(rec.ID, core.F{"kind": r.Value})
 	case "detail":
 		return detail(rec), nil
 	case "export":
@@ -102,14 +164,19 @@ func run(method string, r request) (any, error) {
 		return true, core.DeleteRec(rec.ID)
 	case "edit":
 		lines := core.GetLines(rec.ID)
-		if r.Index < 0 || r.Index >= len(lines) || strings.TrimSpace(r.Value) == "" {
+		if r.Index < 0 || r.Index >= len(lines) || lines[r.Index].Text != r.Was {
 			return nil, i18n.Error("原文已变化，请重试")
 		}
-		parts := []core.EditPart{}
-		for _, s := range strings.Split(r.Value, "\n") {
-			if v := strings.TrimSpace(s); v != "" {
-				parts = append(parts, core.EditPart{Speaker: lines[r.Index].Speaker, Text: v})
+		parts := r.Parts
+		if len(parts) == 0 {
+			for _, s := range strings.Split(r.Value, "\n") {
+				if v := strings.TrimSpace(s); v != "" {
+					parts = append(parts, core.EditPart{Speaker: lines[r.Index].Speaker, Text: v})
+				}
 			}
+		}
+		if len(parts) == 0 || slices.ContainsFunc(parts, func(p core.EditPart) bool { return strings.TrimSpace(p.Text) == "" }) {
+			return nil, i18n.Error("原文不能为空")
 		}
 		return core.EditLines(rec.ID, r.Index, 1, r.Was, parts)
 	case "undo":
@@ -125,7 +192,15 @@ func run(method string, r request) (any, error) {
 		if len(lines) == 0 {
 			return nil, i18n.Error("录音中未识别到语音")
 		}
-		return true, core.ReplaceLines(rec.ID, lines)
+		return true, saveLines(rec.ID, lines)
+	case "insight":
+		if !core.RouteFor(core.UseInsight).Ready() {
+			return nil, i18n.Error("未设置大模型")
+		}
+		return core.MakeInsight(ctx, r.ID, r.Value)
+	case "dropInsight":
+		_, err := core.DB.X("DELETE FROM insights WHERE rec_id=? AND id=?", r.ID, r.Index)
+		return true, err
 	case "notes":
 		if !core.RouteFor(core.UseNotes).Ready() {
 			return nil, i18n.Error("未设置大模型")
@@ -145,7 +220,7 @@ func run(method string, r request) (any, error) {
 		if !core.RouteFor(core.UseAsk).Ready() {
 			return nil, i18n.Error("未设置大模型")
 		}
-		a, err := core.AskRecording(ctx, r.ID, r.Value, nil)
+		a, err := core.AskRecording(ctx, r.ID, r.Value, r.History)
 		return a, err
 	}
 	return nil, errors.New("Unsupported operation")

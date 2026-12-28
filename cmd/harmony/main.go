@@ -53,6 +53,14 @@ type request struct {
 	ASR           service
 	LLM           service
 	Lines         []core.Line
+	Parts         []core.EditPart
+	History       []core.Turn
+	Turns         []core.LiveLine
+	Voices        core.LiveVoices
+	Topics        []core.LiveBranch
+	Model         string
+	Values        []string
+	Enabled       bool
 }
 
 func openLibrary(r request) error {
@@ -63,6 +71,10 @@ func openLibrary(r request) error {
 		time.Local = time.FixedZone("", r.UTCOffset*60)
 	}
 	core.Home = r.Home
+	if err := os.MkdirAll(r.Home, 0700); err != nil {
+		return err
+	}
+	os.Setenv("TMPDIR", r.Home)
 	core.VoiceprintDir = filepath.Join(core.Home, "voiceprints")
 	i18n.Set(r.Locale)
 	// DNS is owned by HarmonyOS, not a Linux resolv.conf.

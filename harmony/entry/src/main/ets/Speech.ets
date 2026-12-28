@@ -3,8 +3,8 @@ import { fileIo as fs } from '@kit.CoreFileKit'
 import { Line, Store } from './Store'
 
 // Core Speech Kit accepts raw mono 16 kHz audio in 20 or 40 ms packets.
-// It is offline, including for the rolling preview. A saved recording is
-// always transcribed anew, with a separate engine and a complete source.
+// Both live captions and complete file recognition use offline Mandarin.
+// A failed live session must leave the saved audio eligible for a full pass.
 export class LocalSpeech {
   private engine?: speechRecognizer.SpeechRecognitionEngine
   private session: string = Date.now().toString()
@@ -17,7 +17,12 @@ export class LocalSpeech {
   private partial: string = ''
   private failure: string = ''
   private preview: (text: string) => void
-  constructor(preview: (text: string) => void) { this.preview = preview }
+  private committed?: (line: Line) => void
+  private first: number = -1
+  constructor(preview: (text: string) => void, committed?: (line: Line) => void) {
+    this.preview = preview
+    this.committed = committed
+  }
   static supported(): boolean { return canIUse('SystemCapability.AI.SpeechRecognizer') }
   async start(): Promise<void> {
     if (!LocalSpeech.supported()) { throw new Error('unsupported') }
@@ -32,8 +37,10 @@ export class LocalSpeech {
       onError: (_id: string, code: number, message: string) => { this.failure = code.toString() + ' ' + message },
       onResult: (_id: string, result: speechRecognizer.SpeechRecognitionResult) => {
         if (this.stopped) { return }
-        this.partial = result.result.trim()
-        if (this.partial) { this.preview(this.partial) }
+        if (result.result.trim()) {
+          this.partial = result.result.trim()
+          this.preview(this.partial)
+        }
         if (result.isFinal || result.isLast) { this.commit() }
         if (result.isLast) { this.complete = true }
       }
@@ -41,8 +48,12 @@ export class LocalSpeech {
     e.setListener(listener)
     // Supplying recognitionMode=0 would open a second microphone. The
     // default file mode takes only the samples passed to writeAudio.
-    e.startListening({ sessionId: this.session, audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 } })
+    // Long mode alone still defaults to a 20 second input limit on PC.
+    const options: Record<string, Object> = { 'online': 1, 'maxAudioDuration': 8 * 60 * 60 * 1000 }
+    e.startListening({ sessionId: this.session, extraParams: options,
+      audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 } })
     await this.wait(false)
+    if (this.pending.length) { this.append(new ArrayBuffer(0)) }
   }
   private async wait(end: boolean): Promise<void> {
     let until = Date.now() + (end ? 20000 : 8000)
@@ -55,17 +66,28 @@ export class LocalSpeech {
   private commit(): void {
     if (!this.partial) { return }
     const i = this.lines.length
-    this.lines.push({ idx: i, start: i > 0 ? this.lines[i - 1].end : 0, end: this.bytes / 32000, text: this.partial, speaker: -1 })
+    const last = i > 0 ? this.lines[i - 1].end : 0
+    const line: Line = { idx: i, start: Math.max(last, this.first), end: this.bytes / 32000, text: this.partial, speaker: -1 }
+    this.lines.push(line)
+    this.first = -1
+    this.committed?.(line)
     this.partial = ''
   }
   append(data: ArrayBuffer): void {
-    if (!this.ready || this.stopped) { return }
-    if (this.failure || this.complete) { throw new Error('ended') }
+    if (this.stopped) { return }
+    if (this.failure || this.complete || this.pending.length > 32000 * 9) { throw new Error('ended') }
     const chunk = new Uint8Array(this.pending.length + data.byteLength)
     chunk.set(this.pending)
     chunk.set(new Uint8Array(data), this.pending.length)
+    if (!this.ready) { this.pending = chunk; return }
     let pos = 0
     while (pos + 640 <= chunk.length) {
+      if (this.first < 0) {
+        const frame = new Int16Array(chunk.buffer, pos, 320)
+        for (let i = 0; i < 320; i += 4) {
+          if (Math.abs(frame[i]) > 450) { this.first = this.bytes / 32000; break }
+        }
+      }
       this.engine?.writeAudio(this.session, chunk.slice(pos, pos + 640))
       pos += 640
       this.bytes += 640
@@ -94,6 +116,23 @@ export class LocalSpeech {
       fs.closeSync(file)
       this.close()
     }
+  }
+  async flush(): Promise<boolean> {
+    if (this.ready && !this.failure && !this.complete && !this.stopped) {
+      try {
+        this.engine?.finish(this.session)
+        const until = Date.now() + 1800
+        while (!this.stopped && !this.failure && !this.complete && Date.now() < until) {
+          await new Promise<void>(resolve => setTimeout(resolve, 40))
+        }
+      } catch (_) {}
+    }
+    const finished = this.ready && this.complete && !this.failure && !this.stopped
+    // Unconfirmed words can still contribute to the map. A timeout or error
+    // must not turn an incomplete preview into a finished transcript.
+    this.commit()
+    this.close()
+    return finished
   }
   close(): void {
     this.stopped = true

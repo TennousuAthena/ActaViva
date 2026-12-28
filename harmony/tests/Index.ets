@@ -1,5 +1,6 @@
 // Test-only entry point. No microphone, real library, service keys or audible playback.
 import { fileIo as fs } from '@kit.CoreFileKit'
+import { Mixer, Notebook } from '../Notebook'
 import { Track, Player } from '../Audio'
 import { LocalSpeech, transcribeWithFallback } from '../Speech'
 import { decodeAudio } from '../Documents'
@@ -41,8 +42,15 @@ struct Index {
     this.report('caps offline=' + LocalSpeech.supported() + ' playbackCapture=' + canIUse('SystemCapability.Multimedia.Audio.PlaybackCapture'))
     const samples = await ctx.resourceManager.getRawFileContent('test.pcm')
     const dir = await db.call<string>('start', { mic: true })
+    const mix = new Mixer()
+    const a = new Int16Array(320).fill(22000)
+    const b = new Int16Array(320).fill(13000)
+    this.check(mix.feed(a.buffer, 0.02, false, true).byteLength === 0, 'wait for second input')
+    const both = new Int16Array(mix.feed(b.buffer, 0.02, true, true))
+    this.check(both.length === 320 && both[0] === 32767 && mix.flush().byteLength === 0, 'sample-aligned stereo capture')
+    const book = new Notebook(db, dir)
     let recognized = false
-    const live = new LocalSpeech((text: string) => { if (text.includes('图书馆')) { recognized = true } })
+    const live = new LocalSpeech((text: string) => { if (text.includes('图书馆')) { recognized = true } }, line => book.append(line, 0))
     await live.start()
     const track = new Track(dir, false, (buf: ArrayBuffer) => live.append(buf), () => { throw new Error('write') })
     this.report('capture')
@@ -54,14 +62,27 @@ struct Index {
       track.append(samples.slice(pos, pos + 1280).buffer as ArrayBuffer)
       await new Promise<void>(ok => setTimeout(ok, 40))
     }
-    live.close()
+    this.check(await live.flush(), 'live engine did not finish')
     this.check(recognized, 'no live transcript')
     this.report('live preview matched')
     await track.close()
     this.check(track.bytes === samples.byteLength && (await db.call<Shelf>('open')).pending.length === 1, 'recovery')
-    const id = await db.call<string>('finish', { value: dir })
+    // Exercise the same book and model route as the meeting window. Leave the
+    // full transcript empty so the service and fallback tests below can run.
+    const prefs = await db.call<Models>('settings', { llm: { url: 'http://127.0.0.1:31682/v1', model: 'fixture' } })
+    this.check(book.turns.length > 0 && !!prefs.liveModel, 'no live turns or local model')
+    book.select(prefs.liveModel!)
+    for (let i = 0; i < 100 && !book.failed && book.topics[0]?.title !== 'Library'; i++) {
+      await new Promise<void>(ok => setTimeout(ok, 50))
+    }
+    this.check(book.topics[0]?.title === 'Library' && book.topics[0].points[0].start === book.turns[0].start, 'local AI citation')
+    book.select('')
+    book.interrupted = true
+    const id = await book.finish()
     let rec = await db.call<Detail>('detail', { id: id })
     this.check(rec.item.duration === samples.length / 32000, 'duration')
+    this.check(!!rec.topics?.length && !rec.lines.length, 'map recovery')
+    this.report('PASS live map, on-device AI route and saved evidence')
     this.report('playback')
     const player = new Player()
     let position = 0

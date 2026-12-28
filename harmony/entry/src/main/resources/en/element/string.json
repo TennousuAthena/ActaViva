@@ -1,16 +1,12 @@
 {
   "string": [
     {
-      "name": "name",
-      "value": "ActaViva"
-    },
-    {
       "name": "record_reason",
       "value": "Record audio from the microphone when you start a recording."
     },
     {
       "name": "library",
-      "value": "Recordings"
+      "value": "All recordings"
     },
     {
       "name": "record",
@@ -54,7 +50,7 @@
     },
     {
       "name": "search",
-      "value": "Search recordings and transcripts"
+      "value": "Search"
     },
     {
       "name": "empty",
@@ -77,10 +73,6 @@
       "value": "System audio"
     },
     {
-      "name": "start",
-      "value": "Start recording"
-    },
-    {
       "name": "pause",
       "value": "Pause"
     },
@@ -90,7 +82,7 @@
     },
     {
       "name": "finish",
-      "value": "Finish"
+      "value": "Stop"
     },
     {
       "name": "recording",
@@ -103,10 +95,6 @@
     {
       "name": "preview",
       "value": "Live transcript"
-    },
-    {
-      "name": "preview_hint",
-      "value": "Mandarin preview stays on this PC. Transcribe the full recording after saving."
     },
     {
       "name": "preview_failed",
@@ -162,7 +150,15 @@
     },
     {
       "name": "send",
-      "value": "Ask"
+      "value": "Send"
+    },
+    {
+      "name": "system_speech",
+      "value": "System speech recognition"
+    },
+    {
+      "name": "mandarin",
+      "value": "Mandarin"
     },
     {
       "name": "local_asr",
@@ -221,10 +217,6 @@
       "value": "Cancel"
     },
     {
-      "name": "close",
-      "value": "Close"
-    },
-    {
       "name": "theme",
       "value": "Appearance"
     },
@@ -261,20 +253,16 @@
       "value": "API key (optional)"
     },
     {
+      "name": "key_required",
+      "value": "API key"
+    },
+    {
       "name": "key_saved",
       "value": "Key saved"
     },
     {
       "name": "clear",
       "value": "Clear"
-    },
-    {
-      "name": "warn_asr",
-      "value": "This service receives the full audio when you use it for transcription."
-    },
-    {
-      "name": "warn_llm",
-      "value": "The service can read transcripts, notes and questions you send it."
     },
     {
       "name": "warn_http",
@@ -287,10 +275,6 @@
     {
       "name": "failed",
       "value": "Couldn’t finish. Please try again."
-    },
-    {
-      "name": "formats",
-      "value": "WAV, M4A, MP3, AAC, MP4 and JSON transcripts"
     },
     {
       "name": "loading",
@@ -323,6 +307,570 @@
     {
       "name": "using_system",
       "value": "Switched to offline Mandarin dictation"
+    },
+    {
+      "name": "sources",
+      "value": "Sources"
+    },
+    {
+      "name": "both",
+      "value": "Microphone and system audio"
+    },
+    {
+      "name": "only_mic",
+      "value": "Microphone only"
+    },
+    {
+      "name": "only_system",
+      "value": "System audio only"
+    },
+    {
+      "name": "saving",
+      "value": "Saving the recording"
+    },
+    {
+      "name": "record_saved",
+      "value": "Recording saved"
+    },
+    {
+      "name": "general",
+      "value": "General"
+    },
+    {
+      "name": "models",
+      "value": "Models"
+    },
+    {
+      "name": "library_question",
+      "value": "Ask about your recordings"
+    },
+    {
+      "name": "no_model",
+      "value": "No language model set"
+    },
+    {
+      "name": "go_settings",
+      "value": "Open settings"
+    },
+    {
+      "name": "no_records_hint",
+      "value": "Choose Record or import a file"
+    },
+    {
+      "name": "ask_empty",
+      "value": "Import a recording to ask a question"
+    },
+    {
+      "name": "all",
+      "value": "All"
+    },
+    {
+      "name": "pending",
+      "value": "Open"
+    },
+    {
+      "name": "done",
+      "value": "Completed"
+    },
+    {
+      "name": "mind_map",
+      "value": "Mind map"
+    },
+    {
+      "name": "waiting",
+      "value": "Listening for speech"
+    },
+    {
+      "name": "empty_map",
+      "value": "Branches appear after a statement."
+    },
+    {
+      "name": "speaker",
+      "value": "Speaker "
+    },
+    {
+      "name": "unknown",
+      "value": "Unidentified"
+    },
+    {
+      "name": "follow",
+      "value": "Follow live"
+    },
+    {
+      "name": "retry",
+      "value": "Retry"
+    },
+    {
+      "name": "ai_local",
+      "value": "Local AI"
+    },
+    {
+      "name": "ai_config",
+      "value": "Set up local AI"
+    },
+    {
+      "name": "ai_action",
+      "value": "Organize with AI"
+    },
+    {
+      "name": "ai_question",
+      "value": "Organize this map with local AI?"
+    },
+    {
+      "name": "ai_warning",
+      "value": "This live transcript goes to the following local service. Check that it does not forward content."
+    },
+    {
+      "name": "ai_failed",
+      "value": "AI unavailable. Showing transcript excerpts."
+    },
+    {
+      "name": "turn_on",
+      "value": "Enable"
+    },
+    {
+      "name": "voices",
+      "value": "Voices"
+    },
+    {
+      "name": "voice_sample",
+      "value": "Add voice"
+    },
+    {
+      "name": "voice_hint",
+      "value": "Choose a single-speaker recording with consent. The first 20 seconds are analyzed locally. Matches are estimates."
+    },
+    {
+      "name": "voice_confirm",
+      "value": "This replaces any sample with the same name."
+    },
+    {
+      "name": "participants",
+      "value": "People in recordings"
+    },
+    {
+      "name": "voice_empty",
+      "value": "No voices enrolled"
+    },
+    {
+      "name": "choose_record",
+      "value": "Choose a recording"
+    },
+    {
+      "name": "myself",
+      "value": "Me"
+    },
+    {
+      "name": "owner",
+      "value": "Name"
+    },
+    {
+      "name": "aliases",
+      "value": "Aliases"
+    },
+    {
+      "name": "profile",
+      "value": "Me"
+    },
+    {
+      "name": "device",
+      "value": "This device"
+    },
+    {
+      "name": "location",
+      "value": "Library"
+    },
+    {
+      "name": "words",
+      "value": "Vocabulary"
+    },
+    {
+      "name": "kinds",
+      "value": "Categories"
+    },
+    {
+      "name": "kind",
+      "value": "Type"
+    },
+    {
+      "name": "tags",
+      "value": "Tags"
+    },
+    {
+      "name": "word",
+      "value": "Correct spelling"
+    },
+    {
+      "name": "heard",
+      "value": "Misheard forms, separated by commas"
+    },
+    {
+      "name": "note",
+      "value": "Note"
+    },
+    {
+      "name": "autofix",
+      "value": "Correct new transcripts automatically"
+    },
+    {
+      "name": "apply_old",
+      "value": "Correct past transcripts"
+    },
+    {
+      "name": "applied",
+      "value": "Paragraphs corrected"
+    },
+    {
+      "name": "add",
+      "value": "Add"
+    },
+    {
+      "name": "remove",
+      "value": "Remove"
+    },
+    {
+      "name": "name",
+      "value": "Name"
+    },
+    {
+      "name": "kind_hint",
+      "value": "Notes instructions"
+    },
+    {
+      "name": "kind_new",
+      "value": "Add type"
+    },
+    {
+      "name": "kind_drop",
+      "value": "Recordings will revert to the base type."
+    },
+    {
+      "name": "tag_hint",
+      "value": "Up to 8 tags, separated by commas"
+    },
+    {
+      "name": "agent_permission",
+      "value": "Access"
+    },
+    {
+      "name": "agent_manage",
+      "value": "Read and manage"
+    },
+    {
+      "name": "agent_read",
+      "value": "Read only"
+    },
+    {
+      "name": "agent_off",
+      "value": "Off"
+    },
+    {
+      "name": "agent_notice",
+      "value": "Local connections only, until the app quits. An agent may send transcripts and notes to its model."
+    },
+    {
+      "name": "agent_config",
+      "value": "Network configuration"
+    },
+    {
+      "name": "agent_copy",
+      "value": "Copy configuration"
+    },
+    {
+      "name": "agent_port",
+      "value": "Port"
+    },
+    {
+      "name": "agent_rotate",
+      "value": "Rotate key"
+    },
+    {
+      "name": "copied",
+      "value": "Copied"
+    },
+    {
+      "name": "default_model",
+      "value": "Default"
+    },
+    {
+      "name": "make_default",
+      "value": "Make default"
+    },
+    {
+      "name": "add_llm",
+      "value": "Add a language model"
+    },
+    {
+      "name": "custom",
+      "value": "Custom"
+    },
+    {
+      "name": "insight",
+      "value": "Insights"
+    },
+    {
+      "name": "backup",
+      "value": "Automatic failover"
+    },
+    {
+      "name": "backup_hint",
+      "value": "If a service fails, others may receive the same content."
+    },
+    {
+      "name": "model_test",
+      "value": "Test"
+    },
+    {
+      "name": "model_list",
+      "value": "Fetch models"
+    },
+    {
+      "name": "model_ok",
+      "value": "Test passed"
+    },
+    {
+      "name": "model_empty",
+      "value": "No matching models found"
+    },
+    {
+      "name": "model_hint",
+      "value": "Live transcription stays on this device."
+    },
+    {
+      "name": "model_delete",
+      "value": "The saved key will also be removed."
+    },
+    {
+      "name": "model_local",
+      "value": "Local AI available for maps"
+    },
+    {
+      "name": "model_unset",
+      "value": "Not set"
+    },
+    {
+      "name": "folder_remove",
+      "value": "Remove the folder and keep its recordings."
+    },
+    {
+      "name": "sprout",
+      "value": "Sprout"
+    },
+    {
+      "name": "critique",
+      "value": "Critique"
+    },
+    {
+      "name": "interrogate",
+      "value": "Challenge"
+    },
+    {
+      "name": "polish",
+      "value": "Polish"
+    },
+    {
+      "name": "show_live",
+      "value": "Open live transcript"
+    },
+    {
+      "name": "owner_rename",
+      "value": "This updates the name in recordings, notes and to-dos."
+    },
+    {
+      "name": "words_missing",
+      "value": "Add tags from a recording"
+    },
+    {
+      "name": "other_name",
+      "value": "Other name…"
+    },
+    {
+      "name": "split_hint",
+      "value": "Press Enter to assign a speaker to each part."
+    },
+    {
+      "name": "agent_rotate_hint",
+      "value": "The old key will stop working. Update the connection settings in your agent."
+    },
+    {
+      "name": "recheck",
+      "value": "Check again"
+    },
+    {
+      "name": "no_local_chat",
+      "value": "No local language models found"
+    },
+    {
+      "name": "move_up",
+      "value": "Move up"
+    },
+    {
+      "name": "move_down",
+      "value": "Move down"
+    },
+    {
+      "name": "custom_hint",
+      "value": "Add multiple OpenAI or Anthropic compatible services"
+    },
+    {
+      "name": "llm_hint",
+      "value": "Generate notes and answer questions"
+    },
+    {
+      "name": "local_transcript",
+      "value": "Audio stays on this device"
+    },
+    {
+      "name": "process_local",
+      "value": "On-device processing"
+    },
+    {
+      "name": "process_audio",
+      "value": "On-device transcription"
+    },
+    {
+      "name": "process_endpoint",
+      "value": "Local endpoint · %1$s"
+    },
+    {
+      "name": "process_forward",
+      "value": "Uploaded via %1$s"
+    },
+    {
+      "name": "process_upload",
+      "value": "Uploaded to %1$s"
+    },
+    {
+      "name": "process_invalid",
+      "value": "Invalid address"
+    },
+    {
+      "name": "process_asr",
+      "value": "Audio is uploaded to %1$s"
+    },
+    {
+      "name": "process_text",
+      "value": "Transcripts and notes are sent to %1$s"
+    },
+    {
+      "name": "process_relay",
+      "value": "Transcripts and notes are uploaded via %1$s"
+    },
+    {
+      "name": "process_relay_asr",
+      "value": "Audio is uploaded via %1$s"
+    },
+    {
+      "name": "process_local_text",
+      "value": "This model processes text on this device only"
+    },
+    {
+      "name": "process_audio_detail",
+      "value": "The transcription service receives the full recording."
+    },
+    {
+      "name": "process_text_detail",
+      "value": "For notes, answers and insights, the model receives relevant transcripts, notes and questions, but no audio."
+    },
+    {
+      "name": "process_device",
+      "value": "Anyone managing that device can access this content."
+    },
+    {
+      "name": "process_provider",
+      "value": "The provider can access this content."
+    },
+    {
+      "name": "process_confirm",
+      "value": "Agree and save"
+    },
+    {
+      "name": "process_add",
+      "value": "Agree and add"
+    },
+    {
+      "name": "about",
+      "value": "About"
+    },
+    {
+      "name": "open_license",
+      "value": "Open-source license"
+    },
+    {
+      "name": "privacy_policy",
+      "value": "Privacy policy"
+    },
+    {
+      "name": "read_failed",
+      "value": "Couldn’t open the document"
+    },
+    {
+      "name": "open_failed",
+      "value": "Couldn’t open the website"
+    },
+    {
+      "name": "update_failed",
+      "value": "Couldn’t check for updates. Try again later."
+    },
+    {
+      "name": "version_text",
+      "value": "Version %1$s"
+    },
+    {
+      "name": "checking",
+      "value": "Checking…"
+    },
+    {
+      "name": "view_release",
+      "value": "View release"
+    },
+    {
+      "name": "check_updates",
+      "value": "Check for updates"
+    },
+    {
+      "name": "project_site",
+      "value": "Website"
+    },
+    {
+      "name": "dev_build",
+      "value": "Dev build"
+    },
+    {
+      "name": "copy_version",
+      "value": "Copy version details"
+    },
+    {
+      "name": "copy_url",
+      "value": "Copy URL"
+    },
+    {
+      "name": "releases",
+      "value": "Release history"
+    },
+    {
+      "name": "model_review",
+      "value": "Review"
+    },
+    {
+      "name": "model_scope",
+      "value": "Data sharing"
+    },
+    {
+      "name": "model_review_action",
+      "value": "Review data sharing"
+    },
+    {
+      "name": "model_cloud",
+      "value": "Cloud"
+    },
+    {
+      "name": "model_upload",
+      "value": "Recordings are uploaded for transcription"
+    },
+    {
+      "name": "model_other",
+      "value": "Other services"
     }
   ]
 }

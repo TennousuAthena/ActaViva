@@ -1,132 +1,149 @@
 import { common } from '@kit.AbilityKit'
-import { Model, Models, Store } from './Store'
-import { LocalSpeech } from './Speech'
+import { Models, Store } from './Store'
 import { readTheme, theme, preferred, setLanguage } from './Theme'
 import { action, heading, caption } from './Controls'
+import { Vocabulary, splitNames } from './Words'
+import { ModelSettings } from './Models'
+import { AgentSettings } from './Agent'
+import { About } from './About'
 
 @Component
 export struct Settings {
   store: Store = new Store()
-  config: Models = { asr: { url: '', model: '' }, llm: { url: '', model: '' } }
+  @Prop config: Models
   saved: (config: Models) => void = () => {}
-  licenses: () => void = () => {}
+  models: boolean = false
+  @State sectionId: string = 'general'
   @State lang: string = preferred()
   @State appearance: number = -1
-  @State asr: Model = { url: '', model: '' }
-  @State llm: Model = { url: '', model: '' }
-  @State disableSystem: boolean = false
-  @State saving: boolean = false
+  @State owner: string = ''
+  @State aliases: string = ''
   @State message: ResourceStr = ''
+  @State busy: boolean = false
+  private scroller: Scroller = new Scroller()
   private ctx(): common.UIAbilityContext { return this.getUIContext().getHostContext() as common.UIAbilityContext }
+  private async chooseLanguage(code: string): Promise<void> {
+    try {
+      setLanguage(this.ctx(), code)
+      this.lang = code
+      // The privacy summary comes from the shared library in the requested language.
+      const next = await this.store.call<Models>('config')
+      if (this.lang === code) { this.config = next; this.saved(next) }
+    } catch (_) { this.message = $r('app.string.failed') }
+  }
   aboutToAppear(): void {
     this.appearance = readTheme(this.ctx())
-    this.disableSystem = !!this.config.disableSystem
-    this.asr = this.config.asr
-    this.llm = this.config.llm
+    this.sectionId = this.models ? 'models' : 'general'
+    this.owner = this.config.owner || ''
+    this.aliases = (this.config.aliases || []).join(', ')
   }
-  private async save(): Promise<void> {
-    if (this.saving) { return }
-    this.saving = true
+  private saveProfile(): void {
+    if (this.owner.trim() === this.config.owner) { this.profile(); return }
+    this.getUIContext().showAlertDialog({ title: this.owner.trim(), message: $r('app.string.owner_rename'),
+      primaryButton: { value: $r('app.string.cancel'), action: () => {} },
+      secondaryButton: { value: $r('app.string.save'), action: () => this.profile() } })
+  }
+  private async profile(): Promise<void> {
+    this.busy = true
     try {
-      const next = await this.store.call<Models>('settings', { asr: this.asr, llm: this.llm, disableSystem: this.disableSystem })
-      this.asr = next.asr
-      this.llm = next.llm
-      this.saved(next)
+      const config = await this.store.call<Models>('owner', { value: this.owner, values: splitNames(this.aliases) })
+      this.owner = config.owner || ''
+      this.aliases = (config.aliases || []).join(', ')
+      this.config = config
+      this.saved(config)
       this.message = $r('app.string.saved')
     } catch (e) { this.message = (e as Error).message || $r('app.string.failed') }
-    this.saving = false
+    finally { this.busy = false }
   }
   @Builder
-  option(title: Resource, value: number) {
-    Button(title, { type: ButtonType.Normal }).height(32).fontSize(14).fontColor($r('app.color.ink')).borderRadius(8)
-      .backgroundColor(this.appearance === value ? $r('app.color.page') : Color.Transparent)
+  section(symbol: Resource, label: ResourceStr, id: string) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 6 }) {
+        Image(symbol).width(18).height(18)
+        Text(label).fontSize(14).fontColor($r('app.color.ink')).fontFamily('Geist')
+      }
+    }.height(36).padding({ left: 10, right: 10 }).borderRadius(8)
+      .backgroundColor(this.sectionId === id ? $r('app.color.fill') : Color.Transparent)
       .onClick(() => {
-        try { theme(this.ctx(), value, true); this.appearance = value } catch (_) { this.message = $r('app.string.failed') }
+        if (this.sectionId !== 'about') { this.scroller.scrollEdge(Edge.Top) }
+        this.sectionId = id
+        this.message = ''
       })
   }
   @Builder
-  langButton(label: ResourceStr, value: string) {
-    Button(label, { type: ButtonType.Normal }).height(32).fontSize(14).fontColor($r('app.color.ink')).borderRadius(8)
-      .padding({ left: 12, right: 12 }).backgroundColor(this.lang === value ? $r('app.color.page') : Color.Transparent)
-      .onClick(() => {
-        try { setLanguage(this.ctx(), value); this.lang = value } catch (_) { this.message = $r('app.string.failed') }
-      })
-  }
-  private update(isASR: boolean, old: Model, url: string, model: string, key: string, clear: boolean): void {
-    const newAddress = url !== old.url
-    const next: Model = { url: url, model: model, key: newAddress ? '' : key,
-      saved: old.saved && !newAddress && !clear, clear: clear || newAddress }
-    if (isASR) { this.asr = next } else { this.llm = next }
-    this.message = ''
-  }
-  private model(isASR: boolean): Model { return isASR ? this.asr : this.llm }
-  @Builder
-  service(isASR: boolean) {
-    Column({ space: 12 }) {
-      Row() {
-        heading(isASR ? $r('app.string.asr_service') : $r('app.string.text_service'))
-        Blank()
-        if (this.model(isASR).url || this.model(isASR).model || this.model(isASR).saved || this.model(isASR).key) {
-          Text($r('app.string.clear')).fontColor($r('app.color.accent')).fontSize(14)
-            .onClick(() => this.update(isASR, this.model(isASR), '', '', '', true))
-        }
-      }.width('100%')
-      TextInput({ text: this.model(isASR).url, placeholder: $r('app.string.address') })
-        .fontSize(14).height(40).borderRadius(8).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
-        .onChange((s: string) => this.update(isASR, this.model(isASR), s, this.model(isASR).model, '', true))
-      Row({ space: 12 }) {
-        TextInput({ text: this.model(isASR).model, placeholder: $r('app.string.model') }).height(40).layoutWeight(1)
-          .fontSize(14).borderRadius(8).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
-          .onChange((s: string) => this.update(isASR, this.model(isASR), this.model(isASR).url, s, this.model(isASR).key || '', !!this.model(isASR).clear))
-        TextInput({ text: this.model(isASR).key || '', placeholder: this.model(isASR).saved ? $r('app.string.key_saved') : $r('app.string.key') })
-          .type(InputType.Password).height(40).layoutWeight(1).fontSize(14).borderRadius(8)
-          .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
-          .onChange((s: string) => this.update(isASR, this.model(isASR), this.model(isASR).url, this.model(isASR).model, s, true))
-      }
-      if (this.model(isASR).url.trim()) {
-        caption(isASR ? $r('app.string.warn_asr') : $r('app.string.warn_llm'))
-        if (this.model(isASR).url.startsWith('http://')) { caption($r('app.string.warn_http')) }
-        if (isASR && LocalSpeech.supported()) {
-          Row({ space: 12 }) {
-            Toggle({ type: ToggleType.Switch, isOn: !this.disableSystem }).selectedColor($r('app.color.accent'))
-              .onChange((enabled: boolean) => { this.disableSystem = !enabled; this.message = '' })
-            Text($r('app.string.system_fallback')).fontSize(14).fontColor($r('app.color.ink')).layoutWeight(1)
-          }.width('100%')
-        }
-        if (/^https?:\/\/(localhost|127\.|\[::1\])/.test(this.model(isASR).url)) { caption($r('app.string.warn_local')) }
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start).enabled(!this.saving)
+  general() {
+    Row({ space: 8 }) {
+      Image($r('app.media.ic_laptop')).width(18).height(18)
+      heading($r('app.string.device'))
+    }
+    Row({ space: 12 }) {
+      Text($r('app.string.language')).fontSize(14).fontColor($r('app.color.dim')).width(100)
+      Select([{ value: $r('app.string.auto_theme') }, { value: '简体中文' }, { value: '繁體中文' }, { value: 'English' }])
+        .selected(['', 'zh-Hans', 'zh-Hant', 'en'].indexOf(this.lang))
+        .value(this.lang ? this.lang === 'en' ? 'English' : this.lang === 'zh-Hans' ? '简体中文' : '繁體中文' : $r('app.string.auto_theme'))
+        .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).borderRadius(8).height(40).layoutWeight(1)
+        .onSelect(i => this.chooseLanguage(['', 'zh-Hans', 'zh-Hant', 'en'][i]))
+    }.width('100%')
+    Row({ space: 12 }) {
+      Text($r('app.string.theme')).fontSize(14).fontColor($r('app.color.dim')).width(100)
+      Select([{ value: $r('app.string.auto_theme') }, { value: $r('app.string.light_theme') }, { value: $r('app.string.dark_theme') }])
+        .selected([-1, 1, 0].indexOf(this.appearance))
+        .value(this.appearance === -1 ? $r('app.string.auto_theme') : this.appearance === 1 ? $r('app.string.light_theme') : $r('app.string.dark_theme'))
+        .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).borderRadius(8).height(40).layoutWeight(1)
+        .onSelect(i => {
+          const mode = [-1, 1, 0][i]
+          try { theme(this.ctx(), mode, true); this.appearance = mode } catch (_) { this.message = $r('app.string.failed') }
+        })
+    }.width('100%')
+    Row({ space: 12 }) {
+      Text($r('app.string.location')).fontSize(14).fontColor($r('app.color.dim')).width(100)
+      Text(this.store.home).fontSize(14).fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp).layoutWeight(1)
+    }.width('100%').height(40)
+    Row({ space: 8 }) {
+      Image($r('app.media.ic_user')).width(18).height(18)
+      heading($r('app.string.profile'))
+    }.margin({ top: 20 })
+    Row({ space: 12 }) {
+      Text($r('app.string.owner')).fontSize(14).fontColor($r('app.color.dim')).width(100)
+      TextInput({ text: this.owner }).fontSize(14).height(40).borderRadius(8).layoutWeight(1).backgroundColor($r('app.color.fill'))
+        .fontColor($r('app.color.ink')).onChange(v => { this.owner = v; this.message = '' })
+    }.width('100%')
+    Row({ space: 12 }) {
+      Text($r('app.string.aliases')).fontSize(14).fontColor($r('app.color.dim')).width(100)
+      TextInput({ text: this.aliases }).fontSize(14).height(40).borderRadius(8).layoutWeight(1).backgroundColor($r('app.color.fill'))
+        .fontColor($r('app.color.ink')).onChange(v => { this.aliases = v; this.message = '' })
+    }.width('100%')
+    if (this.owner !== this.config.owner || this.aliases !== (this.config.aliases || []).join(', ')) {
+      action($r('app.string.save'), () => this.saveProfile(), true, () => !this.busy && !!this.owner.trim())
+    }
+    if (this.message) { caption(this.message) }
   }
   build() {
-    Scroll() {
-      Column({ space: 32 }) {
-        Row() {
-          heading($r('app.string.theme'))
-          Blank()
-          Row({ space: 4 }) {
-            this.option($r('app.string.auto_theme'), -1)
-            this.option($r('app.string.light_theme'), 1)
-            this.option($r('app.string.dark_theme'), 0)
-          }.padding(4).borderRadius(12).backgroundColor($r('app.color.fill'))
-        }.width('100%')
-        Row() {
-          heading($r('app.string.language'))
-          Blank()
-          Row({ space: 4 }) {
-            this.langButton($r('app.string.auto_theme'), '')
-            this.langButton('简体中文', 'zh-Hans')
-            this.langButton('繁體中文', 'zh-Hant')
-            this.langButton('English', 'en')
-          }.padding(4).borderRadius(12).backgroundColor($r('app.color.fill'))
-        }.width('100%')
-        this.service(true)
-        this.service(false)
-        Row({ space: 16 }) {
-          action($r('app.string.save'), () => this.save(), true, () => !this.saving)
-          if (this.message) { Text(this.message).fontSize(14).fontColor($r('app.color.dim')) }
+    Column({ space: 24 }) {
+      heading($r('app.string.settings'))
+      Scroll() {
+        Row({ space: 2 }) {
+          this.section($r('app.media.ic_settings2'), $r('app.string.general'), 'general')
+          this.section($r('app.media.ic_cpu'), $r('app.string.models'), 'models')
+          this.section($r('app.media.ic_bookopen'), $r('app.string.words'), 'words')
+          this.section($r('app.media.ic_category'), $r('app.string.kinds'), 'kinds')
+          this.section($r('app.media.ic_plug'), 'Agent', 'agent')
+          this.section($r('app.media.ic_infocircle'), $r('app.string.about'), 'about')
         }
-        Text($r('app.string.licenses')).fontSize(14).fontColor($r('app.color.dim')).onClick(this.licenses)
-      }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start).padding({ top: 16, bottom: 32, left: 12, right: 12 })
-    }.width('100%').height('100%').align(Alignment.Top)
+      }.scrollable(ScrollDirection.Horizontal).width('100%').align(Alignment.Start).height(40)
+      if (this.sectionId === 'about') {
+        About({ store: this.store }).layoutWeight(1).width('100%')
+      } else {
+        Scroll(this.scroller) {
+          Column({ space: 16 }) {
+            if (this.sectionId === 'general') { this.general() }
+            else if (this.sectionId === 'models') {
+              ModelSettings({ store: this.store, config: this.config, saved: (v: Models) => { this.config = v; this.saved(v) } })
+            } else if (this.sectionId === 'agent') { AgentSettings({ store: this.store }) }
+            else { Vocabulary({ store: this.store, categories: this.sectionId === 'kinds' }) }
+          }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 32 })
+        }.layoutWeight(1).width('100%').align(Alignment.TopStart)
+      }
+    }.width('100%').constraintSize({ maxWidth: 760 }).height('100%').alignItems(HorizontalAlign.Start)
   }
 }

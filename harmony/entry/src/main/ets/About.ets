@@ -1,0 +1,173 @@
+import { common } from '@kit.AbilityKit'
+import { util } from '@kit.ArkTS'
+import { pasteboard } from '@kit.BasicServicesKit'
+import { Store } from './Store'
+import { language } from './Theme'
+import { heading, caption, icon, signal } from './Controls'
+
+interface ProjectInfo {
+  version: string; commit: string; build: string; development: boolean
+  website: string; github: string; releases: string
+}
+interface UpdateResult { state: string; text: string }
+
+@Component
+export struct About {
+  store: Store = new Store()
+  @State project: ProjectInfo = { version: '', commit: '', build: '', development: false, website: '', github: '', releases: '' }
+  @State busy: boolean = false
+  @State result: UpdateResult | null = null
+  @State title: ResourceStr = ''
+  @State paragraphs: string[] = []
+  private gone: boolean = false
+  private ctx(): common.UIAbilityContext { return this.getUIContext().getHostContext() as common.UIAbilityContext }
+  private toast(message: Resource): void {
+    if (this.gone) { return }
+    try { this.getUIContext().getPromptAction().showToast({ message: message }) } catch (_) {}
+  }
+  aboutToAppear(): void {
+    this.gone = false
+    this.store.call<ProjectInfo>('project').then((v: ProjectInfo) => { if (!this.gone) { this.project = v } })
+      .catch(() => this.toast($r('app.string.failed')))
+  }
+  aboutToDisappear(): void { this.gone = true }
+  private async check(): Promise<void> {
+    if (this.busy) { return }
+    if (this.result?.state === 'available') { this.open('latest'); return }
+    this.busy = true
+    this.result = null
+    try {
+      const value = await this.store.call<UpdateResult>('checkUpdate')
+      if (!this.gone) { this.result = value }
+    } catch (_) {
+      if (!this.gone) { this.result = { state: 'failed', text: '' } }
+    } finally { if (!this.gone) { this.busy = false } }
+  }
+  private address(page: string): string {
+    if (page === 'website') { return this.project.website }
+    if (page === 'github') { return this.project.github }
+    return page === 'latest' ? this.project.releases + '/latest' : this.project.releases
+  }
+  private async open(page: string): Promise<void> {
+    if (!this.project.website) { this.toast($r('app.string.open_failed')); return }
+    const url = this.address(page)
+    try { await this.ctx().openLink(url, { appLinkingOnly: false }) }
+    catch (_) { this.toast($r('app.string.open_failed')) }
+  }
+  private async copy(value: string): Promise<void> {
+    if (!value) { return }
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, value)
+      const props = data.getProperty()
+      props.shareOption = pasteboard.ShareOption.LOCALDEVICE
+      data.setProperty(props)
+      await pasteboard.getSystemPasteboard().setData(data)
+      this.toast($r('app.string.copied'))
+    } catch (_) { this.toast($r('app.string.failed')) }
+  }
+  private async read(name: string, title: Resource): Promise<void> {
+    const lang = language()
+    const policy = lang === 'en' ? 'privacy.md' : lang === 'zh-Hant' ? 'privacy.zh-TW.md' : 'privacy.zh-CN.md'
+    try {
+      const raw = await this.ctx().resourceManager.getRawFileContent(name === 'privacy' ? policy : name)
+      if (this.gone) { return }
+      const text = util.TextDecoder.create('utf-8').decodeToString(raw).replace(/\r\n/g, '\n')
+      this.paragraphs = (name === 'privacy' ? text.replace(/^# .*\n/, '') : text).trim().split(/\n\n+/)
+      this.title = title
+    } catch (_) { this.toast($r('app.string.read_failed')) }
+  }
+  @Builder
+  link(symbol: Resource, label: Resource, page: string) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 12 }) {
+        Image(symbol).width(18).height(18)
+        Text(label).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
+        if (page === 'LICENSE') { caption('MIT') }
+        if (page === 'licenses.txt') { caption('Qwen3-ASR · Apache-2.0') }
+        Image(page === 'releases' ? $r('app.media.ic_arrowupright') : $r('app.media.ic_chevronright')).width(18).height(18)
+      }.width('100%').padding({ left: 12, right: 12 })
+    }.width('100%').height(48).borderRadius(12).backgroundColor(Color.Transparent).padding(0)
+      .onClick(() => { if (page === 'releases') { this.open(page) } else { this.read(page, label) } })
+  }
+  @Builder
+  site(symbol: Resource, label: ResourceStr, page: string) {
+    Row({ space: 4 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 12 }) {
+          Image(symbol).width(18).height(18)
+          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
+            Text(label).fontSize(16).fontColor($r('app.color.ink')).margin({ right: 12 })
+            Text(this.address(page)).fontSize(14).fontColor($r('app.color.accent')).wordBreak(WordBreak.BREAK_ALL)
+          }.layoutWeight(1)
+          Image($r('app.media.ic_arrowupright')).width(18).height(18)
+        }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      }.layoutWeight(1).constraintSize({ minHeight: 48 }).backgroundColor(Color.Transparent).padding(0).borderRadius(12)
+        .onClick(() => this.open(page))
+      icon($r('app.media.ic_copy'), $r('app.string.copy_url'), () => this.copy(this.address(page)))
+    }.width('100%')
+  }
+  @Builder
+  overview() {
+    Scroll() {
+      Column({ space: 4 }) {
+        Row({ space: 16 }) {
+          Image($r('app.media.app_icon')).width(64).height(64).borderRadius(14)
+          Column({ space: 4 }) {
+            Row({ space: 8 }) {
+              heading($r('app.string.app_name'))
+              if (this.project.development) {
+                Text($r('app.string.dev_build')).fontSize(14).fontWeight(FontWeight.Medium).lineHeight(24)
+                  .fontColor($r('app.color.development')).backgroundColor($r('app.color.development_soft'))
+                  .padding({ left: 8, right: 8 }).borderRadius(8)
+              }
+            }
+            if (this.project.version) {
+              Row({ space: 8 }) {
+                Text($r('app.string.version_text', this.project.version)).fontSize(14).fontColor($r('app.color.dim'))
+                if (this.project.commit) {
+                  Text('·').fontSize(14).fontColor($r('app.color.dim'))
+                  Text(this.project.commit).fontSize(14).fontFamily('monospace').fontColor($r('app.color.dim'))
+                }
+              }.onClick(() => this.copy(this.project.build)).accessibilityDescription($r('app.string.copy_version'))
+            }
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Button(this.busy ? $r('app.string.checking') : this.result?.state === 'available' ? $r('app.string.view_release') : $r('app.string.check_updates'),
+            { type: ButtonType.Normal }).height(40).borderRadius(12).fontSize(14).padding({ left: 16, right: 16 })
+            .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).enabled(!this.busy).onClick(() => this.check())
+        }.width('100%')
+        Row() {
+          if (this.result) {
+            if (this.result.state === 'failed') { signal($r('app.string.update_failed'), 'error') }
+            else { signal(this.result.text, this.result.state === 'available' || this.result.state === 'current' ? 'good' : 'info') }
+          }
+        }.width('100%').constraintSize({ minHeight: 32 }).justifyContent(FlexAlign.End)
+        this.site($r('app.media.ic_globe'), $r('app.string.project_site'), 'website')
+        this.site($r('app.media.ic_github'), 'GitHub', 'github')
+        this.link($r('app.media.ic_history'), $r('app.string.releases'), 'releases')
+        this.link($r('app.media.ic_documenttext'), $r('app.string.open_license'), 'LICENSE')
+        this.link($r('app.media.ic_bookopen'), $r('app.string.licenses'), 'licenses.txt')
+        this.link($r('app.media.ic_shieldcheck'), $r('app.string.privacy_policy'), 'privacy')
+        Text('© 2026 TennousuAthena').fontSize(14).fontColor($r('app.color.dim')).margin({ left: 12, top: 28 })
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 32 })
+    }.layoutWeight(1).width('100%').align(Alignment.TopStart)
+  }
+  build() {
+    Column({ space: 16 }) {
+      if (this.title) {
+        Row({ space: 12 }) {
+          icon($r('app.media.ic_arrowleft'), $r('app.string.back'), () => { this.title = ''; this.paragraphs = [] })
+          heading(this.title)
+        }.width('100%')
+        List({ space: 12 }) {
+          ForEach(this.paragraphs, (part: string) => {
+            ListItem() {
+              Text(part.replace(/^## /, '')).fontSize(part.startsWith('## ') ? 16 : 14).lineHeight(24)
+                .fontWeight(part.startsWith('## ') ? FontWeight.Bold : FontWeight.Normal)
+                .width('100%').fontColor($r('app.color.ink')).copyOption(CopyOptions.LocalDevice)
+            }
+          }, (_: string, i: number) => String(i))
+        }.layoutWeight(1).width('100%')
+      } else { this.overview() }
+    }.height('100%').width('100%').alignItems(HorizontalAlign.Start)
+  }
+}

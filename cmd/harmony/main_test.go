@@ -6,9 +6,12 @@ import (
 	"actaviva/internal/core"
 	"actaviva/internal/i18n"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -16,7 +19,7 @@ import (
 func testLibrary(t *testing.T) {
 	t.Helper()
 	home, voice, loc, lang := core.Home, core.VoiceprintDir, time.Local, i18n.Lang()
-	for _, name := range []string{"GODEBUG", "SSL_CERT_DIR", "ACTAVIVA_NO_FFMPEG"} {
+	for _, name := range []string{"TMPDIR", "GODEBUG", "SSL_CERT_DIR", "ACTAVIVA_NO_FFMPEG"} {
 		t.Setenv(name, os.Getenv(name))
 	}
 	t.Cleanup(func() { core.Close(); core.Home, core.VoiceprintDir, time.Local = home, voice, loc; i18n.Set(lang) })
@@ -25,6 +28,13 @@ func testLibrary(t *testing.T) {
 	}
 	if !strings.HasSuffix(core.NowISO(), "+08:00") {
 		t.Fatal("wrong local time")
+	}
+}
+
+func TestAboutProject(t *testing.T) {
+	result, err := run("project", request{Value: "https://example.com"})
+	if err != nil || result != core.Project() {
+		t.Fatalf("unexpected project information: %+v, %v", result, err)
 	}
 }
 
@@ -125,5 +135,55 @@ func TestOfflineTranscript(t *testing.T) {
 	}
 	if !strings.Contains(core.Markdown(id, true), "Start now") {
 		t.Fatal("incorrect export")
+	}
+}
+
+func TestQuestionScope(t *testing.T) {
+	testLibrary(t)
+	if _, err := run("askLibrary", request{Value: "When?"}); err == nil {
+		t.Fatal("asked without a model")
+	}
+	if err := os.WriteFile(filepath.Join(core.Home, "incoming.json"), []byte(`{"segments":[{"start":2,"end":4,"text":"We meet at nine."}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := importFile(request{Value: "Schedule.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var req struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) < 2 {
+			t.Errorf("invalid chat request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		system := req.Messages[0].Content
+		answer := "At nine [R1 L1]"
+		if strings.Contains(system, "Library catalog") {
+			answer = `{"recordings":[{"id":"R1","why":"Schedule"}],"keywords":["meet"]}`
+		} else if !strings.Contains(req.Messages[len(req.Messages)-1].Content, "The meeting") || !strings.Contains(system, "We meet at nine.") {
+			t.Error("missing conversation or evidence")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(core.F{"choices": []core.F{{"message": core.F{"role": "assistant", "content": answer}, "finish_reason": "stop"}}})
+	}))
+	defer server.Close()
+	if _, err = saveConfig(request{LLM: service{URL: server.URL + "/v1", Model: "fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+	q := request{Value: "When?", History: []core.Turn{{Role: "user", Text: "The meeting"}}}
+	if _, err = run("ask", q); err == nil || calls.Load() != 0 {
+		t.Fatal("a missing ID must not send the library")
+	}
+	got, err := run("askLibrary", q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := got.(core.Answer)
+	ref, ok := answer.Refs["R1:L1"]
+	if !ok || ref.RecID != id || ref.T == nil || *ref.T != 2 || calls.Load() != 2 {
+		t.Fatalf("missing recording citation: %+v", answer.Refs)
 	}
 }

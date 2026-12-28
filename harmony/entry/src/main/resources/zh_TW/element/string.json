@@ -1,16 +1,12 @@
 {
   "string": [
     {
-      "name": "name",
-      "value": "ActaViva"
-    },
-    {
       "name": "record_reason",
       "value": "用於錄製所選的麥克風音訊。"
     },
     {
       "name": "library",
-      "value": "所有錄音"
+      "value": "全部錄音"
     },
     {
       "name": "record",
@@ -54,7 +50,7 @@
     },
     {
       "name": "search",
-      "value": "搜尋錄音和逐字稿"
+      "value": "搜尋"
     },
     {
       "name": "empty",
@@ -77,10 +73,6 @@
       "value": "系統音訊"
     },
     {
-      "name": "start",
-      "value": "開始錄音"
-    },
-    {
       "name": "pause",
       "value": "暫停"
     },
@@ -90,7 +82,7 @@
     },
     {
       "name": "finish",
-      "value": "結束錄音"
+      "value": "停止"
     },
     {
       "name": "recording",
@@ -105,16 +97,12 @@
       "value": "即時轉寫"
     },
     {
-      "name": "preview_hint",
-      "value": "僅在本機辨識國語，錄音結束後可產生完整逐字稿。"
-    },
-    {
       "name": "preview_failed",
       "value": "即時轉寫無法使用，錄音仍在進行"
     },
     {
       "name": "mic_denied",
-      "value": "請在系統設定中允許 ActaViva 使用麥克風。"
+      "value": "請在系統設定中允許「記得」使用麥克風。"
     },
     {
       "name": "record_failed",
@@ -162,7 +150,15 @@
     },
     {
       "name": "send",
-      "value": "提問"
+      "value": "傳送"
+    },
+    {
+      "name": "system_speech",
+      "value": "系統語音辨識"
+    },
+    {
+      "name": "mandarin",
+      "value": "國語"
     },
     {
       "name": "local_asr",
@@ -221,10 +217,6 @@
       "value": "取消"
     },
     {
-      "name": "close",
-      "value": "關閉"
-    },
-    {
       "name": "theme",
       "value": "外觀"
     },
@@ -242,7 +234,7 @@
     },
     {
       "name": "asr_service",
-      "value": "轉寫服務"
+      "value": "轉寫"
     },
     {
       "name": "text_service",
@@ -261,20 +253,16 @@
       "value": "API Key（選填）"
     },
     {
+      "name": "key_required",
+      "value": "API Key"
+    },
+    {
       "name": "key_saved",
       "value": "金鑰已儲存"
     },
     {
       "name": "clear",
       "value": "清除"
-    },
-    {
-      "name": "warn_asr",
-      "value": "使用此服務轉寫時，會傳送完整錄音，對方可聽取錄音內容。"
-    },
-    {
-      "name": "warn_llm",
-      "value": "產生紀要和問答時，服務方可讀取逐字稿、紀要和問題。"
     },
     {
       "name": "warn_http",
@@ -287,10 +275,6 @@
     {
       "name": "failed",
       "value": "操作失敗，請重試。"
-    },
-    {
-      "name": "formats",
-      "value": "支援 WAV、M4A、MP3、AAC、MP4 和 JSON 逐字稿"
     },
     {
       "name": "loading",
@@ -306,7 +290,7 @@
     },
     {
       "name": "licenses",
-      "value": "第三方授權"
+      "value": "第三方授權條款"
     },
     {
       "name": "language",
@@ -323,6 +307,570 @@
     {
       "name": "using_system",
       "value": "已切換至系統轉寫"
+    },
+    {
+      "name": "sources",
+      "value": "錄製來源"
+    },
+    {
+      "name": "both",
+      "value": "麥克風和系統音訊"
+    },
+    {
+      "name": "only_mic",
+      "value": "僅麥克風"
+    },
+    {
+      "name": "only_system",
+      "value": "僅系統音訊"
+    },
+    {
+      "name": "saving",
+      "value": "正在儲存錄音"
+    },
+    {
+      "name": "record_saved",
+      "value": "錄音已儲存"
+    },
+    {
+      "name": "general",
+      "value": "一般"
+    },
+    {
+      "name": "models",
+      "value": "模型"
+    },
+    {
+      "name": "library_question",
+      "value": "向錄音庫提問"
+    },
+    {
+      "name": "no_model",
+      "value": "未設定大模型"
+    },
+    {
+      "name": "go_settings",
+      "value": "前往設定"
+    },
+    {
+      "name": "no_records_hint",
+      "value": "按一下「錄音」或匯入檔案"
+    },
+    {
+      "name": "ask_empty",
+      "value": "匯入錄音後即可提問"
+    },
+    {
+      "name": "all",
+      "value": "全部"
+    },
+    {
+      "name": "pending",
+      "value": "未完成"
+    },
+    {
+      "name": "done",
+      "value": "已完成"
+    },
+    {
+      "name": "mind_map",
+      "value": "心智圖"
+    },
+    {
+      "name": "waiting",
+      "value": "等待發言"
+    },
+    {
+      "name": "empty_map",
+      "value": "發言結束後產生分支"
+    },
+    {
+      "name": "speaker",
+      "value": "說話者"
+    },
+    {
+      "name": "unknown",
+      "value": "未辨識"
+    },
+    {
+      "name": "follow",
+      "value": "回到最新"
+    },
+    {
+      "name": "retry",
+      "value": "重試"
+    },
+    {
+      "name": "ai_local",
+      "value": "本機 AI"
+    },
+    {
+      "name": "ai_config",
+      "value": "設定本機 AI"
+    },
+    {
+      "name": "ai_action",
+      "value": "AI 整理"
+    },
+    {
+      "name": "ai_question",
+      "value": "使用本機 AI 整理心智圖？"
+    },
+    {
+      "name": "ai_warning",
+      "value": "本次即時逐字稿會傳送至以下本機服務。請確認它不會轉傳內容。"
+    },
+    {
+      "name": "ai_failed",
+      "value": "AI 整理失敗，已恢復原文擷取"
+    },
+    {
+      "name": "turn_on",
+      "value": "開啟"
+    },
+    {
+      "name": "voices",
+      "value": "聲紋"
+    },
+    {
+      "name": "voice_sample",
+      "value": "新增聲紋"
+    },
+    {
+      "name": "voice_hint",
+      "value": "請選擇經本人同意的單人錄音。僅在本機擷取前 20 秒的聲音特徵，辨識結果僅供參考。"
+    },
+    {
+      "name": "voice_confirm",
+      "value": "同名聲紋會被取代。"
+    },
+    {
+      "name": "participants",
+      "value": "錄音中的人物"
+    },
+    {
+      "name": "voice_empty",
+      "value": "尚未新增聲紋"
+    },
+    {
+      "name": "choose_record",
+      "value": "選擇錄音"
+    },
+    {
+      "name": "myself",
+      "value": "我"
+    },
+    {
+      "name": "owner",
+      "value": "名字"
+    },
+    {
+      "name": "aliases",
+      "value": "別名"
+    },
+    {
+      "name": "profile",
+      "value": "我"
+    },
+    {
+      "name": "device",
+      "value": "本機"
+    },
+    {
+      "name": "location",
+      "value": "錄音庫"
+    },
+    {
+      "name": "words",
+      "value": "詞表"
+    },
+    {
+      "name": "kinds",
+      "value": "分類"
+    },
+    {
+      "name": "kind",
+      "value": "類型"
+    },
+    {
+      "name": "tags",
+      "value": "標籤"
+    },
+    {
+      "name": "word",
+      "value": "正確寫法"
+    },
+    {
+      "name": "heard",
+      "value": "誤辨識的寫法，以逗號分隔"
+    },
+    {
+      "name": "note",
+      "value": "備註"
+    },
+    {
+      "name": "autofix",
+      "value": "自動更正新逐字稿"
+    },
+    {
+      "name": "apply_old",
+      "value": "更正現有逐字稿"
+    },
+    {
+      "name": "applied",
+      "value": "已更正段數"
+    },
+    {
+      "name": "add",
+      "value": "新增"
+    },
+    {
+      "name": "remove",
+      "value": "移除"
+    },
+    {
+      "name": "name",
+      "value": "名稱"
+    },
+    {
+      "name": "kind_hint",
+      "value": "紀要要求"
+    },
+    {
+      "name": "kind_new",
+      "value": "新增類型"
+    },
+    {
+      "name": "kind_drop",
+      "value": "現有錄音會改用原本的基礎類型。"
+    },
+    {
+      "name": "tag_hint",
+      "value": "以逗號分隔，最多 8 個"
+    },
+    {
+      "name": "agent_permission",
+      "value": "存取權限"
+    },
+    {
+      "name": "agent_manage",
+      "value": "查閱與管理"
+    },
+    {
+      "name": "agent_read",
+      "value": "僅查閱"
+    },
+    {
+      "name": "agent_off",
+      "value": "關閉"
+    },
+    {
+      "name": "agent_notice",
+      "value": "僅限本機，應用程式結束後停止。Agent 讀取的逐字稿和紀要可能傳送至其使用的模型。"
+    },
+    {
+      "name": "agent_config",
+      "value": "網路設定"
+    },
+    {
+      "name": "agent_copy",
+      "value": "複製設定"
+    },
+    {
+      "name": "agent_port",
+      "value": "連接埠"
+    },
+    {
+      "name": "agent_rotate",
+      "value": "更換金鑰"
+    },
+    {
+      "name": "copied",
+      "value": "已複製"
+    },
+    {
+      "name": "default_model",
+      "value": "預設"
+    },
+    {
+      "name": "make_default",
+      "value": "設為預設"
+    },
+    {
+      "name": "add_llm",
+      "value": "新增語言模型"
+    },
+    {
+      "name": "custom",
+      "value": "自訂"
+    },
+    {
+      "name": "insight",
+      "value": "洞察"
+    },
+    {
+      "name": "backup",
+      "value": "自動切換"
+    },
+    {
+      "name": "backup_hint",
+      "value": "服務無法使用時依序改用其他服務，內容也會傳送給它們。"
+    },
+    {
+      "name": "model_test",
+      "value": "測試"
+    },
+    {
+      "name": "model_list",
+      "value": "取得模型"
+    },
+    {
+      "name": "model_ok",
+      "value": "測試通過"
+    },
+    {
+      "name": "model_empty",
+      "value": "找不到可用模型"
+    },
+    {
+      "name": "model_hint",
+      "value": "即時轉寫僅使用本機辨識。"
+    },
+    {
+      "name": "model_delete",
+      "value": "儲存的金鑰也會一併刪除。"
+    },
+    {
+      "name": "model_local",
+      "value": "心智圖可用本機 AI"
+    },
+    {
+      "name": "model_unset",
+      "value": "未設定"
+    },
+    {
+      "name": "folder_remove",
+      "value": "僅移除資料夾，保留錄音。"
+    },
+    {
+      "name": "sprout",
+      "value": "發芽"
+    },
+    {
+      "name": "critique",
+      "value": "點評"
+    },
+    {
+      "name": "interrogate",
+      "value": "追問"
+    },
+    {
+      "name": "polish",
+      "value": "潤飾"
+    },
+    {
+      "name": "show_live",
+      "value": "檢視即時轉寫"
+    },
+    {
+      "name": "owner_rename",
+      "value": "相關錄音、紀要與待辦事項中的姓名將一併更新。"
+    },
+    {
+      "name": "words_missing",
+      "value": "尚無標籤，可在錄音頁新增"
+    },
+    {
+      "name": "other_name",
+      "value": "其他名字…"
+    },
+    {
+      "name": "split_hint",
+      "value": "按 Enter 分段，可分別指定說話者。"
+    },
+    {
+      "name": "agent_rotate_hint",
+      "value": "舊密鑰將失效，請在 Agent 中更新連線設定。"
+    },
+    {
+      "name": "recheck",
+      "value": "重新偵測"
+    },
+    {
+      "name": "no_local_chat",
+      "value": "未偵測到本機語言模型"
+    },
+    {
+      "name": "move_up",
+      "value": "上移"
+    },
+    {
+      "name": "move_down",
+      "value": "下移"
+    },
+    {
+      "name": "custom_hint",
+      "value": "相容 OpenAI 或 Anthropic 介面，可新增多個"
+    },
+    {
+      "name": "llm_hint",
+      "value": "產生紀要、回答問題"
+    },
+    {
+      "name": "local_transcript",
+      "value": "錄音不會離開本機"
+    },
+    {
+      "name": "process_local",
+      "value": "本機處理"
+    },
+    {
+      "name": "process_audio",
+      "value": "本機轉寫"
+    },
+    {
+      "name": "process_endpoint",
+      "value": "本機介面 · %1$s"
+    },
+    {
+      "name": "process_forward",
+      "value": "經由 %1$s 上傳"
+    },
+    {
+      "name": "process_upload",
+      "value": "上傳至 %1$s"
+    },
+    {
+      "name": "process_invalid",
+      "value": "位址無效"
+    },
+    {
+      "name": "process_asr",
+      "value": "錄音會上傳至 %1$s"
+    },
+    {
+      "name": "process_text",
+      "value": "逐字稿和紀要會傳送至 %1$s"
+    },
+    {
+      "name": "process_relay",
+      "value": "逐字稿和紀要會經由 %1$s 上傳"
+    },
+    {
+      "name": "process_relay_asr",
+      "value": "錄音會經由 %1$s 上傳"
+    },
+    {
+      "name": "process_local_text",
+      "value": "此模型僅在本機處理文字"
+    },
+    {
+      "name": "process_audio_detail",
+      "value": "轉寫服務會收到整段錄音。"
+    },
+    {
+      "name": "process_text_detail",
+      "value": "產生紀要、問答和洞察時，模型會接收相關逐字稿、紀要及提問，不會接收音訊。"
+    },
+    {
+      "name": "process_device",
+      "value": "能管理該裝置的人可以讀取這些內容。"
+    },
+    {
+      "name": "process_provider",
+      "value": "服務提供者可以讀取這些內容。"
+    },
+    {
+      "name": "process_confirm",
+      "value": "同意並儲存"
+    },
+    {
+      "name": "process_add",
+      "value": "同意並新增"
+    },
+    {
+      "name": "about",
+      "value": "關於"
+    },
+    {
+      "name": "open_license",
+      "value": "開放原始碼授權條款"
+    },
+    {
+      "name": "privacy_policy",
+      "value": "隱私權政策"
+    },
+    {
+      "name": "read_failed",
+      "value": "無法讀取文件"
+    },
+    {
+      "name": "open_failed",
+      "value": "無法開啟網頁"
+    },
+    {
+      "name": "update_failed",
+      "value": "無法檢查更新，請稍後再試"
+    },
+    {
+      "name": "version_text",
+      "value": "版本 %1$s"
+    },
+    {
+      "name": "checking",
+      "value": "正在檢查"
+    },
+    {
+      "name": "view_release",
+      "value": "查看新版本"
+    },
+    {
+      "name": "check_updates",
+      "value": "檢查更新"
+    },
+    {
+      "name": "project_site",
+      "value": "官網"
+    },
+    {
+      "name": "dev_build",
+      "value": "開發版"
+    },
+    {
+      "name": "copy_version",
+      "value": "複製版本資訊"
+    },
+    {
+      "name": "copy_url",
+      "value": "複製網址"
+    },
+    {
+      "name": "releases",
+      "value": "版本記錄"
+    },
+    {
+      "name": "model_review",
+      "value": "待確認"
+    },
+    {
+      "name": "model_scope",
+      "value": "使用範圍"
+    },
+    {
+      "name": "model_review_action",
+      "value": "確認使用範圍"
+    },
+    {
+      "name": "model_cloud",
+      "value": "雲端"
+    },
+    {
+      "name": "model_upload",
+      "value": "轉寫時會上傳錄音"
+    },
+    {
+      "name": "model_other",
+      "value": "其他服務"
     }
   ]
 }

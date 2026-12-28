@@ -1,10 +1,6 @@
 {
   "string": [
     {
-      "name": "name",
-      "value": "ActaViva"
-    },
-    {
       "name": "record_reason",
       "value": "用于录制你选择的麦克风音频。"
     },
@@ -54,7 +50,7 @@
     },
     {
       "name": "search",
-      "value": "搜索录音和原文"
+      "value": "搜索"
     },
     {
       "name": "empty",
@@ -77,10 +73,6 @@
       "value": "系统音频"
     },
     {
-      "name": "start",
-      "value": "开始录音"
-    },
-    {
       "name": "pause",
       "value": "暂停"
     },
@@ -90,11 +82,11 @@
     },
     {
       "name": "finish",
-      "value": "结束录音"
+      "value": "停止"
     },
     {
       "name": "recording",
-      "value": "正在录音"
+      "value": "录音中"
     },
     {
       "name": "paused",
@@ -105,16 +97,12 @@
       "value": "实时转写"
     },
     {
-      "name": "preview_hint",
-      "value": "仅在本机识别普通话，录音结束后可生成完整原文。"
-    },
-    {
       "name": "preview_failed",
       "value": "实时转写不可用，录音仍在继续"
     },
     {
       "name": "mic_denied",
-      "value": "请在系统设置中允许 ActaViva 使用麦克风。"
+      "value": "请在系统设置中允许「记得」使用麦克风。"
     },
     {
       "name": "record_failed",
@@ -162,7 +150,15 @@
     },
     {
       "name": "send",
-      "value": "提问"
+      "value": "发送"
+    },
+    {
+      "name": "system_speech",
+      "value": "系统语音识别"
+    },
+    {
+      "name": "mandarin",
+      "value": "普通话"
     },
     {
       "name": "local_asr",
@@ -221,10 +217,6 @@
       "value": "取消"
     },
     {
-      "name": "close",
-      "value": "关闭"
-    },
-    {
       "name": "theme",
       "value": "外观"
     },
@@ -242,7 +234,7 @@
     },
     {
       "name": "asr_service",
-      "value": "转写服务"
+      "value": "转写"
     },
     {
       "name": "text_service",
@@ -261,20 +253,16 @@
       "value": "API Key（可选）"
     },
     {
+      "name": "key_required",
+      "value": "API Key"
+    },
+    {
       "name": "key_saved",
       "value": "已保存密钥"
     },
     {
       "name": "clear",
       "value": "清除"
-    },
-    {
-      "name": "warn_asr",
-      "value": "使用此服务转写时，将发送完整录音，对方可听取录音内容。"
-    },
-    {
-      "name": "warn_llm",
-      "value": "生成纪要和问答时，服务方可读取原文、纪要及提问。"
     },
     {
       "name": "warn_http",
@@ -287,10 +275,6 @@
     {
       "name": "failed",
       "value": "操作失败，请重试。"
-    },
-    {
-      "name": "formats",
-      "value": "支持 WAV、M4A、MP3、AAC、MP4 和 JSON 转写文件"
     },
     {
       "name": "loading",
@@ -323,6 +307,570 @@
     {
       "name": "using_system",
       "value": "已切换至系统转写"
+    },
+    {
+      "name": "sources",
+      "value": "录制来源"
+    },
+    {
+      "name": "both",
+      "value": "麦克风和系统音频"
+    },
+    {
+      "name": "only_mic",
+      "value": "仅麦克风"
+    },
+    {
+      "name": "only_system",
+      "value": "仅系统音频"
+    },
+    {
+      "name": "saving",
+      "value": "正在保存录音"
+    },
+    {
+      "name": "record_saved",
+      "value": "录音已保存"
+    },
+    {
+      "name": "general",
+      "value": "通用"
+    },
+    {
+      "name": "models",
+      "value": "模型"
+    },
+    {
+      "name": "library_question",
+      "value": "向录音库提问"
+    },
+    {
+      "name": "no_model",
+      "value": "未设置大模型"
+    },
+    {
+      "name": "go_settings",
+      "value": "前往设置"
+    },
+    {
+      "name": "no_records_hint",
+      "value": "点按「录音」或导入文件"
+    },
+    {
+      "name": "ask_empty",
+      "value": "导入录音后即可提问"
+    },
+    {
+      "name": "all",
+      "value": "全部"
+    },
+    {
+      "name": "pending",
+      "value": "待完成"
+    },
+    {
+      "name": "done",
+      "value": "已完成"
+    },
+    {
+      "name": "mind_map",
+      "value": "思维导图"
+    },
+    {
+      "name": "waiting",
+      "value": "等待发言"
+    },
+    {
+      "name": "empty_map",
+      "value": "发言结束后生成分支"
+    },
+    {
+      "name": "speaker",
+      "value": "说话人"
+    },
+    {
+      "name": "unknown",
+      "value": "未识别"
+    },
+    {
+      "name": "follow",
+      "value": "回到最新"
+    },
+    {
+      "name": "retry",
+      "value": "重试"
+    },
+    {
+      "name": "ai_local",
+      "value": "本机 AI"
+    },
+    {
+      "name": "ai_config",
+      "value": "配置本机 AI"
+    },
+    {
+      "name": "ai_action",
+      "value": "AI 整理"
+    },
+    {
+      "name": "ai_question",
+      "value": "使用本机 AI 整理导图？"
+    },
+    {
+      "name": "ai_warning",
+      "value": "本次实时原文将发送至以下本机服务。请确认它不会转发内容。"
+    },
+    {
+      "name": "ai_failed",
+      "value": "AI 整理失败，已恢复原文提取"
+    },
+    {
+      "name": "turn_on",
+      "value": "开启"
+    },
+    {
+      "name": "voices",
+      "value": "声纹"
+    },
+    {
+      "name": "voice_sample",
+      "value": "添加声纹"
+    },
+    {
+      "name": "voice_hint",
+      "value": "请选择经本人同意的单人录音。仅在本机提取前 20 秒的声音特征，识别结果仅供参考。"
+    },
+    {
+      "name": "voice_confirm",
+      "value": "同名声纹会被替换。"
+    },
+    {
+      "name": "participants",
+      "value": "录音中的人物"
+    },
+    {
+      "name": "voice_empty",
+      "value": "尚未添加声纹"
+    },
+    {
+      "name": "choose_record",
+      "value": "选择录音"
+    },
+    {
+      "name": "myself",
+      "value": "我"
+    },
+    {
+      "name": "owner",
+      "value": "名字"
+    },
+    {
+      "name": "aliases",
+      "value": "别名"
+    },
+    {
+      "name": "profile",
+      "value": "我"
+    },
+    {
+      "name": "device",
+      "value": "本机"
+    },
+    {
+      "name": "location",
+      "value": "录音库"
+    },
+    {
+      "name": "words",
+      "value": "词表"
+    },
+    {
+      "name": "kinds",
+      "value": "分类"
+    },
+    {
+      "name": "kind",
+      "value": "类型"
+    },
+    {
+      "name": "tags",
+      "value": "标签"
+    },
+    {
+      "name": "word",
+      "value": "正确写法"
+    },
+    {
+      "name": "heard",
+      "value": "误识别的写法，用逗号分隔"
+    },
+    {
+      "name": "note",
+      "value": "备注"
+    },
+    {
+      "name": "autofix",
+      "value": "自动更正新转写"
+    },
+    {
+      "name": "apply_old",
+      "value": "更正已有原文"
+    },
+    {
+      "name": "applied",
+      "value": "已更正段数"
+    },
+    {
+      "name": "add",
+      "value": "添加"
+    },
+    {
+      "name": "remove",
+      "value": "移除"
+    },
+    {
+      "name": "name",
+      "value": "名称"
+    },
+    {
+      "name": "kind_hint",
+      "value": "纪要要求"
+    },
+    {
+      "name": "kind_new",
+      "value": "添加类型"
+    },
+    {
+      "name": "kind_drop",
+      "value": "现有录音将改用原有基础类型。"
+    },
+    {
+      "name": "tag_hint",
+      "value": "用逗号分隔，最多 8 个"
+    },
+    {
+      "name": "agent_permission",
+      "value": "访问权限"
+    },
+    {
+      "name": "agent_manage",
+      "value": "查阅和管理"
+    },
+    {
+      "name": "agent_read",
+      "value": "仅查阅"
+    },
+    {
+      "name": "agent_off",
+      "value": "关闭"
+    },
+    {
+      "name": "agent_notice",
+      "value": "仅限本机，应用退出后停止。Agent 读取的原文和纪要可能发送至其使用的模型。"
+    },
+    {
+      "name": "agent_config",
+      "value": "网络配置"
+    },
+    {
+      "name": "agent_copy",
+      "value": "复制配置"
+    },
+    {
+      "name": "agent_port",
+      "value": "端口"
+    },
+    {
+      "name": "agent_rotate",
+      "value": "更换密钥"
+    },
+    {
+      "name": "copied",
+      "value": "已复制"
+    },
+    {
+      "name": "default_model",
+      "value": "默认"
+    },
+    {
+      "name": "make_default",
+      "value": "设为默认"
+    },
+    {
+      "name": "add_llm",
+      "value": "添加大模型"
+    },
+    {
+      "name": "custom",
+      "value": "自定义"
+    },
+    {
+      "name": "insight",
+      "value": "洞察"
+    },
+    {
+      "name": "backup",
+      "value": "自动切换"
+    },
+    {
+      "name": "backup_hint",
+      "value": "服务不可用时依次改用其他服务，内容也会发送给它们。"
+    },
+    {
+      "name": "model_test",
+      "value": "测试"
+    },
+    {
+      "name": "model_list",
+      "value": "获取模型"
+    },
+    {
+      "name": "model_ok",
+      "value": "测试通过"
+    },
+    {
+      "name": "model_empty",
+      "value": "未发现可用模型"
+    },
+    {
+      "name": "model_hint",
+      "value": "实时转写仅使用本机识别。"
+    },
+    {
+      "name": "model_delete",
+      "value": "保存的密钥会一并删除。"
+    },
+    {
+      "name": "model_local",
+      "value": "导图可用本机 AI"
+    },
+    {
+      "name": "model_unset",
+      "value": "未设置"
+    },
+    {
+      "name": "folder_remove",
+      "value": "只移除文件夹，保留录音。"
+    },
+    {
+      "name": "sprout",
+      "value": "发芽"
+    },
+    {
+      "name": "critique",
+      "value": "点评"
+    },
+    {
+      "name": "interrogate",
+      "value": "拷问"
+    },
+    {
+      "name": "polish",
+      "value": "润色"
+    },
+    {
+      "name": "show_live",
+      "value": "查看实时转写"
+    },
+    {
+      "name": "owner_rename",
+      "value": "相关录音、纪要和待办中的姓名会同步更新。"
+    },
+    {
+      "name": "words_missing",
+      "value": "暂无标签，在录音页添加"
+    },
+    {
+      "name": "other_name",
+      "value": "其他名字…"
+    },
+    {
+      "name": "split_hint",
+      "value": "按回车分段，可分别指定说话人。"
+    },
+    {
+      "name": "agent_rotate_hint",
+      "value": "旧密钥将失效，请在 Agent 中更新连接配置。"
+    },
+    {
+      "name": "recheck",
+      "value": "重新检测"
+    },
+    {
+      "name": "no_local_chat",
+      "value": "未检测到本机语言模型"
+    },
+    {
+      "name": "move_up",
+      "value": "上移"
+    },
+    {
+      "name": "move_down",
+      "value": "下移"
+    },
+    {
+      "name": "custom_hint",
+      "value": "兼容 OpenAI 或 Anthropic 接口，可添加多个"
+    },
+    {
+      "name": "llm_hint",
+      "value": "生成纪要、回答提问"
+    },
+    {
+      "name": "local_transcript",
+      "value": "录音不离开本机"
+    },
+    {
+      "name": "process_local",
+      "value": "本机处理"
+    },
+    {
+      "name": "process_audio",
+      "value": "本机转写"
+    },
+    {
+      "name": "process_endpoint",
+      "value": "本机接口 · %1$s"
+    },
+    {
+      "name": "process_forward",
+      "value": "经 %1$s 上传"
+    },
+    {
+      "name": "process_upload",
+      "value": "上传到 %1$s"
+    },
+    {
+      "name": "process_invalid",
+      "value": "地址无效"
+    },
+    {
+      "name": "process_asr",
+      "value": "录音会上传至 %1$s"
+    },
+    {
+      "name": "process_text",
+      "value": "原文和纪要会发送至 %1$s"
+    },
+    {
+      "name": "process_relay",
+      "value": "原文和纪要会经 %1$s 上传"
+    },
+    {
+      "name": "process_relay_asr",
+      "value": "录音会经 %1$s 上传"
+    },
+    {
+      "name": "process_local_text",
+      "value": "此模型仅在本机处理文字"
+    },
+    {
+      "name": "process_audio_detail",
+      "value": "转写服务会收到整段录音。"
+    },
+    {
+      "name": "process_text_detail",
+      "value": "生成纪要、问答和洞察时，模型会接收相关原文、纪要及提问，不接收音频。"
+    },
+    {
+      "name": "process_device",
+      "value": "能管理该设备的人可以读取这些内容。"
+    },
+    {
+      "name": "process_provider",
+      "value": "服务方可以读取这些内容。"
+    },
+    {
+      "name": "process_confirm",
+      "value": "同意并保存"
+    },
+    {
+      "name": "process_add",
+      "value": "同意并添加"
+    },
+    {
+      "name": "about",
+      "value": "关于"
+    },
+    {
+      "name": "open_license",
+      "value": "开源协议"
+    },
+    {
+      "name": "privacy_policy",
+      "value": "隐私政策"
+    },
+    {
+      "name": "read_failed",
+      "value": "无法读取文档"
+    },
+    {
+      "name": "open_failed",
+      "value": "无法打开网页"
+    },
+    {
+      "name": "update_failed",
+      "value": "无法检查更新，请稍后重试"
+    },
+    {
+      "name": "version_text",
+      "value": "版本 %1$s"
+    },
+    {
+      "name": "checking",
+      "value": "正在检查"
+    },
+    {
+      "name": "view_release",
+      "value": "查看新版"
+    },
+    {
+      "name": "check_updates",
+      "value": "检查更新"
+    },
+    {
+      "name": "project_site",
+      "value": "官网"
+    },
+    {
+      "name": "dev_build",
+      "value": "开发版"
+    },
+    {
+      "name": "copy_version",
+      "value": "复制版本信息"
+    },
+    {
+      "name": "copy_url",
+      "value": "复制网址"
+    },
+    {
+      "name": "releases",
+      "value": "版本历史"
+    },
+    {
+      "name": "model_review",
+      "value": "待确认"
+    },
+    {
+      "name": "model_scope",
+      "value": "使用范围"
+    },
+    {
+      "name": "model_review_action",
+      "value": "确认使用范围"
+    },
+    {
+      "name": "model_cloud",
+      "value": "云端"
+    },
+    {
+      "name": "model_upload",
+      "value": "转写时将上传录音"
+    },
+    {
+      "name": "model_other",
+      "value": "其他服务"
     }
   ]
 }

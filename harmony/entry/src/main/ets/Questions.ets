@@ -1,0 +1,92 @@
+import { Store, Model, Answer, Reference, Turn, clock } from './Store'
+import { signal, destination, action, caption, heading } from './Controls'
+
+// One conversation per scope. Following a citation keeps the library answer.
+@Observed
+export class Conversation {
+  draft: string = ''
+  turns: Turn[] = []
+  sources: Reference[] = []
+  busy: boolean = false
+  error: ResourceStr = ''
+}
+
+@Component
+export struct Questions {
+  @ObjectLink chat: Conversation
+  store: Store = new Store()
+  @Prop model: Model
+  @Prop empty: boolean = false
+  recording: string = ''
+  settings: () => void = () => {}
+  open: (id: string, t: number) => void = () => {}
+  private scroller: Scroller = new Scroller()
+  private async ask(question: string): Promise<void> {
+    const chat = this.chat
+    if (chat.busy || !question) { return }
+    chat.busy = true
+    chat.error = ''
+    try {
+      const answer = await this.store.call<Answer>(this.recording ? 'ask' : 'askLibrary', {
+        id: this.recording, value: question, history: chat.turns.slice(-6)
+      })
+      chat.sources = Object.keys(answer.refs || {}).map((k: string) => answer.refs[k]).filter((ref: Reference) => !!ref.rec_id || !!this.recording)
+      const text = answer.answer.replace(/\[\[cite:[^\]]+\]\]/g, '').trim()
+      chat.turns = chat.turns.concat([{ role: 'user', text: question }, { role: 'assistant', text: text }])
+      chat.draft = ''
+    } catch (e) { chat.error = (e as Error).message || $r('app.string.failed') }
+    finally { chat.busy = false }
+  }
+  private confirm(): void {
+    const question = this.chat.draft.trim()
+    if (!question || this.chat.busy || !this.model.url) { return }
+    if (!this.model.consent) { this.settings(); return }
+    this.ask(question)
+  }
+  build() {
+    Column({ space: 16 }) {
+      if (!this.empty && this.model.url && !this.model.consent) {
+        action($r('app.string.model_review_action'), this.settings)
+      } else if (this.empty || !this.model.url) {
+        Column({ space: 16 }) {
+          if (this.empty) {
+            heading($r('app.string.empty'))
+            caption($r('app.string.ask_empty'))
+          } else {
+            signal($r('app.string.no_model'), 'info')
+            action($r('app.string.go_settings'), this.settings)
+          }
+        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else {
+        Scroll(this.scroller) {
+          Column({ space: 16 }) {
+            ForEach(this.chat.turns, (turn: Turn) => {
+              Row() {
+                Text(turn.text).fontColor($r('app.color.ink')).fontSize(16).lineHeight(26).copyOption(CopyOptions.InApp)
+                  .backgroundColor(turn.role === 'user' ? $r('app.color.fill') : Color.Transparent)
+                  .borderRadius(12).padding(turn.role === 'user' ? 12 : 0)
+              }.width('100%').justifyContent(turn.role === 'user' ? FlexAlign.End : FlexAlign.Start)
+            }, (turn: Turn, i: number) => i.toString())
+            ForEach(this.chat.sources, (ref: Reference) => {
+              Row({ space: 12 }) {
+                if (ref.t !== undefined) { Text(clock(ref.t)).fontSize(14).fontColor($r('app.color.accent')) }
+                Text([ref.title || '', ref.text || ''].filter(s => !!s).join(' · ')).fontSize(14).fontColor($r('app.color.dim'))
+                  .lineHeight(22).layoutWeight(1)
+              }.width('100%').onClick(() => this.open(ref.rec_id || this.recording, ref.t ?? -1))
+            })
+          }.width('100%').alignItems(HorizontalAlign.Start)
+            .onAreaChange(() => { this.scroller.scrollEdge(Edge.Bottom) })
+        }.layoutWeight(1).width('100%').align(Alignment.TopStart)
+        if (this.chat.error) { signal(this.chat.error, 'error') }
+        destination(this.model.privacy)
+        Row({ space: 12 }) {
+          TextInput({ text: this.chat.draft, placeholder: this.recording ? $r('app.string.question') : $r('app.string.library_question') })
+            .layoutWeight(1).height(40).fontSize(14).borderRadius(12).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
+            .onChange(s => { this.chat.draft = s }).onSubmit(() => this.confirm())
+          if (this.chat.busy) { LoadingProgress().width(28).height(28).color($r('app.color.accent')) }
+          else { action($r('app.string.send'), () => this.confirm(), true, () => !!this.chat.draft.trim()) }
+        }.width('100%').enabled(!this.chat.busy)
+      }
+    }.width('100%').layoutWeight(1)
+  }
+}
