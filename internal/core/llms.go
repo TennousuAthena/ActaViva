@@ -7,7 +7,9 @@ package core
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/url"
 	"os/exec"
 	"slices"
@@ -30,6 +32,62 @@ type LLMService struct {
 	APIKey          string `json:"api_key,omitempty"`
 	Model           string `json:"model"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// Consent binds the disclosure accepted in the model editor to its
+	// destination. A pre-existing service has no consent for live text.
+	Consent string `json:"consent,omitempty"`
+}
+
+// ModelNotice is the disclosure displayed next to the save action. Scope
+// excludes credentials and display names. Changing a URL, protocol, model or
+// forwarding classification invalidates the old notice, even after a restart.
+type ModelNotice struct {
+	Reach Reach  `json:"reach"`
+	Scope string `json:"scope"`
+}
+
+func (n ModelNotice) Accepted(consent string) string {
+	if consent == n.Scope {
+		return consent
+	}
+	return ""
+}
+
+// ASR approval is independent of text sharing. Remember only the service
+// actually saved, never a test, an unrelated address or a previous model.
+func (a ASRSettings) Notice() ModelNotice {
+	p := ProviderOf(a.Provider)
+	a.BaseURL, a.Model = strings.TrimSpace(a.BaseURL), strings.TrimSpace(a.Model)
+	r := ReachOf(p, a.BaseURL, a.Model)
+	if !p.ASR || p.ID != a.Provider || (p.Where == "custom" && a.BaseURL == "") {
+		return ModelNotice{Reach: Reach{Where: "invalid"}}
+	}
+	if r.Where == "invalid" || (r.Where == "here" && r.Host == "") {
+		return ModelNotice{Reach: r}
+	}
+	data, _ := json.Marshal([]any{"audio-v1", p.ID, ASREndpoint(a), ASRModel(a), r})
+	sum := sha256.Sum256(data)
+	return ModelNotice{Reach: r, Scope: hex.EncodeToString(sum[:])}
+}
+
+func (v LLMService) Notice() ModelNotice {
+	p := v.Service()
+	base := v.BaseURL
+	if base == "" {
+		base = p.BaseURL
+	}
+	r := ReachOf(p, base, v.Model)
+	if !p.Chat {
+		return ModelNotice{Reach: r}
+	}
+	if p.API != "claude-cli" {
+		u, err := url.Parse(base)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || strings.TrimSpace(v.Model) == "" {
+			return ModelNotice{Reach: r}
+		}
+	}
+	data, _ := json.Marshal([]any{"live-text-v1", p.ID, p.API, base, v.Model, r})
+	sum := sha256.Sum256(data)
+	return ModelNotice{Reach: r, Scope: hex.EncodeToString(sum[:])}
 }
 
 // What the AI is used for; each may have a service of its own (Settings.LLMUses).

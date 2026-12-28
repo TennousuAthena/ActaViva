@@ -165,6 +165,7 @@ type ASRSettings struct {
 	BaseURL       string `json:"base_url"`
 	APIKey        string `json:"api_key,omitempty"`
 	Model         string `json:"model,omitempty"`
+	Consent       string `json:"consent,omitempty"`
 }
 
 // Settings are kept, with any key, in one 0600 JSON file of the library.

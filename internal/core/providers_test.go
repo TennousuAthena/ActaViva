@@ -144,6 +144,12 @@ func TestReach(t *testing.T) {
 		{"ollama", "", "gpt-oss:120b-cloud", "relay", "Ollama"},
 		{"magpie", "", "auto", "relay", "magpie"},
 		{"custom", "http://127.0.0.1:3425/v1", "auto", "relay", "magpie"},
+		{"custom", "http://[::1]:3425/v1", "auto", "relay", "magpie"},
+		{"custom", "http://LOCALHOST:11434/v1", "example-cloud", "relay", "Ollama"},
+		{"custom", "http://user@example.org/v1", "test", "invalid", ""},
+		{"custom", "http://example.org?token=example", "test", "invalid", ""},
+		{"custom", "http://", "test", "invalid", ""},
+		{"omlx", "http://localhost:5999/v1", "auto", "here", "localhost:5999"},
 		{"claude-cli", "", "sonnet", "relay", "Anthropic"},
 		{"deepseek", "", "", "cloud", "api.deepseek.com"},
 		{"custom", "https://example.com/v1", "", "cloud", "example.com"},
@@ -160,5 +166,83 @@ func TestReach(t *testing.T) {
 	}
 	if !ReachOf(ProviderOf("omlx"), "http://192.168.1.5:8000/v1", "").Plain || ReachOf(ProviderOf("omlx"), "http://100.101.1.2:8000/v1", "").Plain {
 		t.Error("a virtual network encrypts by itself, a local one doesn't")
+	}
+}
+
+func TestTextPrivacy(t *testing.T) {
+	s := Settings{LLMs: []LLMService{
+		{ID: "a", Provider: "omlx", Model: "example"},
+		{ID: "b", Provider: "magpie", Model: "auto"},
+		{ID: "c", Provider: "custom", BaseURL: "http://example.org/v1", Model: "chat"},
+	}, LLMUses: map[string]string{UseAsk: "b", UseInsight: "c"}}
+	if p := s.TextPrivacy(UseNotes); !p.Local || p.Warning != "" {
+		t.Fatal("unused service affects notes", p)
+	}
+	if p := s.TextPrivacy(UseAsk); p.Local || p.Warning != "" || !strings.Contains(p.Text, "magpie") {
+		t.Fatal("ordinary relay should be informational", p)
+	}
+	if p := s.TextPrivacy(UseInsight); p.Local || p.Warning == "" || !strings.Contains(p.Text, "example.org") {
+		t.Fatal("insecure transfer needs a separate warning", p)
+	}
+	s.LLMBackup = true
+	if p := s.TextPrivacy(UseNotes); p.Local || p.Warning == "" || p.Text == "" {
+		t.Fatal("remote backup missing", p)
+	}
+}
+
+func TestModelPrivacy(t *testing.T) {
+	local := LLMService{ID: "local", Provider: "ollama", Model: "example"}
+	remote := LLMService{ID: "outside", Provider: "magpie", Model: "auto"}
+	s := Settings{ASR: ASRSettings{Provider: "builtin"}}
+	if p := s.ModelPrivacy(); p.Local || p.Text != "" {
+		t.Fatal("no notes model yet", p)
+	}
+	s.LLMs = []LLMService{local, remote}
+	if p := s.ModelPrivacy(); !p.Local || p.Text == "" {
+		t.Fatal("unused service counted as an upload", p)
+	}
+	for _, use := range LLMUses {
+		s.LLMUses = map[string]string{use: remote.ID}
+		if p := s.ModelPrivacy(); p.Local || p.Text == "" {
+			t.Errorf("missed remote %s: %v", use, p)
+		}
+	}
+	s.LLMUses, s.LLMBackup = nil, true
+	if p := s.ModelPrivacy(); p.Local || p.Text == "" {
+		t.Fatal("backup can send text off-device", p)
+	}
+	s.LLMBackup = false
+	for _, service := range []LLMService{
+		{Provider: "ollama", Model: "example-cloud"},
+		{Provider: "custom", Model: "example", BaseURL: "http://localhost:3765/v1"},
+		{Provider: "custom", Model: "example", BaseURL: "https://example.org/v1"},
+		{Provider: "claude-cli", Model: "sonnet"},
+	} {
+		s.LLMs = []LLMService{service}
+		if p := s.ModelPrivacy(); p.Local || p.Text == "" {
+			t.Errorf("unverified inference on %s: %v", service.Provider, p)
+		}
+	}
+	s.LLMs = []LLMService{local}
+	for _, audio := range []ASRSettings{
+		{Provider: "omlx", BaseURL: "http://office.local:8000/v1"},
+		{Provider: "custom", BaseURL: "http://127.0.0.1:8080/v1"},
+		{Provider: "custom", BaseURL: "https://example.org/v1"},
+	} {
+		s.ASR = audio
+		if p := s.ModelPrivacy(); p.Local || p.Text == "" {
+			t.Errorf("audio sent to %s: %v", audio.BaseURL, p)
+		}
+	}
+	s.ASR = ASRSettings{Provider: "custom", BaseURL: "http://localhost:4000/v1"}
+	localOnly := s.ModelPrivacy()
+	s.LLMs = []LLMService{remote}
+	if mixed := s.ModelPrivacy(); mixed.Text == "" || mixed.Local || mixed == localOnly {
+		t.Fatal("custom speech endpoint must not hide remote text processing", mixed)
+	}
+	s.LLMs = []LLMService{local}
+	s.ASR = ASRSettings{DisableSystem: true}
+	if s.ModelPrivacy().Local {
+		t.Fatal("missing transcription described as active")
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -95,16 +96,21 @@ var providers = []Provider{
 		KeyURL: "https://platform.deepseek.com/api_keys", NeedKey: true, Chat: true,
 		Models: []string{"deepseek-flash", "deepseek-v4-pro"},
 		key:    keyRe(`^sk-[0-9a-f]{32}$`), hosts: []string{"api.deepseek.com"}},
+	{ID: "ling", Name: "蚂蚁百灵", Where: "cloud", API: "openai", BaseURL: "https://api.ant-ling.com/v1",
+		KeyURL: "https://chat.ant-ling.com/platform/api", NeedKey: true, ASR: true,
+		ASRModels: []string{"Ming-3.0-asr-tiny"}, hosts: []string{"api.ant-ling.com"}},
 	{ID: "qwen", Name: "通义千问", Where: "cloud", API: "openai", BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-		KeyURL: "https://bailian.console.aliyun.com/?tab=model#/api-key", NeedKey: true, Chat: true,
+		KeyURL: "https://bailian.console.aliyun.com/?tab=model#/api-key", NeedKey: true, Chat: true, ASR: true,
+		ASRModels: []string{"qwen3-asr-flash"}, asrPath: "/chat/completions",
 		Models: []string{"qwen-plus", "qwen-max", "qwen-turbo"},
 		key:    keyRe(`^sk-[0-9a-f]{32}$`), hosts: []string{"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"}},
 	{ID: "doubao", Name: "豆包", Where: "cloud", API: "openai", BaseURL: "https://ark.cn-beijing.volces.com/api/v3",
 		KeyURL: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey", NeedKey: true, Chat: true,
 		key: keyRe(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`), hosts: []string{"ark.cn-beijing.volces.com"}},
 	{ID: "zhipu", Name: "智谱", Where: "cloud", API: "openai", BaseURL: "https://open.bigmodel.cn/api/paas/v4",
-		KeyURL: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys", NeedKey: true, Chat: true,
-		key: keyRe(`^[0-9a-f]{32}\.[0-9A-Za-z]{16}$`), hosts: []string{"open.bigmodel.cn"}},
+		KeyURL: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys", NeedKey: true, Chat: true, ASR: true,
+		ASRModels: []string{"glm-asr-2512"},
+		key:       keyRe(`^[0-9a-f]{32}\.[0-9A-Za-z]{16}$`), hosts: []string{"open.bigmodel.cn"}},
 	{ID: "moonshot", Name: "Kimi", Where: "cloud", API: "openai", BaseURL: "https://api.moonshot.cn/v1",
 		KeyURL: "https://platform.moonshot.cn/console/api-keys", NeedKey: true, Chat: true,
 		key: keyRe(`^sk-[0-9A-Za-z]{48}$`), hosts: []string{"api.moonshot.cn", "api.moonshot.ai"}},
@@ -132,6 +138,9 @@ var providers = []Provider{
 		KeyURL: "https://console.mistral.ai/api-keys", NeedKey: true, Chat: true, ASR: true,
 		ASRModels: []string{"voxtral-mini-latest"},
 		key:       keyRe(`^[0-9A-Za-z]{32}$`), hosts: []string{"api.mistral.ai"}},
+	{ID: "elevenlabs", Name: "ElevenLabs", Where: "cloud", API: "elevenlabs", BaseURL: "https://api.elevenlabs.io/v1",
+		KeyURL: "https://elevenlabs.io/app/developers/api-keys", NeedKey: true, ASR: true,
+		ASRModels: []string{"scribe_v3", "scribe_v2"}, asrPath: "/speech-to-text", hosts: []string{"api.elevenlabs.io"}},
 	{ID: "custom", Name: "自定义", Where: "custom", API: "openai", Chat: true, ASR: true},
 }
 
@@ -202,7 +211,7 @@ func IsLocalURL(raw string) bool {
 		return false
 	}
 	h := u.Hostname()
-	if h == "localhost" {
+	if strings.EqualFold(h, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(h)
@@ -213,7 +222,8 @@ func IsLocalURL(raw string) bool {
 // their recordings do.
 type Reach struct {
 	// Where is "here" (it stays on this computer), "device" (another one of
-	// a local network), "cloud", or "relay" (a program here passes it on).
+	// a local network), "cloud", "relay" (a program here passes it on),
+	// or "invalid" while an address is being edited.
 	Where string `json:"where"`
 	// Host is who gets it: an address, or a company's name. A custom service
 	// on this computer has one too: it may pass on what it gets.
@@ -238,19 +248,20 @@ func ReachOf(p Provider, base, model string) Reach {
 		return Reach{Where: "here"} // nothing is given yet
 	}
 	u, err := url.Parse(base)
-	if err != nil || u.Host == "" {
-		return Reach{Where: "cloud", Host: base}
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return Reach{Where: "invalid"} // Never echo credentials or a query string.
 	}
 	r := Reach{Where: "cloud", Host: u.Hostname(), Plain: u.Scheme != "https"}
 	ip := net.ParseIP(r.Host)
+	local := IsLocalURL(base)
 	switch {
-	case IsLocalURL(base) && (p.Relay || GuessURL(base) == "magpie"):
+	case local && (p.Relay || u.Port() == portOf(ProviderOf("magpie").BaseURL)):
 		return Reach{Where: "relay", Host: "magpie"}
-	case IsLocalURL(base) && (p.ID == "ollama" || GuessURL(base) == "ollama") && strings.HasSuffix(strings.ToLower(model), "cloud"):
+	case local && (p.ID == "ollama" || u.Port() == portOf(ProviderOf("ollama").BaseURL)) && strings.HasSuffix(strings.ToLower(strings.TrimSpace(model)), "cloud"):
 		return Reach{Where: "relay", Host: "Ollama"} // gpt-oss:120b-cloud runs on ollama.com
-	case IsLocalURL(base) && p.Where == "custom":
+	case local && (p.Where != "local" || u.Port() != portOf(p.BaseURL)):
 		return Reach{Where: "here", Host: u.Host} // whatever runs there may pass it on
-	case IsLocalURL(base):
+	case local:
 		return Reach{Where: "here"}
 	case ip != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || sharedNet.Contains(ip)),
 		strings.HasSuffix(r.Host, ".local"), !strings.Contains(r.Host, ".") && ip == nil:
@@ -258,6 +269,14 @@ func ReachOf(p Provider, base, model string) Reach {
 		r.Plain = r.Plain && !sharedNet.Contains(ip) // a virtual network encrypts by itself
 	}
 	return r
+}
+
+func portOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Port()
 }
 
 // sharedNet are the addresses of virtual networks such as Tailscale's.
@@ -410,6 +429,16 @@ func getJSON(ctx context.Context, p Provider, address, key string, out any) erro
 		return i18n.Error("返回内容不是模型列表")
 	}
 	return nil
+}
+
+// These transcription APIs document specific models. The chat catalog may
+// omit them or include incompatible streaming and asynchronous variants.
+func ListASRModels(ctx context.Context, p Provider, base, key string) (ModelList, error) {
+	switch p.ID {
+	case "ling", "zhipu", "qwen", "elevenlabs":
+		return ModelList{Chat: []ModelInfo{}, ASR: suggested(p.ASRModels)}, nil
+	}
+	return ListModels(ctx, p, base, key)
 }
 
 // ListModels asks a service for its models. Without a list of its own, the
@@ -596,10 +625,14 @@ func detectOne(ctx context.Context, p Provider) Found {
 	return f
 }
 
-// DetectLocal looks for the model services running on this Mac, all at once.
-func DetectLocal(ctx context.Context) []Found {
+// DetectLocal checks built-in loopback endpoints. Native clients may limit
+// discovery to the services supported on their platform.
+func DetectLocal(ctx context.Context, only ...string) []Found {
 	local := []Provider{}
 	for _, p := range providers {
+		if len(only) != 0 && !slices.Contains(only, p.ID) {
+			continue
+		}
 		if p.Where == "local" || p.Where == "cli" {
 			local = append(local, p)
 		}
@@ -660,6 +693,9 @@ func ASREndpoint(a ASRSettings) string {
 	base := strings.TrimRight(a.BaseURL, "/")
 	if base == "" {
 		base = strings.TrimRight(p.BaseURL, "/")
+	}
+	if p.asrPath != "" && strings.HasSuffix(base, p.asrPath) {
+		return base
 	}
 	if strings.HasSuffix(base, "/transcriptions") || strings.HasSuffix(base, "/inference") {
 		return base

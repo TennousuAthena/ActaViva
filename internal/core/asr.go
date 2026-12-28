@@ -8,7 +8,7 @@ package core
 //
 //	silences  ffmpeg's silencedetect, -40 dB for a second, on the 16 kHz samples
 //	chunks    the speech, gaps under 0.6 s merged, padded 0.3 s, 0.6 to 60 s long
-//	requests  a multipart POST per chunk, three tries each, and when the model
+//	requests  one POST per chunk, three tries each, and when the model
 //	          loops, again with a little silence around the chunk
 //	text      repetition loops collapsed, chunks of only fillers dropped, each
 //	          server timings retained when supplied, sentences estimated otherwise
@@ -23,6 +23,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -143,7 +144,13 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 	if err != nil {
 		return Transcript{}, err
 	}
-	chunks := buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, vadMaxChunk, vadMinSpeech)
+	limit := vadMaxChunk
+	if j.provider == "ling" || j.provider == "zhipu" {
+		// Both reject files longer than 30 seconds. Reserve space for the
+		// silence added on a repetition retry and for sample rounding.
+		limit = 29
+	}
+	chunks := buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, limit, vadMinSpeech)
 	lengths := make([]float64, len(chunks))
 	for i, c := range chunks {
 		lengths[i] = c[1] - c[0]
@@ -173,8 +180,12 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 		}
 	}
 
+	engine := "oMLX"
+	if j.api {
+		engine = ASRName(a)
+	}
 	return Transcript{
-		SourceFile: src, Engine: "oMLX / " + j.model, Model: j.model, Language: j.language,
+		SourceFile: src, Engine: engine + " / " + j.model, Model: j.model, Language: j.language,
 		Duration: duration, Speech: pySum(lengths), Chunks: len(chunks),
 		Segments: chunkSegments(chunks, answers), Errors: failed,
 	}, nil
@@ -184,9 +195,9 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 
 // asrJob is where a transcription's requests go and what they say.
 type asrJob struct {
+	provider                       string
 	endpoint, key, model, language string
-	// api is an OpenAI-compatible service rather than oMLX: no oMLX key or
-	// max_tokens, ISO language codes and a JSON response.
+	// External APIs have their own credentials and return JSON.
 	api, verbose bool
 }
 
@@ -195,8 +206,8 @@ func newASRJob(ctx context.Context, a ASRSettings) (*asrJob, error) {
 		model := ASRModel(a)
 		// Whisper can return timed segments. GPT transcription models only
 		// accept plain JSON. A custom gateway may support either.
-		verbose := strings.Contains(strings.ToLower(model), "whisper") || (a.Provider == "custom" && !strings.HasPrefix(model, "gpt-"))
-		return &asrJob{endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: model, api: true, verbose: verbose}, nil
+		verbose := a.Provider != "elevenlabs" && (strings.Contains(strings.ToLower(model), "whisper") || (a.Provider == "custom" && !strings.HasPrefix(model, "gpt-")))
+		return &asrJob{provider: a.Provider, endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: model, api: true, verbose: verbose}, nil
 	}
 	a.Provider = "omlx"
 	j := &asrJob{endpoint: ASREndpoint(a), model: a.Model}
@@ -335,7 +346,19 @@ func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens 
 // request posts a chunk, three tries in all, or one for a test.
 func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrAnswer, error) {
 	fields := [][2]string{{"model", j.model}}
-	if j.api {
+	switch {
+	case j.provider == "elevenlabs":
+		fields = [][2]string{{"model_id", j.model}, {"timestamps_granularity", "word"}, {"tag_audio_events", "false"}}
+		if code := langCodes[j.language]; code != "" {
+			if j.language == "Cantonese" {
+				code = "yue"
+			}
+			fields = append(fields, [2]string{"language_code", code})
+		}
+	case j.provider == "zhipu":
+		fields = append(fields, [2]string{"stream", "false"})
+	case j.provider == "qwen": // input_audio is sent as JSON in post.
+	case j.api:
 		format := "json"
 		if j.verbose {
 			format = "verbose_json"
@@ -344,7 +367,7 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrA
 		if code := langCodes[j.language]; code != "" {
 			fields = append(fields, [2]string{"language", code})
 		}
-	} else {
+	default:
 		fields = append(fields, [2]string{"max_tokens", strconv.Itoa(max(64, maxTokens))})
 		if j.language != "" {
 			fields = append(fields, [2]string{"language", j.language})
@@ -378,14 +401,33 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrA
 var errASRFormat = errors.New("unsupported transcription format")
 
 func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte) (asrAnswer, error) {
-	body, contentType := asrMultipart(fields, audio)
+	var body []byte
+	var contentType string
+	if j.provider == "qwen" {
+		contentType = "application/json"
+		options := map[string]any{"enable_itn": false}
+		if code := langCodes[j.language]; code != "" {
+			if j.language == "Cantonese" {
+				code = "yue"
+			}
+			options["language"] = code
+		}
+		// Inline WAV only. No external file host or public recording URL.
+		data := "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(audio)
+		body, _ = json.Marshal(F{"model": j.model, "stream": false, "asr_options": options,
+			"messages": []F{{"role": "user", "content": []F{{"type": "input_audio", "input_audio": F{"data": data}}}}}})
+	} else {
+		body, contentType = asrMultipart(fields, audio)
+	}
 	ctx, cancel := context.WithTimeout(ctx, asrTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return asrAnswer{}, err
 	}
-	if j.key != "" {
+	if j.provider == "elevenlabs" {
+		req.Header.Set("xi-api-key", j.key)
+	} else if j.key != "" {
 		req.Header.Set("Authorization", "Bearer "+j.key)
 	}
 	req.Header.Set("Content-Type", contentType)
@@ -402,13 +444,84 @@ func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte) (as
 		return asrAnswer{}, errASRFormat
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		who := "oMLX"
 		if j.api {
-			who = "the service"
+			// An upstream error may quote the request, including inline audio.
+			return asrAnswer{}, fmt.Errorf("HTTP %d from the service", resp.StatusCode)
 		}
-		return asrAnswer{}, fmt.Errorf("HTTP %d from %s: %s", resp.StatusCode, who, firstRunes(string(raw), 300))
+		return asrAnswer{}, fmt.Errorf("HTTP %d from oMLX: %s", resp.StatusCode, firstRunes(string(raw), 300))
+	}
+	if j.provider == "qwen" {
+		var result struct {
+			Choices []struct {
+				Finish  string `json:"finish_reason"`
+				Message struct{ Content *string }
+			}
+		}
+		if err := json.Unmarshal(raw, &result); err != nil || len(result.Choices) == 0 || result.Choices[0].Message.Content == nil ||
+			(result.Choices[0].Finish != "" && result.Choices[0].Finish != "stop") {
+			return asrAnswer{}, errors.New("invalid Qwen transcription response")
+		}
+		return asrAnswer{text: pyTrim(*result.Choices[0].Message.Content)}, nil
+	}
+	if j.provider == "elevenlabs" {
+		return parseScribe(raw)
 	}
 	return parseASRAnswer(raw)
+}
+
+// Scribe returns words and separate spaces. Align the words against the
+// full text so punctuation, whitespace and languages without spaces survive.
+// A partial or mismatched alignment falls back to timing the complete text.
+func parseScribe(raw []byte) (asrAnswer, error) {
+	var response struct {
+		Text  *string
+		Words json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &response); err != nil || response.Text == nil {
+		return asrAnswer{}, errors.New("invalid Scribe transcription response")
+	}
+	answer := asrAnswer{text: pyTrim(*response.Text)}
+	var words []struct {
+		Text       string
+		Start, End *float64
+	}
+	if json.Unmarshal(response.Words, &words) != nil {
+		return answer, nil
+	}
+	rest := answer.text
+	var parts []Segment
+	var part Segment
+	var previousStart float64
+	for _, w := range words {
+		word := pyTrim(w.Text)
+		if word == "" {
+			continue
+		}
+		trimmed := strings.TrimLeftFunc(rest, unicode.IsSpace)
+		if !strings.HasPrefix(trimmed, word) || w.Start == nil || w.End == nil || *w.Start < previousStart || *w.End <= *w.Start || *w.End < part.End {
+			return answer, nil
+		}
+		previousStart = *w.Start
+		if part.Text != "" {
+			last, _ := utf8.DecodeLastRuneInString(part.Text)
+			if strings.ContainsRune(sentenceEnds+".", last) || *w.Start-part.End >= 1 || *w.Start-part.Start >= 15 {
+				parts = append(parts, part)
+				part = Segment{}
+			}
+		}
+		if part.Text == "" {
+			part.Start = *w.Start
+		} else {
+			part.Text += rest[:len(rest)-len(trimmed)]
+		}
+		part.End = *w.End
+		part.Text += word
+		rest = trimmed[len(word):]
+	}
+	if rest == "" && part.Text != "" {
+		answer.segments = append(parts, part)
+	}
+	return answer, nil
 }
 
 // Some servers include segments even for JSON. If any timestamp is
