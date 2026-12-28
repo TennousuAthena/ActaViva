@@ -81,7 +81,7 @@ func unsupported(v string) *rpcError {
 }
 
 func serverInfo() map[string]any {
-	return map[string]any{"name": "actaviva", "title": "ActaViva", "version": Version}
+	return map[string]any{"name": "actaviva", "title": "ActaViva", "version": Project().Build}
 }
 
 // answer runs a request and gives its reply, and the status it has over HTTP.

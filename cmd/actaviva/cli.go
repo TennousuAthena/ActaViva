@@ -63,7 +63,7 @@ func runCLI(args []string) int {
 		return 0
 	}
 	if cmd == "version" || cmd == "--version" {
-		fmt.Println("actaviva " + core.Version)
+		fmt.Println("actaviva " + core.Project().Build)
 		return 0
 	}
 	if err := core.Open(); err != nil {

@@ -19,7 +19,7 @@ export default defineConfig({
   name: "ActaViva",
   slug: "actaviva",
   identifier: "dev.actaviva.app",
-  version: "0.7.1",
+  version: "0.8.3",
   main: "./cmd/actaviva",
   copyright: "© 2026",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
@@ -37,11 +37,11 @@ export default defineConfig({
   urlSchemes: ["actaviva", "jide"],
   // The icon as an Icon Composer document, which macOS draws in its own
   // shape and in the appearance the user picked; elsewhere, resources/icon.png.
-  // The languages are those of internal/i18n, its own first; what macOS says
+  // The languages are those of internal/i18n; what macOS says
   // of the app in each is in resources/darwin/<language>.lproj.
   macos: {
     signingIdentity: signingIdentity(), icon: "resources/AppIcon.icon",
-    infoPlist: { CFBundleDevelopmentRegion: "zh-Hans", CFBundleLocalizations: ["zh-Hans", "zh-Hant", "en"] },
+    infoPlist: { CFBundleDevelopmentRegion: "en", CFBundleLocalizations: ["zh-Hans", "zh-Hant", "en"] },
   },
   // WebKitGTK uses GStreamer for M4A playback. The MP4 demuxer is in
   // plugins-good, the AAC decoder in libav. FFmpeg's CLI stays optional.
