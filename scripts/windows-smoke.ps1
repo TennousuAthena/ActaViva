@@ -3,7 +3,8 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 $env:ACTAVIVA_HOME = Join-Path $root 'library'
 $env:ACTAVIVA_VOICEPRINTS = Join-Path $root 'voices'
 New-Item $env:ACTAVIVA_HOME -ItemType Directory -Force | Out-Null
-[IO.File]::WriteAllText((Join-Path $env:ACTAVIVA_HOME 'settings.json'), '{"guide":"done","agent_net":"off"}')
+$env:MYGO_LOCALE = 'en'
+[IO.File]::WriteAllText((Join-Path $env:ACTAVIVA_HOME 'settings.json'), '{"guide":"done","agent_net":"off","languages":true}')
 Add-Type -AssemblyName System.Speech
 if ([System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | Where-Object { $_.Culture.Name -eq 'en-US' }) {
     $env:ACTAVIVA_SYSTEM_WAV = Join-Path $root 'two sentences.wav'
@@ -25,15 +26,32 @@ if ([System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() 
     if ($LASTEXITCODE) { throw 'Offline recognition failed' }
 } else { Write-Warning 'en-US not installed; offline recognition not tested' }
 $exe = (Resolve-Path 'build/windows-amd64/ActaViva.exe').Path
-$app = Start-Process $exe -PassThru
+# Windows PowerShell can lose ExitCode for a short-lived Start-Process
+# child. Keep the process handle and distinguish lock contention from errors.
+function Test-QueueAccess([int]$Expected) {
+    $info = [Diagnostics.ProcessStartInfo]::new($exe, 'process')
+    $info.UseShellExecute = $false
+    $info.RedirectStandardError = $true
+    $child = [Diagnostics.Process]::Start($info)
+    try {
+        $stderr = $child.StandardError.ReadToEndAsync()
+        if (!$child.WaitForExit(30000)) { throw 'Queue check timed out' }
+        $message = $stderr.GetAwaiter().GetResult().Trim()
+        Write-Host "Queue check exited $($child.ExitCode) $message"
+        if ($child.ExitCode -ne $Expected) { throw "Expected exit code $Expected" }
+        if ($Expected -eq 1 -and $message -notmatch 'Library in use') { throw 'Expected a busy library' }
+    } finally { $child.Dispose() }
+}
+$app = [Diagnostics.Process]::Start($exe)
 $deadline = [DateTime]::UtcNow.AddSeconds(45)
 while (!$app.HasExited -and !$app.MainWindowHandle -and [DateTime]::UtcNow -lt $deadline) {
     Start-Sleep -Milliseconds 250
     $app.Refresh()
 }
 if (!$app.MainWindowHandle) { throw 'No desktop window' }
-$busy = Start-Process $exe -ArgumentList 'process' -PassThru
-if (!$busy.WaitForExit(30000) -or $busy.ExitCode -ne 1) { throw 'Queue was not held before window close' }
-if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) { throw 'Last window did not quit cleanly' }
-$cli = Start-Process $exe -ArgumentList 'process' -PassThru
-if (!$cli.WaitForExit(30000) -or $cli.ExitCode -ne 0) { throw 'Queue unavailable after window close' }
+try { Test-QueueAccess 1 } finally {
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) {
+        throw "Last window did not quit cleanly (exit $($app.ExitCode))"
+    }
+}
+Test-QueueAccess 0
