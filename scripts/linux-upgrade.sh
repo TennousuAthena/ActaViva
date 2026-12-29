@@ -7,6 +7,9 @@ old=dev.actaviva.app
 new=moe.kiwi.actaviva
 exe=/opt/actaviva/actaviva
 desktop=/usr/share/applications/actaviva.desktop
+profile=/usr/share/actaviva/actaviva-webkit
+link=/etc/apparmor.d/actaviva-webkit
+profiles=/sys/kernel/security/apparmor/profiles
 files=(/opt/actaviva /usr/bin/actaviva "$desktop" /usr/share/mime/packages/actaviva.xml
        /usr/share/icons/hicolor/{256x256,512x512}/apps/actaviva.png)
 root=$(mktemp -d "$RUNNER_TEMP/actaviva-upgrade.XXXXXX")
@@ -52,7 +55,8 @@ dpkg-deb -x "$candidate" "$root/expected"
 
 check_absent() {
     [[ -z $(dpkg-query -W -f='${Package}' actaviva 2>/dev/null || true) ]]
-    for file in "${files[@]}"; do [[ ! -e $file && ! -L $file ]]; done
+    for file in "${files[@]}" /usr/share/actaviva "$link"; do [[ ! -e $file && ! -L $file ]]; done
+    check_no_profiles
 }
 check_installed() {
     [[ $(dpkg-query -W -f='${Package} ${Status}\n' '*actaviva*') == 'actaviva install ok installed' ]]
@@ -75,10 +79,33 @@ package_step() {
     return "$code"
 }
 
-# Ubuntu 24.04 can deny the user namespace WebKitGTK needs for bubblewrap.
-# Probe independently of either package. Keep WebKit's sandbox enabled and
-# grant just the installed executable this permission for the life of the job.
-check_sandbox() {
+check_no_profiles() {
+    local names
+    names=$(sudo cat "$profiles")
+    [[ $names != *actaviva-upgrade* && $names != *actaviva-webkit* ]]
+}
+
+check_candidate() {
+    check_installed
+    [[ -z ${profile_loaded:-} ]]
+    [[ $(dpkg-query -S "$profile") == "actaviva: $profile" ]]
+    cmp "$profile" scripts/debian/actaviva-webkit
+    if [[ $restricted == yes ]]; then
+        [[ $(readlink "$link") == "$profile" ]]
+        sudo grep -q '^actaviva-webkit ' "$profiles"
+        [[ $(sysctl -n kernel.apparmor_restrict_unprivileged_userns) == 1 ]]
+        if bwrap --unshare-user --ro-bind / / /usr/bin/true > /dev/null 2>&1; then
+            log 'Unrelated commands should still be restricted'
+            return 1
+        fi
+    fi
+}
+
+# Only the released 0.8.4 needs a temporary permission to generate state.
+# Remove it from the kernel before installing the candidate at the same path.
+prepare_previous() {
+    restricted=no
+    check_no_profiles
     if bwrap --unshare-user --ro-bind / / /usr/bin/true > "$root/bwrap.log" 2>&1; then
         log 'WebKit sandbox prerequisite: user namespace available'
         return
@@ -87,6 +114,18 @@ check_sandbox() {
         "$root/bwrap.log" | tee -a "$logs/install.log" || true
     [[ $(sysctl -n kernel.apparmor_restrict_unprivileged_userns) == 1 ]]
     grep -Eiq '(setting up (uid|gid) map|creating new namespace failed): (permission denied|operation not permitted)' "$root/bwrap.log"
+    restricted=yes
+    if [[ $enabled == true ]]; then
+        # Use a separate home so a crash cannot supply the migration fixture.
+        local code=0
+        mkdir -p "$root/control"/{config,library,voices}
+        cp "$ACTAVIVA_HOME/settings.json" "$root/control/library/"
+        HOME="$root/control" XDG_CONFIG_HOME="$root/control/config" ACTAVIVA_HOME="$root/control/library" \
+            ACTAVIVA_VOICEPRINTS="$root/control/voices" timeout 30 "$exe" > "$root/control.log" 2>&1 || code=$?
+        log "Unmodified 0.8.4 exit status $code"
+        [[ $code != 0 && $code != 124 ]]
+        grep -Eio 'bwrap: setting up (uid|gid) map: (permission denied|operation not permitted)' "$root/control.log" | tee -a "$logs/install.log"
+    fi
     log 'Ubuntu restricts user namespaces. Load a temporary AppArmor profile for /opt/actaviva/actaviva only'
     cat > "$root/actaviva-upgrade" <<'EOF'
 abi <abi/4.0>,
@@ -152,6 +191,24 @@ launch() {
     [[ $held == true ]] || { gui_status; return 1; }
     flock -n -E 75 "$lock" true || code=$?
     [[ $code == 75 ]] || { gui_status; return 1; }
+    if [[ $1 == "$new" ]]; then
+        if [[ $restricted == yes ]]; then grep -q '^actaviva-webkit ' "/proc/$app/attr/current"; fi
+        # A mapped but empty GTK window alone is insufficient.
+        local renderer pid sandboxed=no
+        for _ in {1..100}; do
+            for renderer in $(pgrep -f '^/usr/lib/[^ ]*/WebKitWebProcess ' || true); do
+                awk '$1 == "NSpid:" && NF > 2 {found=1} END {exit !found}' "/proc/$renderer/status" || continue
+                pid=$renderer
+                while (( pid > 1 )); do
+                    pid=$(awk '$1 == "PPid:" {print $2}' "/proc/$pid/status") || break
+                    if [[ $pid == "$app" ]]; then sandboxed=yes; break 3; fi
+                done
+            done
+            sleep 0.1
+        done
+        [[ $sandboxed == yes ]] || { gui_status; return 1; }
+        log 'WebKit web process running in a separate PID namespace'
+    fi
     timeout 10 xdotool windowactivate --sync "$window"
     xdotool windowsize "$window" 980 680
     sleep 1
@@ -189,8 +246,13 @@ for enabled in true false; do
     installed=yes
     package_step 'Install 0.8.4' apt-get install -y "$previous"
     check_installed
-    if [[ $enabled == true ]]; then check_sandbox; fi
+    prepare_previous
     launch "$old"
+    if [[ -n ${profile_loaded:-} ]]; then
+        sudo apparmor_parser -R "$root/actaviva-upgrade"
+        profile_loaded=
+    fi
+    check_no_profiles
     [[ ! -e $XDG_CONFIG_HOME/$new ]]
     # A second window key survives a normal rewrite when the GUI closes.
     jq -e '.main.width > 0 and .main.height > 0' "$XDG_CONFIG_HOME/$old/window-state.json" >/dev/null
@@ -208,12 +270,19 @@ EOF
     # dpkg, unlike apt, actually unpacks an update with the same version.
     [[ $(sha256sum < "$exe") != "$(sha256sum < "$root/expected$exe")" ]]
     package_step 'Install candidate over 0.8.4' dpkg -i "$candidate"
-    check_installed
+    check_candidate
     cmp "$root/expected$exe" "$exe"
     launch "$new"
     [[ ! -e $XDG_CONFIG_HOME/$old/window-state.json && ! -e $auto/$old.desktop ]]
     jq -e --slurpfile before "$root/state.json" '.upgradeProbe == $before[0].main and .main.width > 0' "$XDG_CONFIG_HOME/$new/window-state.json" >/dev/null
     cmp "$root/login.desktop" "$auto/$new.desktop"
+    if [[ $enabled == true ]]; then
+        package_step 'Reinstall candidate' dpkg -i "$candidate"
+        check_candidate
+        package_step 'Remove candidate' dpkg --remove actaviva
+        [[ ! -e $profile && ! -e $link && ! -L $link ]]
+        check_no_profiles
+    fi
     package_step 'Purge candidate' dpkg --purge actaviva
     installed=
     check_absent

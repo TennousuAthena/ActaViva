@@ -32,6 +32,8 @@ Windows, Linux and HarmonyOS support is experimental. Media import requires FFmp
 
 On Ubuntu, use 24.04 LTS or later. The default 22.04 repositories lack the required libraries. In a directory with only the matching DEB, run `sudo apt install ./actaviva_*.deb` to install the AAC playback dependencies.
 
+Use the DEB on Ubuntu 24.04. It provides the AppArmor permission WebKitGTK needs to sandbox its web process. The per-user archive cannot install system policy. On systems that restrict unprivileged user namespaces without allowing bubblewrap, the archive and RPM may fail to open a window.
+
 ### Updates
 
 **Upgrading the desktop app from 0.8.4 or earlier?** Quit the old app and install the new release over it once. The app identifier has changed. Your recordings stay in place. On macOS, replace ActaViva.app in the same folder, review recording and notification permissions, and check Open at Login.

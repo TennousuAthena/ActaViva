@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+# Ubuntu 24.04 restricts capabilities in user namespaces. Newer systems
+# with a bwrap profile handle this themselves. Respect local policy.
+case "$1" in configure|abort-upgrade|abort-remove|abort-deconfigure) ;; *) exit 0 ;; esac
+policy=/usr/share/actaviva/actaviva-webkit
+link=/etc/apparmor.d/actaviva-webkit
+restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+[ -r "$restrict" ] && [ "$(cat "$restrict")" = 1 ] || exit 0
+[ -f /etc/apparmor.d/abi/4.0 ] && command -v apparmor_parser >/dev/null || exit 0
+[ ! -e /etc/apparmor.d/bwrap-userns-restrict ] && [ ! -e /etc/apparmor.d/disable/actaviva-webkit ] || exit 0
+if [ ! -e "$link" ] && [ ! -L "$link" ]; then
+    ln -s "$policy" "$link"
+fi
+[ "$(readlink "$link")" = "$policy" ] || exit 0
+apparmor_parser --skip-cache --replace "$policy"

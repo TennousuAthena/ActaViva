@@ -7,7 +7,7 @@
     "dev": "mygo dev",
     "dev:ios": "mygo dev -platform ios",
     "dev:android": "mygo dev -platform android",
-    "build": "mygo build",
+    "build": "bun scripts/build.ts",
     "bump": "bun scripts/version.ts bump",
     "generate": "mygo generate",
     "dev:web": "vite",

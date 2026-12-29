@@ -1,0 +1,6 @@
+# WebKitGTK 6 uses bubblewrap to sandbox web processes. Only the executable
+# installed by dpkg gets this permission, never a user-writable path.
+abi <abi/4.0>,
+profile actaviva-webkit /opt/actaviva/actaviva flags=(unconfined) {
+    userns,
+}

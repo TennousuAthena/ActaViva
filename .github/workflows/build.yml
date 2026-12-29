@@ -129,6 +129,14 @@ jobs:
             deps="$(dpkg-deb -f build/linux-"$arch"/*.deb Depends)"
             grep -Fq gstreamer1.0-plugins-good <<< "$deps"
             grep -Fq gstreamer1.0-libav <<< "$deps"
+            pkg="$(mktemp -d)"
+            dpkg-deb -R build/linux-"$arch"/*.deb "$pkg"
+            for script in postinst prerm; do
+              test -x "$pkg/DEBIAN/$script"
+              cmp "scripts/debian/$script" "$pkg/DEBIAN/$script"
+            done
+            cmp scripts/debian/actaviva-webkit "$pkg/usr/share/actaviva/actaviva-webkit"
+            (cd "$pkg" && md5sum --quiet --check DEBIAN/md5sums)
           done
           dir="$(mktemp -d)"
           dpkg-deb -x build/linux-amd64/*.deb "$dir"
@@ -170,6 +178,7 @@ jobs:
         include:
           - { platform: Windows, runner: windows-2022, previous: actaviva-setup-0.8.4-amd64.exe }
           - { platform: Linux, runner: ubuntu-24.04, previous: actaviva_0.8.4_amd64.deb }
+          - { platform: macOS, runner: macos-latest, previous: actaviva-0.8.4-arm64.dmg }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -194,7 +203,16 @@ jobs:
           done
           digest=$(tr -d '\r' < SHA256SUMS.txt | awk -v name="$PACKAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
           [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
-          printf '%s  %s\n' "$digest" "$PACKAGE" | sha256sum -c -
+          if [[ $RUNNER_OS == macOS ]]; then
+            printf '%s  %s\n' "$digest" "$PACKAGE" | shasum -a 256 -c -
+          else
+            printf '%s  %s\n' "$digest" "$PACKAGE" | sha256sum -c -
+          fi
+      - name: Replace the application from the disk image
+        if: runner.os == 'macOS'
+        env:
+          UPGRADE_RUNNER: ${{ runner.environment }}
+        run: bash scripts/macos-upgrade.sh
       - name: Upgrade the per-user installation
         if: runner.os == 'Windows'
         shell: pwsh

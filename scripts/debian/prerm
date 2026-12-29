@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+# Also detach before an upgrade or downgrade. The next postinst will
+# re-evaluate the host policy. Never remove a locally supplied profile.
+case "$1" in remove|upgrade|deconfigure) ;; *) exit 0 ;; esac
+policy=/usr/share/actaviva/actaviva-webkit
+link=/etc/apparmor.d/actaviva-webkit
+[ "$(readlink "$link")" = "$policy" ] || exit 0
+profiles=/sys/kernel/security/apparmor/profiles
+if [ -r "$profiles" ] && grep -q '^actaviva-webkit ' "$profiles"; then
+    apparmor_parser --skip-cache --remove "$policy"
+fi
+rm -f "$link"

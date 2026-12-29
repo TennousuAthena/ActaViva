@@ -32,6 +32,8 @@ Windows、Linux 和HarmonyOS 版仍在实验阶段。Windows 和 Linux 导入音
 
 Ubuntu 请使用 24.04 LTS 或更高版本。22.04 的默认软件源缺少所需运行库。在仅含对应架构 DEB 包的目录中运行 `sudo apt install ./actaviva_*.deb`，可一并安装 AAC 播放插件。
 
+Ubuntu 24.04 请使用 DEB。它为 WebKitGTK 的网页进程沙箱配置所需的 AppArmor 权限。用户目录安装的 tar.gz 无法安装系统策略。如果系统限制非特权用户命名空间且未放行 bubblewrap，tar.gz 和 RPM 版可能无法打开窗口。
+
 ### 版本更新
 
 **从桌面版 0.8.4 或更早版本升级时**，应用标识已变更，需先退出旧版，再手动覆盖安装一次。录音库位置不变。macOS 请在原位置替换 ActaViva.app，并检查录音、通知权限和「登录时打开」。
