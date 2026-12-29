@@ -10,6 +10,12 @@ printf '%s' '{"guide":"done","agent_net":"off"}' > "$ACTAVIVA_HOME/settings.json
 openbox >/dev/null 2>&1 &
 wm=$!
 trap 'kill "$wm" 2>/dev/null || true' EXIT
+# Xvfb can map the app before Openbox publishes its window activation support.
+until xprop -root _NET_SUPPORTED | grep -w _NET_ACTIVE_WINDOW >/dev/null; do
+    kill -0 "$wm" || exit 1
+    if (( SECONDS >= 15 )); then echo 'Openbox did not become ready' >&2; exit 1; fi
+    sleep 0.1
+done
 "$1" &
 app=$!
 window="$(timeout 45 xdotool search --sync --onlyvisible --pid "$app" | head -1)"

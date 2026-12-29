@@ -126,7 +126,7 @@ jobs:
           export ACTAVIVA_HOME="$dir/library" ACTAVIVA_VOICEPRINTS="$dir/voices"
           "$dir/usr/bin/actaviva" --version
           "$dir/usr/bin/actaviva" list
-          sudo apt-get update && sudo apt-get install -y rpm xvfb xdotool openbox dbus-x11 libwebkitgtk-6.0-4
+          sudo apt-get update && sudo apt-get install -y rpm xvfb xdotool x11-utils openbox dbus-x11 libwebkitgtk-6.0-4
           for arch in amd64 arm64; do
             rpm -qp --requires build/linux-"$arch"/*.rpm > "$dir/rpm-deps"
             grep -Fxq gstreamer1-plugins-good "$dir/rpm-deps"

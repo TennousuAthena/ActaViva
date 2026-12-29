@@ -42,16 +42,32 @@ function Test-QueueAccess([int]$Expected) {
         if ($Expected -eq 1 -and $message -notmatch 'Library in use') { throw 'Expected a busy library' }
     } finally { $child.Dispose() }
 }
+# A non-null IntPtr can still be a zero HWND. The auxiliary windows may
+# also exist before the GUI owns the library. Check both conditions.
+function Test-PipelineLock {
+    $path = Join-Path $env:ACTAVIVA_HOME '.pipeline.lock'
+    if (!(Test-Path -LiteralPath $path)) { return $false }
+    $file = [IO.File]::Open($path, 'Open', 'ReadWrite', 'ReadWrite')
+    try {
+        try { $file.Lock(0, 1) } catch [IO.IOException] {
+            if (($_.Exception.HResult -band 0xffff) -eq 33) { return $true }
+            throw
+        }
+        $file.Unlock(0, 1)
+        return $false
+    } finally { $file.Dispose() }
+}
 $app = [Diagnostics.Process]::Start($exe)
 $deadline = [DateTime]::UtcNow.AddSeconds(45)
-while (!$app.HasExited -and !$app.MainWindowHandle -and [DateTime]::UtcNow -lt $deadline) {
-    Start-Sleep -Milliseconds 250
+while ($true) {
     $app.Refresh()
+    if ($app.HasExited) { throw "App exited during startup ($($app.ExitCode))" }
+    if ($app.MainWindowHandle -ne [IntPtr]::Zero -and (Test-PipelineLock)) { break }
+    if ([DateTime]::UtcNow -gt $deadline) { throw "Desktop or queue unavailable. HWND $($app.MainWindowHandle)" }
+    Start-Sleep -Milliseconds 250
 }
-if (!$app.MainWindowHandle) { throw 'No desktop window' }
-try { Test-QueueAccess 1 } finally {
-    if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) {
-        throw "Last window did not quit cleanly (exit $($app.ExitCode))"
-    }
-}
+Test-QueueAccess 1
+if (!$app.CloseMainWindow()) { throw 'Unable to close the application window' }
+if (!$app.WaitForExit(30000)) { throw 'Last window did not quit within 30 seconds' }
+if ($app.ExitCode -ne 0) { throw "App exited with code $($app.ExitCode)" }
 Test-QueueAccess 0
