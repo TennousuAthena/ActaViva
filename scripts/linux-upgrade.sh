@@ -51,7 +51,17 @@ for package in "$previous" "$candidate"; do
     [[ $(dpkg-deb -f "$package" Package) == actaviva && $(dpkg-deb -f "$package" Architecture) == amd64 ]]
 done
 [[ $(dpkg-deb -f "$previous" Version) == 0.8.4 ]]
-dpkg-deb -x "$candidate" "$root/expected"
+dpkg-deb -R "$candidate" "$root/expected"
+
+# Run both packaged hooks in a minimal root without AppArmor tools, policy
+# directories or a mounted /proc. Never disable protection on the runner.
+install -D "$(command -v busybox)" "$root/expected/bin/busybox"
+ln -s busybox "$root/expected/bin/sh"
+ln -s busybox "$root/expected/bin/readlink"
+sudo chroot "$root/expected" /DEBIAN/postinst configure
+[[ ! -e $root/expected/etc/apparmor.d ]]
+sudo chroot "$root/expected" /DEBIAN/prerm remove
+log 'Package hooks verified without AppArmor'
 
 check_absent() {
     [[ -z $(dpkg-query -W -f='${Package}' actaviva 2>/dev/null || true) ]]
@@ -83,6 +93,9 @@ check_no_profiles() {
     local names
     names=$(sudo cat "$profiles")
     [[ $names != *actaviva-upgrade* && $names != *actaviva-webkit* ]]
+    sudo sh -c 'for cache in /var/cache/apparmor /etc/apparmor.d/cache; do
+        for f in "$cache/actaviva-webkit" "$cache"/*/actaviva-webkit; do test ! -e "$f" || exit 1; done
+    done'
 }
 
 check_candidate() {
@@ -279,6 +292,14 @@ EOF
     if [[ $enabled == true ]]; then
         package_step 'Reinstall candidate' dpkg -i "$candidate"
         check_candidate
+        if [[ $restricted == yes ]]; then
+            # Simulate a boot-time policy load. A subsequent removal must
+            # clean this generated cache as well as the active profile.
+            sudo mkdir -p /var/cache/apparmor
+            sudo apparmor_parser -r -W -L /var/cache/apparmor "$link"
+            sudo find /var/cache/apparmor -name actaviva-webkit -type f -print | grep -q .
+            log 'Verified cache after system policy reload'
+        fi
         package_step 'Remove candidate' dpkg --remove actaviva
         [[ ! -e $profile && ! -e $link && ! -L $link ]]
         check_no_profiles

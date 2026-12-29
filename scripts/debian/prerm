@@ -11,3 +11,8 @@ if [ -r "$profiles" ] && grep -q '^actaviva-webkit ' "$profiles"; then
     apparmor_parser --skip-cache --remove "$policy"
 fi
 rm -f "$link"
+# Installation skips the cache, but the system can compile this profile
+# again at boot. Remove only our entry, including older kernel ABI caches.
+for cache in /var/cache/apparmor /etc/apparmor.d/cache; do
+    rm -f "$cache/actaviva-webkit" "$cache"/*/actaviva-webkit
+done

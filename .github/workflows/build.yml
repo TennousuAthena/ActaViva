@@ -225,7 +225,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xdotool x11-utils openbox dbus-x11 jq wmctrl
+          sudo apt-get install -y xvfb xdotool x11-utils openbox dbus-x11 jq wmctrl busybox-static
           xvfb-run -a dbus-run-session -- bash scripts/linux-upgrade.sh
       - uses: actions/upload-artifact@v7
         if: failure()
