@@ -359,7 +359,9 @@ struct Index {
           } else if (this.page === 'voices') {
             Voices({ store: this.store, records: this.shelf.records })
           } else if (this.page === 'settings') {
-            Settings({ store: this.store, updates: this.updates, models: this.modelSettings, config: this.shelf.config, saved: (v: Models) => this.savedModels(v) })
+            Settings({ store: this.store, updates: this.updates, models: this.modelSettings, config: this.shelf.config,
+              recording: this.session.active || this.session.busy || this.session.saving, pending: this.shelf.pending.length > 0,
+              lock: (v: boolean) => { this.locked = v }, saved: (v: Models) => this.savedModels(v) })
           } else if (this.page === 'todos') { this.todos() }
           else { this.library() }
         }.layoutWeight(1).width('100%').constraintSize({ maxWidth: this.page === 'settings' || this.page === 'todos' || this.page === 'voices' ? 760 : 1120 })

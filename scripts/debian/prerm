@@ -8,11 +8,13 @@ link=/etc/apparmor.d/actaviva-webkit
 [ "$(readlink "$link")" = "$policy" ] || exit 0
 profiles=/sys/kernel/security/apparmor/profiles
 if [ -r "$profiles" ] && grep -q '^actaviva-webkit ' "$profiles"; then
-    apparmor_parser --skip-cache --remove "$policy"
+    apparmor_parser --skip-cache --remove "$policy" ||
+        echo 'ActaViva: AppArmor policy could not be unloaded. It may remain active until reboot.' >&2
 fi
-rm -f "$link"
+rm -f "$link" || echo 'ActaViva: AppArmor policy link could not be removed.' >&2
 # Installation skips the cache, but the system can compile this profile
 # again at boot. Remove only our entry, including older kernel ABI caches.
 for cache in /var/cache/apparmor /etc/apparmor.d/cache; do
-    rm -f "$cache/actaviva-webkit" "$cache"/*/actaviva-webkit
+    rm -f "$cache/actaviva-webkit" "$cache"/*/actaviva-webkit ||
+        echo 'ActaViva: AppArmor cache entry could not be removed.' >&2
 done

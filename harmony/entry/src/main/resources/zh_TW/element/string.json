@@ -891,6 +891,38 @@
     {
       "name": "model_other",
       "value": "其他服務"
+    },
+    {
+      "name": "library_export",
+      "value": "匯出錄音庫"
+    },
+    {
+      "name": "library_export_notice",
+      "value": "匯出檔案未加密，包含錄音、文字和聲紋特徵，不含 API Key 和 Agent 金鑰。請妥善保管。"
+    },
+    {
+      "name": "library_export_done",
+      "value": "錄音庫已匯出"
+    },
+    {
+      "name": "library_export_cancelled",
+      "value": "已取消匯出"
+    },
+    {
+      "name": "library_export_failed",
+      "value": "匯出失敗，請檢查可用空間和檔案權限。"
+    },
+    {
+      "name": "library_export_exists",
+      "value": "檔案已存在，請使用其他名稱。"
+    },
+    {
+      "name": "library_export_recording",
+      "value": "錄音期間無法匯出，請先停止錄音。"
+    },
+    {
+      "name": "library_export_pending",
+      "value": "請先在錄音庫中復原未儲存的錄音。"
     }
   ]
 }

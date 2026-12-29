@@ -891,6 +891,38 @@
     {
       "name": "model_other",
       "value": "Other services"
+    },
+    {
+      "name": "library_export",
+      "value": "Export library"
+    },
+    {
+      "name": "library_export_notice",
+      "value": "The file is not encrypted. It contains recordings, text and voiceprint features. API keys and the Agent key are excluded. Keep the file safe."
+    },
+    {
+      "name": "library_export_done",
+      "value": "Library exported"
+    },
+    {
+      "name": "library_export_cancelled",
+      "value": "Export cancelled"
+    },
+    {
+      "name": "library_export_failed",
+      "value": "Export failed. Check available storage and file permissions."
+    },
+    {
+      "name": "library_export_exists",
+      "value": "This file already exists. Choose another name."
+    },
+    {
+      "name": "library_export_recording",
+      "value": "Stop recording before exporting the library."
+    },
+    {
+      "name": "library_export_pending",
+      "value": "Recover unsaved recordings in the library before exporting."
     }
   ]
 }

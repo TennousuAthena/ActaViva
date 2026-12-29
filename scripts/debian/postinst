@@ -9,8 +9,16 @@ restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 [ -r "$restrict" ] && [ "$(cat "$restrict")" = 1 ] || exit 0
 [ -f /etc/apparmor.d/abi/4.0 ] && command -v apparmor_parser >/dev/null || exit 0
 [ ! -e /etc/apparmor.d/bwrap-userns-restrict ] && [ ! -e /etc/apparmor.d/disable/actaviva-webkit ] || exit 0
+created=no
 if [ ! -e "$link" ] && [ ! -L "$link" ]; then
-    ln -s "$policy" "$link"
+    if ! ln -s "$policy" "$link"; then
+        echo 'ActaViva: AppArmor policy could not be linked. The WebKit window may not open.' >&2
+        exit 0
+    fi
+    created=yes
 fi
 [ "$(readlink "$link")" = "$policy" ] || exit 0
-apparmor_parser --skip-cache --replace "$policy"
+if ! apparmor_parser --skip-cache --replace "$policy"; then
+    if [ "$created" = yes ] && [ "$(readlink "$link")" = "$policy" ]; then rm -f "$link" || :; fi
+    echo 'ActaViva: AppArmor policy could not be loaded. The WebKit window may not open.' >&2
+fi

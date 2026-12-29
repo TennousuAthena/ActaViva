@@ -13,6 +13,14 @@ Experimental native build for ARM64 2-in-1 devices running HarmonyOS 7 (API 26).
 - Import WAV, M4A, MP3, AAC, MP4 or transcript JSON with `segments`. Media imports keep the first audio track as 16 kHz mono PCM, about 115 MB per hour. Keep the original for full fidelity. JSON imports ignore `source_file`.
 - Search titles, transcripts and indexed notes. Organize recordings with folders, subfolders, categories and tags. Ask across recordings from the sidebar or open a single recording for notes, insights and answers with citations.
 
+## Export your library before 1.0.0
+
+Version 0.9.0 still uses `dev.actaviva.app`. Sign the HAP with the same identity as the existing installation and update in place. Version 1.0.0 will use a different app identifier, so HarmonyOS will give it a separate sandbox. Keep the old app until you have checked the restored library. The 0.9.0 interface only offers export.
+
+Stop recording and recover any unfinished recordings. Choose **Settings → General → Export library** and save a new `.actaviva` file outside the sandbox. Allow roughly the size of the library at the destination, including about 115 MB per hour of audio. Keep the app open until it reports success. You can cancel and start again. Discard any partial file after an interruption. Export again if you change the library.
+
+The file includes audio, transcripts, notes, tasks and completion status, insights, folders, tags, categories, vocabulary, edit history, avatars, voiceprint features and portable settings. **It is unencrypted.** Keep it private. API keys, the Agent key and model sharing approvals are excluded. You will need to enter keys and review recipients again.
+
 ## Settings and privacy
 
 - **General** follows the system language and appearance by default. Set your name and aliases here.

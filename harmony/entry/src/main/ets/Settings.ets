@@ -7,6 +7,7 @@ import { ModelSettings } from './Models'
 import { AgentSettings } from './Agent'
 import { About } from './About'
 import { Updates } from './Updates'
+import { LibraryExport } from './LibraryExport'
 
 @Component
 export struct Settings {
@@ -22,6 +23,10 @@ export struct Settings {
   @State aliases: string = ''
   @State message: ResourceStr = ''
   @State busy: boolean = false
+  @Prop recording: boolean = false
+  @Prop pending: boolean = false
+  @State exporting: boolean = false
+  lock: (value: boolean) => void = () => {}
   private scroller: Scroller = new Scroller()
   private ctx(): common.UIAbilityContext { return this.getUIContext().getHostContext() as common.UIAbilityContext }
   private async chooseLanguage(code: string): Promise<void> {
@@ -104,6 +109,8 @@ export struct Settings {
       Text($r('app.string.location')).fontSize(14).fontColor($r('app.color.dim')).width(100)
       Text(this.store.home).fontSize(14).fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp).layoutWeight(1)
     }.width('100%').height(40)
+    LibraryExport({ store: this.store, recording: this.recording, pending: this.pending,
+      lock: (v: boolean) => { this.exporting = v; this.lock(v) } })
     Row({ space: 8 }) {
       Image($r('app.media.ic_user')).width(18).height(18)
       heading($r('app.string.profile'))
@@ -135,7 +142,7 @@ export struct Settings {
           this.section($r('app.media.ic_plug'), 'Agent', 'agent')
           this.section($r('app.media.ic_infocircle'), $r('app.string.about'), 'about')
         }
-      }.scrollable(ScrollDirection.Horizontal).width('100%').align(Alignment.Start).height(40)
+      }.scrollable(ScrollDirection.Horizontal).width('100%').align(Alignment.Start).height(40).enabled(!this.exporting)
       if (this.sectionId === 'about') {
         About({ store: this.store, updates: this.updates }).layoutWeight(1).width('100%')
       } else {

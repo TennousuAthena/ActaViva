@@ -77,6 +77,9 @@ func detail(rec *core.Recording) core.F {
 }
 
 func run(method string, r request) (any, error) {
+	if method == "exportLibrary" {
+		return exportLibrary(r)
+	}
 	if method == "agentListen" {
 		return localAgent(context.Background(), method, r)
 	}

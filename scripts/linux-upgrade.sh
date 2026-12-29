@@ -63,6 +63,29 @@ sudo chroot "$root/expected" /DEBIAN/postinst configure
 sudo chroot "$root/expected" /DEBIAN/prerm remove
 log 'Package hooks verified without AppArmor'
 
+# A container may expose the sysctl and parser but deny kernel policy writes.
+# Simulate this only inside the minimal root. Check both owned and prior links.
+(
+    cd "$root/expected"
+    for cmd in cat grep rm ln; do ln -s busybox "bin/$cmd"; done
+    mkdir -p proc/sys/kernel etc/apparmor.d/abi sys/kernel/security/apparmor
+    echo 1 > proc/sys/kernel/apparmor_restrict_unprivileged_userns
+    touch etc/apparmor.d/abi/4.0
+    echo 'actaviva-webkit (unconfined)' > sys/kernel/security/apparmor/profiles
+    printf '#!/bin/sh\nexit 1\n' > bin/apparmor_parser
+    chmod +x bin/apparmor_parser
+    sudo chroot . /DEBIAN/postinst configure 2> warning
+    grep -q 'could not be loaded' warning
+    [[ ! -L .$link ]]
+    ln -s "$profile" ".$link"
+    sudo chroot . /DEBIAN/postinst configure 2> warning
+    [[ -L .$link ]]
+    sudo chroot . /DEBIAN/prerm remove 2> warning
+    grep -q 'could not be unloaded' warning
+    [[ ! -L .$link ]]
+)
+log 'Denied AppArmor loads and unloads did not block package management'
+
 check_absent() {
     [[ -z $(dpkg-query -W -f='${Package}' actaviva 2>/dev/null || true) ]]
     for file in "${files[@]}" /usr/share/actaviva "$link"; do [[ ! -e $file && ! -L $file ]]; done

@@ -1199,5 +1199,7 @@
  "开启": "Enable",
  "自动检查更新已开启": "Automatic update checks are on",
  "自动检查更新已关闭": "Automatic update checks are off",
- "新版本 {0}": "Version {0} available"
+ "新版本 {0}": "Version {0} available",
+ "录音库正在迁移，请稍后重试": "The library is being transferred. Try again later.",
+ "请先停止录音，或在录音库中恢复未保存的录音": "Stop recording or recover unsaved recordings in the library first."
 }

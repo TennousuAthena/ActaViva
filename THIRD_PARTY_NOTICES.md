@@ -22,6 +22,10 @@ The [HarmonyOS mark](website/harmonyos.svg) is from [Simple Icons](https://simpl
 
 The [llama.cpp icon](website/brands/llamacpp.svg) is from [ggml-org/llama-brand](https://github.com/ggml-org/llama-brand/blob/master/logo/svg/icon/icon-light.svg) ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)). The [SGLang icon](website/brands/sglang.svg) adapts the [SGLang project's logo](https://github.com/sgl-project/sglang/blob/main/assets/logo_square.svg) ([Apache-2.0](licenses/Apache-2.0.txt)) for small monochrome displays, simplifying the strokes and removing the shadow. Other model service icons come from LobeHub, credited below.
 
+## Packaging and library export
+
+Library archives use the Go standard library's ZIP and SHA-256 implementations and the HarmonyOS system file picker. The DEB uses the host's AppArmor tools to load the application profile when needed. The file picker, AppArmor tools and Debian packaging utilities are supplied by the platform or build environment.
+
 ## Bundled in the app
 
 | Component | License |

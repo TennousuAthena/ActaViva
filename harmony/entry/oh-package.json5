@@ -1,1 +1,1 @@
-{ "name": "entry", "version": "0.8.4", "license": "MIT", "dependencies": { "libactaviva.so": "file:./src/main/cpp/types/libactaviva" } }
+{ "name": "entry", "version": "0.9.0", "license": "MIT", "dependencies": { "libactaviva.so": "file:./src/main/cpp/types/libactaviva" } }

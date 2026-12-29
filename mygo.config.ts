@@ -19,7 +19,7 @@ export default defineConfig({
   name: "ActaViva",
   slug: "actaviva",
   identifier: "moe.kiwi.actaviva",
-  version: "0.8.4",
+  version: "0.9.0",
   main: "./cmd/actaviva",
   updates: {
     github: "TennousuAthena/ActaViva",

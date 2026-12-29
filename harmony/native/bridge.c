@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -16,6 +17,7 @@ typedef struct {
     napi_async_work work;
     napi_deferred promise;
     char *method, *args, *reply;
+    int output;
 } Job;
 
 static char *utf8(napi_env env, napi_value v) {
@@ -46,6 +48,9 @@ static void execute(napi_env env, void *data) {
     pid_t child = fork();
     if (child == 0) {
         if (dup2(pair[1], STDIN_FILENO) < 0 || dup2(pair[1], STDOUT_FILENO) < 0) _exit(126);
+        // The picker owns the destination. Pass its open handle, never a
+        // caller-controlled path. Only this export child inherits the copy.
+        if (j->output >= 0 && dup2(j->output, 3) < 0) _exit(126);
         execv(exe, argv);
         _exit(127);
     }
@@ -97,18 +102,28 @@ static void finish(napi_env env, napi_status status, void *data) {
         napi_reject_deferred(env, j->promise, result);
     }
     if (j->work) napi_delete_async_work(env, j->work);
+    if (j->output >= 0) close(j->output);
     free(j->reply); free(j->args); free(j->method); free(j);
 }
 static napi_value invoke(napi_env env, napi_callback_info info) {
-    size_t n = 2;
-    napi_value args[2], promise;
+    size_t n = 3;
+    napi_value args[3], promise;
     Job *j = calloc(1, sizeof(Job));
-    if (!j || napi_get_cb_info(env, info, &n, args, NULL, NULL) != napi_ok || n != 2 ||
+    if (!j || napi_get_cb_info(env, info, &n, args, NULL, NULL) != napi_ok || n < 2 ||
         !(j->method = utf8(env, args[0])) || !(j->args = utf8(env, args[1])) ||
         napi_create_promise(env, &j->promise, &promise) != napi_ok) {
         if (j) { free(j->method); free(j->args); free(j); }
         napi_throw_type_error(env, NULL, "Expected a method and JSON");
         return NULL;
+    }
+    j->output = -1;
+    if (!strcmp(j->method, "exportLibrary")) {
+        int32_t fd;
+        if (n != 3 || napi_get_value_int32(env, args[2], &fd) != napi_ok || fd < 3 ||
+            (j->output = fcntl(fd, F_DUPFD_CLOEXEC, 4)) < 0) {
+            finish(env, napi_cancelled, j);
+            return promise;
+        }
     }
     if (napi_create_async_work(env, NULL, args[0], execute, finish, j, &j->work) != napi_ok ||
         napi_queue_async_work(env, j->work) != napi_ok) finish(env, napi_cancelled, j);

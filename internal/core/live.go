@@ -42,6 +42,11 @@ func LiveRoot() string { return filepath.Join(Home, "live") }
 
 // NewLive makes the folder of a recording that starts now.
 func NewLive(meta LiveMeta) (string, error) {
+	lock, err := transferLock()
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
 	now := time.Now()
 	if meta.Started == "" {
 		meta.Started = localISO(now)

@@ -72,11 +72,11 @@ interface Reply<T> { error?: string; data: T }
 
 export class Store {
   home: string = ''
-  async call<T>(method: string, payload: Payload = {}): Promise<T> {
+  async call<T>(method: string, payload: Payload = {}, destination?: number): Promise<T> {
     payload.locale = language()
     payload.utcOffset = -new Date().getTimezoneOffset()
     payload.home = this.home
-    const raw = await library.invoke(method, JSON.stringify(payload))
+    const raw = await library.invoke(method, JSON.stringify(payload), destination)
     const reply: Reply<T> = JSON.parse(raw) as Reply<T>
     if (reply.error) { throw new Error(reply.error) }
     return reply.data
