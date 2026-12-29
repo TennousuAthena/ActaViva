@@ -3,6 +3,7 @@
 // taken for one, and each part then has its own speaker; ⌫ at a part's start
 // joins it to the one before. Go keeps the lines' times (core/paragraph.go).
 import { html } from "htm/preact";
+import { splitText, textOf } from "./transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Library, type Detail, type DetailLine } from "./mygo";
 import { Avatar } from "./avatar";
@@ -17,7 +18,6 @@ type Part = Who & { key: number; text: string; /** The user chose the speaker. *
 /** Consecutive lines being edited, and where in their text the caret goes. */
 export type Editing = { from: number; lines: DetailLine[]; caret: number };
 
-export const textOf = (lines: DetailLine[]) => lines.map((l) => l.text).join("");
 const UNKNOWN = tr("未识别");
 
 /** What a voice is called: the name given, or the recording's for it. */
@@ -57,7 +57,7 @@ export function AskName({ close, done }: { close: () => void; done: (name: strin
 /** Saves an edit and offers to take it back; says whether it is saved. */
 export async function saveLines(rec: Detail, from: number, lines: DetailLine[], parts: (Who & { text: string })[], reload: () => unknown, done = tr("已保存")) {
   try {
-    const r = await Library.editLines(rec.id, from, lines.length, textOf(lines), parts.map(({ speaker, name, text }) => ({ speaker, name, text })));
+    const r = await Library.editLines(rec.id, from, lines.length, lines.map(l => l.text).join(""), parts.map(({ speaker, name, text }) => ({ speaker, name, text })));
     await reload();
     if (r.id) {
       toast(done, { action: { label: tr("撤销"), fn: async () => { try { await Library.undo(rec.id, r.id); } catch (e) { fail(e); } reload(); } } });
@@ -166,12 +166,12 @@ export function ParagraphEditor({ rec, at, voices, close, reload, play, ask }: {
     const i = parts.findIndex((p) => p.key === key);
     if (!el || i < 0) return;
     const p = parts[i]!;
-    const a = p.text.slice(0, el.selectionStart), b = p.text.slice(el.selectionEnd);
+    const [a, b] = splitText(p.text, el.selectionStart, el.selectionEnd);
     if (!a.trim() || !b.trim()) return;
-    const part: Part = { ...other(p), key: ++keys, text: b.trimStart(), chosen: false };
+    const part: Part = { ...other(p), key: ++keys, text: b, chosen: false };
     caret.current = { key: part.key, pos: 0 };
     setOn(part.key);
-    setParts([...parts.slice(0, i), { ...p, text: a.trimEnd() }, part, ...parts.slice(i + 1)]);
+    setParts([...parts.slice(0, i), { ...p, text: a }, part, ...parts.slice(i + 1)]);
     clearTimeout(later.current);
     later.current = setTimeout(guess, 500);
   };

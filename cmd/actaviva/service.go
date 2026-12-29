@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,7 +73,7 @@ func brief(rec *core.Recording, todos map[string]int) Brief {
 
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
+	return err == nil && st.Mode().IsRegular() && st.Size() > 0
 }
 
 func openTodoCounts() map[string]int {
@@ -269,6 +270,9 @@ type Detail struct {
 	Folder       string            `json:"folder"`
 	Summary      string            `json:"summary"`
 	SourceName   string            `json:"source_name"`
+	ExportError  string            `json:"export_error"`
+	AudioTrack   int               `json:"audio_track"`
+	TrackCount   int               `json:"track_count"`
 	SourcePath   string            `json:"source_path"`
 	Stages       map[string]string `json:"stages"`
 	Lines        []DetailLine      `json:"lines"`
@@ -304,7 +308,7 @@ func (Library) Recording(id string) (Detail, error) {
 		Stage: rec.Stage, StageLabel: stageLabel(rec), Progress: rec.Progress, Error: rec.Error, Duration: rec.Duration,
 		RecordedAt: rec.RecordedAt, CreatedAt: rec.CreatedAt, Language: rec.Language, Notes: core.UnquoteMe(rec.Notes),
 		NotesStatus: rec.NotesStatus, NotesModel: rec.NotesModel, NotesAt: rec.NotesAt, Tags: rec.Tags, Summary: core.UnquoteMeIn(rec.Summary),
-		SourceName: rec.SourceName, SourcePath: rec.SourcePath, Stages: rec.Stages, People: core.Names(rec),
+		SourceName: rec.SourceName, SourcePath: rec.SourcePath, ExportError: rec.ExportError, AudioTrack: rec.AudioTrack, TrackCount: rec.TrackCount, Stages: rec.Stages, People: core.Names(rec),
 		Lines: make([]DetailLine, len(lines)), Speakers: []SpeakerInfo{}, Todos: core.TodosOf(id), Insights: core.InsightsOf(id),
 		Corrections: []CorrectionInfo{}}
 	if rec.Stages["transcribe"] == "done" {
@@ -389,9 +393,11 @@ func (Library) Rename(id, title string) error {
 	if err := core.UpdateRec(id, core.F{"title": title, "title_locked": 1}); err != nil {
 		return err
 	}
-	_, _ = core.WriteFolder(id)
-	return nil
+	_, err := core.WriteFolder(id)
+	return err
 }
+
+func (Library) RetryExport(id string) error { _, err := core.WriteFolder(id); return err }
 
 // SetKind says what kind of recording this is.
 func (Library) SetKind(id, kind string) error {
@@ -431,7 +437,8 @@ type Imported struct {
 	IDs []string `json:"ids"`
 	New int      `json:"new"`
 	// Refused is how many need FFmpeg, which this computer hasn't.
-	Refused int `json:"refused"`
+	Refused  int      `json:"refused"`
+	Problems []string `json:"problems"`
 }
 
 // Import queues audio and video files, and the media inside folders; folder
@@ -449,16 +456,21 @@ func importInto(paths []string, folder string) (Imported, error) {
 func importPaths(paths []string) (Imported, error) {
 	ids := []string{}
 	added, refused := 0, 0
-	var firstErr error
+	var problems []string
 	for _, p := range paths {
 		st, err := os.Stat(p)
 		if err != nil {
+			problems = append(problems, tr("%s：%s", filepath.Base(p), err))
 			continue
 		}
 		files := []string{p}
 		if st.IsDir() {
 			files = nil
-			entries, _ := os.ReadDir(p)
+			entries, e := os.ReadDir(p)
+			if e != nil {
+				problems = append(problems, tr("%s：%s", filepath.Base(p), e))
+				continue
+			}
 			for _, e := range entries {
 				if !e.IsDir() && core.MediaExts[strings.ToLower(filepath.Ext(e.Name()))] {
 					files = append(files, filepath.Join(p, e.Name()))
@@ -472,9 +484,7 @@ func importPaths(paths []string) (Imported, error) {
 			}
 			id, err := core.AddMedia(f, "auto", "", false, 0)
 			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
+				problems = append(problems, tr("%s：%s", filepath.Base(f), err))
 				if errors.Is(err, core.ErrNeedsFFmpeg) {
 					refused++
 				}
@@ -485,10 +495,30 @@ func importPaths(paths []string) (Imported, error) {
 		}
 	}
 	core.Queue.Kick()
-	if len(ids) == 0 && firstErr != nil {
-		return Imported{IDs: ids}, firstErr
+	if len(ids) == 0 && len(problems) > 0 {
+		return Imported{IDs: ids}, errors.New(strings.Join(problems, "\n"))
 	}
-	return Imported{IDs: ids, New: added, Refused: refused}, nil
+	return Imported{IDs: ids, New: added, Refused: refused, Problems: problems}, nil
+}
+
+func (Library) LocateSource(ctx context.Context, id string) (bool, error) {
+	paths, err := chooseMedia(mygo.CallerWindow(ctx))
+	if err != nil || len(paths) == 0 {
+		return false, err
+	}
+	if len(paths) != 1 {
+		return false, i18n.Error("请选择一个音频文件")
+	}
+	err = core.RelinkSource(ctx, id, paths[0])
+	return err == nil, err
+}
+
+func (Library) ImportTrack(id string, track int) (string, error) {
+	rec := core.GetRec(id)
+	if rec == nil || track < 0 || track >= rec.TrackCount {
+		return "", i18n.Error("音轨不存在")
+	}
+	return core.ImportSiblingTrack(rec, track)
 }
 
 // ChooseAndImport opens the system's file dialog and queues what was chosen,
@@ -541,7 +571,15 @@ func (Library) SplitByVoice(ctx context.Context, id string, from, count int, par
 // FindIn is every line of a recording that matches a query.
 func (Library) FindIn(id, query string) []core.HitLine { return core.FindIn(id, query) }
 
-// Search looks through every transcript and set of notes.
+// SearchPage shows a preview across recordings and longer pages within one recording.
+func (Library) SearchPage(query, id string, offset, lineOffset int) core.SearchResult {
+	if id != "" {
+		return core.SearchPage(query, []string{id}, 60, 0, 1, lineOffset)
+	}
+	return core.SearchPage(query, nil, 6, offset, 60, lineOffset)
+}
+
+// Search looks through titles, transcripts and notes.
 func (Library) Search(query string) core.SearchResult { return core.Search(query, nil, 0) }
 
 // Find is 一句话找回来: recordings from a vague description.
@@ -649,6 +687,7 @@ type PublicSettings struct {
 
 // SettingsInput is the general settings form.
 type SettingsInput struct {
+	Changed      []string `json:"changed,omitempty"`
 	OwnerName    string   `json:"owner_name"`
 	OwnerAliases []string `json:"owner_aliases"`
 	Language     string   `json:"language"`
@@ -693,30 +732,37 @@ func (Library) Settings() PublicSettings { return publicSettings() }
 
 // SaveSettings saves the general settings form. A new name for the user renames them everywhere.
 func (Library) SaveSettings(in SettingsInput) (PublicSettings, error) {
-	before := core.LoadSettings()
-	old := before.OwnerName
-	if f := strings.TrimSpace(in.ExportFolder); f != "" && f != before.Export.Folder {
-		if _, err := core.PrepareExportFolder(f); err != nil {
-			return PublicSettings{}, err
+	// A blur or folder picker saves just that field. Older clients sent a
+	// complete form without a change list.
+	has := func(name string) bool { return in.Changed == nil || slices.Contains(in.Changed, name) }
+	var old string
+	_, err := core.UpdateSettingsChecked(func(s *core.Settings) error {
+		old = s.OwnerName
+		if has("export_folder") {
+			f := strings.TrimSpace(in.ExportFolder)
+			if f != "" && f != s.Export.Folder {
+				if _, err := core.PrepareExportFolder(f); err != nil {
+					return err
+				}
+			}
+			s.Export.Folder = f
 		}
-	}
-	s, err := core.UpdateSettings(func(s *core.Settings) {
-		if n := strings.TrimSpace(in.OwnerName); n != "" {
-			s.OwnerName = n
+		if has("owner_aliases") {
+			s.OwnerAliases = trimmed(in.OwnerAliases)
 		}
-		s.OwnerAliases = trimmed(in.OwnerAliases)
-		if in.Language != "" {
+		if has("language") && in.Language != "" {
 			s.Language = in.Language
 		}
-		s.Export.Folder = strings.TrimSpace(in.ExportFolder)
-		s.Watch.Folders = trimmed(in.WatchFolders)
+		if has("watch_folders") {
+			s.Watch.Folders = trimmed(in.WatchFolders)
+		}
+		return nil
 	})
 	if err != nil {
 		return PublicSettings{}, err
 	}
-	if s.OwnerName != old {
-		_, _ = core.UpdateSettings(func(x *core.Settings) { x.OwnerName = old })
-		if _, err := core.RenamePerson(old, s.OwnerName); err != nil {
+	if n := strings.TrimSpace(in.OwnerName); has("owner_name") && n != "" && n != old {
+		if _, err := core.RenamePerson(old, n); err != nil {
 			return PublicSettings{}, err
 		}
 	}

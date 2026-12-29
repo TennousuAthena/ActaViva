@@ -90,6 +90,7 @@ export interface Change {
   progress: number;
   error: string;
   notes_status: string;
+  export_error: string;
   title: string;
   deleted: boolean;
   /** Outside says the page didn't change it: an agent or the command line did. */
@@ -134,6 +135,9 @@ export interface Detail {
   folder: string;
   summary: string;
   source_name: string;
+  export_error: string;
+  audio_track: number;
+  track_count: number;
   source_path: string;
   stages: Record<string, string>;
   lines: DetailLine[];
@@ -220,6 +224,7 @@ export interface GuideInfo {
   show: boolean;
   /** Sample is the sample recording, "" until it is made. */
   sample: string;
+  has_audio: boolean;
 }
 
 export interface HitLine {
@@ -247,6 +252,7 @@ export interface HitRec {
   duration: number;
   summary: string;
   score: number;
+  note_total: number;
   total: number;
   lines: HitLine[];
   notes: HitNote[];
@@ -261,6 +267,7 @@ export interface Imported {
   new: number;
   /** Refused is how many need FFmpeg, which this computer hasn't. */
   refused: number;
+  problems: string[];
 }
 
 export interface Insight {
@@ -715,6 +722,8 @@ export interface Sample {
 }
 
 export interface SearchResult {
+  total: number;
+  offset: number;
   query: string;
   forms: string[];
   recordings: HitRec[];
@@ -722,6 +731,7 @@ export interface SearchResult {
 
 /** SettingsInput is the general settings form. */
 export interface SettingsInput {
+  changed?: string[];
   owner_name: string;
   owner_aliases: string[];
   language: string;
@@ -1077,6 +1087,7 @@ export const Library = {
    * is the library's folder to put them in, "" for none.
    */
   import: bind<[string[], string], Imported>("Library.Import", (paths: string[], folder: string) => [paths, folder]),
+  importTrack: bind<[string, number], string>("Library.ImportTrack", (id: string, track: number) => [id, track]),
   /** ImportVocab adds pasted lines, or with apply false says what it would do. */
   importVocab: bind<[string, boolean], VocabImport>("Library.ImportVocab", (text: string, apply: boolean) => [text, apply]),
   /** KeepRecording goes on recording when it was about to stop by itself. */
@@ -1094,6 +1105,7 @@ export const Library = {
   liveDocument: bind<[number], LiveDocument>("Library.LiveDocument", (session: number) => [session]),
   /** LiveState says how recording goes. */
   liveState: bind<[], LiveState>("Library.LiveState", () => []),
+  locateSource: bind<[string], boolean>("Library.LocateSource", (id: string) => [id]),
   /**
    * Loudness is how loud a recording ("rec"), a voice clip ("sample") or a
    * voiceprint's own sound ("voice") is, core.LoudRate times a second, in
@@ -1146,6 +1158,7 @@ export const Library = {
   project: bind<[], ProjectInfo>("Library.Project", () => []),
   /** Providers are the services the settings offer. */
   providers: bind<[], Provider[]>("Library.Providers", () => []),
+  quit: bind<[], void>("Library.Quit", () => []),
   /**
    * RecordAccess says whether the app may record a microphone and the sound
    * of other apps.
@@ -1212,6 +1225,7 @@ export const Library = {
   restoreVocab: bind<[VocabEntry], void>("Library.RestoreVocab", (v: VocabEntry) => [v]),
   /** RestoreVoice puts back a deleted voiceprint. */
   restoreVoice: bind<[string], void>("Library.RestoreVoice", (token: string) => [token]),
+  retryExport: bind<[string], void>("Library.RetryExport", (id: string) => [id]),
   /**
    * RetryLivePreview restarts only the preview. A new service must wait for a
    * new recording. Audio recorded during a failed connection is not replayed.
@@ -1238,8 +1252,10 @@ export const Library = {
   saveRecordChoice: bind<[RecordOptions], RecordOptions>("Library.SaveRecordChoice", (opts: RecordOptions) => [opts]),
   /** SaveSettings saves the general settings form. A new name for the user renames them everywhere. */
   saveSettings: bind<[SettingsInput], PublicSettings>("Library.SaveSettings", (in_: SettingsInput) => [in_]),
-  /** Search looks through every transcript and set of notes. */
+  /** Search looks through titles, transcripts and notes. */
   search: bind<[string], SearchResult>("Library.Search", (query: string) => [query]),
+  /** SearchPage shows a preview across recordings and longer pages within one recording. */
+  searchPage: bind<[string, string, number, number], SearchResult>("Library.SearchPage", (query: string, id: string, offset: number, lineOffset: number) => [query, id, offset, lineOffset]),
   /**
    * SetAgentAccess says what agents may do: "" reads and manages, "read" only
    * reads, "off" neither.

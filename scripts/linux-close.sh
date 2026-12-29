@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Run in a disposable X11 session. Closing the last window must release
+# the same library for a separate CLI process without killing the app.
+set -euo pipefail
+root="$(mktemp -d)"
+export ACTAVIVA_HOME="$root/library" ACTAVIVA_VOICEPRINTS="$root/voices" XDG_CONFIG_HOME="$root/config"
+export GSK_RENDERER=cairo WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_DISABLE=shm
+mkdir -p "$ACTAVIVA_HOME"
+printf '%s' '{"guide":"done","agent_net":"off"}' > "$ACTAVIVA_HOME/settings.json"
+openbox >/dev/null 2>&1 &
+wm=$!
+trap 'kill "$wm" 2>/dev/null || true' EXIT
+"$1" &
+app=$!
+window="$(timeout 45 xdotool search --sync --onlyvisible --pid "$app" | head -1)"
+# A successful process before closing would make the release check vacuous.
+if "$1" process >"$root/busy.log" 2>&1; then exit 1; fi
+xdotool windowactivate --sync "$window" key alt+F4
+timeout 30 tail --pid="$app" -f /dev/null
+wait "$app"
+"$1" process
+rm -rf "$root"

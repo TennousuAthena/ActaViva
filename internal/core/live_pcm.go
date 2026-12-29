@@ -16,7 +16,11 @@ import (
 // the row exists, and journal its ID before writing anything to the library.
 func finishPCM(ctx context.Context, dir string, m LiveMeta, started time.Time) (string, error) {
 	if m.Recording == "" {
-		m.Recording = NewID()
+		var err error
+		m.Recording, err = reserveRecording()
+		if err != nil {
+			return "", err
+		}
 		b, err := json.Marshal(m)
 		if err != nil {
 			return "", err
@@ -30,10 +34,17 @@ func finishPCM(ctx context.Context, dir string, m LiveMeta, started time.Time) (
 		}
 	}
 	id := m.Recording
-	if filepath.Base(id) != id || len(id) != 12 {
+	if filepath.Base(id) != id || (len(id) != 12 && len(id) != 26) {
 		return "", os.ErrInvalid
 	}
 	var tracks []*os.File
+	closeTracks := func() {
+		for _, f := range tracks {
+			_ = f.Close()
+		}
+		tracks = nil
+	}
+	defer closeTracks()
 	for i, name := range []string{"mic.pcm", "system.pcm"} {
 		if (i == 0 && !m.Microphone) || (i == 1 && !m.System) {
 			continue
@@ -45,7 +56,6 @@ func finishPCM(ctx context.Context, dir string, m LiveMeta, started time.Time) (
 		if err != nil {
 			return "", err
 		}
-		defer f.Close()
 		tracks = append(tracks, f)
 	}
 	if err := os.MkdirAll(RecDir(id), 0700); err != nil {
@@ -53,6 +63,7 @@ func finishPCM(ctx context.Context, dir string, m LiveMeta, started time.Time) (
 	}
 	path := filepath.Join(RecDir(id), "audio.wav")
 	size, err := mixPCM(ctx, path, tracks)
+	closeTracks()
 	if err != nil {
 		_ = os.Remove(path)
 		_ = os.Remove(RecDir(id))

@@ -504,7 +504,7 @@ func recordingAudio(rec *Recording) string {
 	if p := filepath.Join(RecDir(rec.ID), "audio.m4a"); isFile(p) {
 		return p
 	}
-	if !transcriptOnly(rec) && isFile(rec.SourcePath) {
+	if trustedSource(rec) {
 		return rec.SourcePath
 	}
 	return ""

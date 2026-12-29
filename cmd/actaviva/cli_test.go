@@ -2,8 +2,10 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"actaviva/internal/core"
@@ -35,6 +37,46 @@ func TestCLICommands(t *testing.T) {
 	pos, _, err = splitArgs("search", []string{"--", "--limit"})
 	if err != nil || len(pos) != 1 || pos[0] != "--limit" {
 		t.Fatal(pos, err)
+	}
+}
+
+// Exercise the file locks and SQLite claims across independent processes.
+func TestConcurrentCLIImport(t *testing.T) {
+	if root := os.Getenv("ACTAVIVA_TEST_IMPORT"); root != "" {
+		if runCLI([]string{"import-transcripts", root}) != 0 {
+			t.Fatal("concurrent import failed")
+		}
+		if _, err := core.UpdateSettings(func(s *core.Settings) { s.Watch.Interval++ }); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	isolatedHome(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "one.json"), []byte(`{"segments":[{"text":"fixture","start":0,"end":1}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ACTAVIVA_HOME", core.Home)
+	t.Setenv("ACTAVIVA_VOICEPRINTS", core.VoiceprintDir)
+	t.Setenv("ACTAVIVA_TEST_IMPORT", dir)
+	initial := core.LoadSettings().Watch.Interval
+	var jobs sync.WaitGroup
+	for range 12 {
+		jobs.Go(func() {
+			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestConcurrentCLIImport$")
+			if out, e := child.CombinedOutput(); e != nil {
+				t.Errorf("%v: %s", e, out)
+			}
+		})
+	}
+	jobs.Wait()
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	dirs, e := os.ReadDir(core.RecordingsDir())
+	if e != nil || len(dirs) != 1 || len(core.AllRecs("")) != 1 || core.LoadSettings().Watch.Interval != initial+12 {
+		t.Fatal("duplicate source or lost settings update", e)
 	}
 }
 

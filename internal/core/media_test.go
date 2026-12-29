@@ -77,8 +77,8 @@ func TestNeedsFFmpeg(t *testing.T) {
 	if !errors.Is(err, ErrNeedsFFmpeg) || err.Error() != ".mkv 格式需要安装 FFmpeg" {
 		t.Errorf("without ffmpeg: %v", err)
 	}
-	findTool = func(string) string { return "/usr/bin/true" }
-	if err := CheckMedia(t.Context(), path); err != nil {
-		t.Errorf("with ffmpeg: %v", err)
+	findTool = tool
+	if err := CheckMedia(t.Context(), path); err == nil {
+		t.Error("accepted corrupt media")
 	}
 }

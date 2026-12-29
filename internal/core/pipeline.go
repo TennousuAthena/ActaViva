@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,49 +136,61 @@ func run(ctx context.Context, name string, argv []string, onLine func(string), s
 
 var searchRoots = []string{"Downloads", "Documents", "Desktop", "Movies", "Music"}
 
-// Locate finds a moved source file by its name: Spotlight first, then the usual folders.
+// Locate requires one literal filename match. It supplies a candidate,
+// never proof of identity. Do not follow directory symlinks during a scan.
 func Locate(name string) string {
-	if name == "" {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name {
 		return ""
 	}
 	want := norm.NFC.String(name)
-	hits := []string{}
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	if out, err := exec.Command("mdfind", "-name", stem).Output(); err == nil {
-		for _, p := range strings.Split(string(out), "\n") {
-			if p != "" && norm.NFC.String(filepath.Base(p)) == want {
-				hits = append(hits, p)
+	hits := map[string]string{}
+	add := func(p string) {
+		if p == "" || norm.NFC.String(filepath.Base(p)) != want {
+			return
+		}
+		key := sourceKey(p)
+		if strings.HasPrefix(key, sourceKey(Home)+string(os.PathSeparator)) {
+			return
+		}
+		if st, e := os.Stat(p); e == nil && st.Mode().IsRegular() {
+			hits[key] = p
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if out, e := exec.Command("mdfind", "-name", name).Output(); e == nil {
+			for _, p := range strings.Split(string(out), "\n") {
+				add(p)
 			}
 		}
 	}
-	if len(hits) == 0 {
-		home, _ := os.UserHomeDir()
+	home, _ := os.UserHomeDir()
+	var walk func(string, int)
+	walk = func(dir string, depth int) {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if len(hits) > 1 {
+				return
+			}
+			if e.IsDir() {
+				if depth > 0 && !strings.HasPrefix(e.Name(), ".") {
+					walk(filepath.Join(dir, e.Name()), depth-1)
+				}
+			} else if norm.NFC.String(e.Name()) == want {
+				add(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	if home != "" {
 		for _, root := range searchRoots {
-			base := filepath.Join(home, root)
-			for _, depth := range []string{"*", "*/*", "*/*/*", "*/*/*/*"} {
-				m, _ := filepath.Glob(filepath.Join(base, depth, name))
-				hits = append(hits, m...)
-			}
-			if len(hits) > 0 {
-				break
-			}
+			walk(filepath.Join(home, root), 4)
 		}
 	}
-	kept := []string{}
-	for _, p := range hits {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() && !strings.HasPrefix(p, Home+string(os.PathSeparator)) {
-			kept = append(kept, p)
+	if len(hits) == 1 {
+		for _, p := range hits {
+			return p
 		}
 	}
-	sort.Slice(kept, func(i, j int) bool {
-		a, _ := os.Stat(kept[i])
-		b, _ := os.Stat(kept[j])
-		return a.ModTime().After(b.ModTime())
-	})
-	if len(kept) == 0 {
-		return ""
-	}
-	return kept[0]
+	return ""
 }
 
 func needsASR(rec *Recording) bool {
@@ -205,80 +216,192 @@ func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (
 		return "skipped", nil
 	}
 	src := rec.SourcePath
-	if !isFile(src) {
-		found := Locate(rec.SourceName)
-		if found == "" && src != "" {
-			found = Locate(filepath.Base(src))
-		}
-		if found != "" {
-			src = found
-			_ = UpdateRec(rec.ID, F{"source_path": found})
-			logf("%s: found the moved source at %s", rec.ID, found)
-		}
+	if !isFile(src) && rec.SourceHash != "" {
+		src = Locate(cmp.Or(rec.SourceName, filepath.Base(src)))
 	}
 	if !isFile(src) {
-		if needsASR(rec) {
-			return "", i18n.Error("找不到原文件：%s", rec.SourcePath)
+		if !needsASR(rec) {
+			return "skipped", nil
 		}
-		return "skipped", nil
+		return "", errLocateSource
 	}
-	if err := os.MkdirAll(RecDir(rec.ID), 0o755); err != nil {
+	hash, err := fileHash(src)
+	if err != nil {
 		return "", err
 	}
-	fields := F{}
-	if d := ProbeDuration(src); d > 0 {
-		fields["duration"] = d
+	if rec.SourceHash != "" && rec.SourceHash != hash {
+		return "", errLocateSource
+	}
+	if err = os.MkdirAll(RecDir(rec.ID), 0700); err != nil {
+		return "", err
+	}
+	fields := F{"source_hash": hash, "audio_file": "audio.m4a"}
+	if src != rec.SourcePath {
+		fields["source_path"] = src
 	}
 	if rec.RecordedAt == "" || strings.Contains(rec.RecordedAt, "T00:00:00") {
-		name := rec.SourceName
-		if name == "" {
-			name = filepath.Base(src)
+		info, e := probeMedia(ctx, src, rec.AudioTrack)
+		if e != nil {
+			return "", e
 		}
-		if when := GuessRecordedAt(name, src, ""); !strings.Contains(when, "T00:00:00") {
-			fields["recorded_at"] = when
-		}
+		name := cmp.Or(rec.SourceName, filepath.Base(src))
+		fields["recorded_at"] = guessRecordedAt(name, src, "", &info)
 	}
 	audio := filepath.Join(RecDir(rec.ID), "audio.m4a")
-	if !isFile(audio) {
-		progress(0.1)
-		if err := toM4A(ctx, src, audio, 64); err != nil {
+	duration := usablePlayback(audio, rec.AudioHash)
+	if duration <= 0 {
+		if progress != nil {
+			progress(.1)
+		}
+		err = renderAudio(ctx, audio, func(tmp string) error { return trackM4A(ctx, src, tmp, 64, rec.AudioTrack) }, func(tmp string) bool { duration = usablePlayback(tmp, ""); return duration > 0 })
+		if err != nil {
 			return "", err
 		}
 	}
-	fields["audio_file"] = "audio.m4a"
+	audioHash, e := fileHash(audio)
+	if e != nil {
+		return "", e
+	}
+	fields["audio_hash"] = audioHash
+	fields["duration"] = duration
+	if rec.Stages["transcribe"] == "imported" {
+		fields["duration"] = max(rec.Duration, duration)
+	}
 	if needsASR(rec) || !finished(rec.Stages["diarize"]) {
-		wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
-		if !isFile(wav) {
-			progress(0.6)
-			if err := toWAV(ctx, src, wav, 16000, 0, 0); err != nil {
-				return "", err
-			}
+		if progress != nil {
+			progress(.6)
+		}
+		if _, err = prepareWAV(ctx, rec.ID, src, rec.AudioTrack); err != nil {
+			return "", err
 		}
 	}
 	return "done", UpdateRec(rec.ID, fields)
 }
 
-// wav16k is the recording's 16 kHz mono WAV, which the media stages read.
-// The index stage clears it when a recording is done, so a recording sent
-// back to transcription or 认人 gets it made again: from its source while
-// that is still there, as the prepare stage made it, else from the
-// library's audio.m4a.
-func wav16k(ctx context.Context, rec *Recording) (string, error) {
-	wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
-	if isFile(wav) {
+var errLocateSource = i18n.Error("无法确认原文件，请重新选择音频")
+
+// RelinkSource follows a deliberate file choice. A known fingerprint cannot
+// be overridden by an unrelated file with the same name.
+func RelinkSource(ctx context.Context, id, path string) error {
+	rec := GetRec(id)
+	if rec == nil {
+		return errNoRec
+	}
+	if rec.Status == "processing" {
+		return errBusy
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	info, err := probeMedia(ctx, path, rec.AudioTrack)
+	if err != nil {
+		return err
+	}
+	hash, err := fileHash(path)
+	if err != nil {
+		return err
+	}
+	if rec.SourceHash != "" && hash != rec.SourceHash {
+		return i18n.Error("所选音频与原文件不符")
+	}
+	// Attaching or repairing playback does not request a new transcript.
+	// Keep completed and imported stages, including any edited transcript.
+	err = DB.Tx(func(tx *sqlite.Tx) error {
+		current, err := recordingTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if current.Status == "processing" || current.SourcePath != rec.SourcePath || current.SourceHash != rec.SourceHash {
+			return errBusy
+		}
+		delete(current.Stages, "prepare")
+		return updateRec(tx, id, F{"source_path": path, "source_name": filepath.Base(path), "source_hash": hash,
+			"track_count": info.Tracks, "stages": current.Stages, "status": "queued", "stage": "prepare", "progress": 0, "error": ""})
+	})
+	if err == nil {
+		changed(id)
+		Queue.Kick()
+	}
+	return err
+}
+
+func usablePlayback(path, expected string) float64 {
+	st, err := os.Stat(path)
+	if err != nil || st.Size() == 0 || !st.Mode().IsRegular() {
+		return 0
+	}
+	if expected != "" {
+		if hash, e := fileHash(path); e != nil || hash != expected {
+			return 0
+		}
+	}
+	return ProbeDuration(path)
+}
+
+// Render next to the destination. Failed, interrupted and unplayable output
+// must never replace the last usable file.
+func renderAudio(ctx context.Context, dst string, render func(string) error, valid func(string) bool) error {
+	dir, err := os.MkdirTemp(filepath.Dir(dst), ".audio-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, filepath.Base(dst))
+	if err = render(tmp); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if !valid(tmp) {
+		return i18n.Error("音频损坏或无法解码")
+	}
+	return os.Rename(tmp, dst)
+}
+func usableWAV(path string) bool {
+	w, e := openWAV(path)
+	if e != nil {
+		return false
+	}
+	defer w.f.Close()
+	st, e := w.f.Stat()
+	return e == nil && w.frames > 0 && w.offset+2*w.frames <= st.Size()
+}
+func prepareWAV(ctx context.Context, id, src string, track int) (string, error) {
+	wav := filepath.Join(workDir(id), "audio16k.wav")
+	if usableWAV(wav) {
 		return wav, nil
 	}
-	src := rec.SourcePath
-	if strings.EqualFold(filepath.Ext(src), ".json") || !isFile(src) {
-		src = filepath.Join(RecDir(rec.ID), "audio.m4a")
+	err := renderAudio(ctx, wav, func(tmp string) error { return trackWAV(ctx, src, tmp, 16000, 0, 0, track) }, usableWAV)
+	return wav, err
+}
+
+// Reprocessing after index cleanup uses only a verified source or the
+// library's playback track. The latter always has just one stream.
+func wav16k(ctx context.Context, rec *Recording) (string, error) {
+	wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
+	if usableWAV(wav) {
+		return wav, nil
 	}
-	if !isFile(src) {
-		return "", i18n.Error("找不到此录音的音频")
+	src, track := rec.SourcePath, rec.AudioTrack
+	if !trustedSource(rec) {
+		src, track = filepath.Join(RecDir(rec.ID), "audio.m4a"), 0
+		if usablePlayback(src, rec.AudioHash) <= 0 {
+			return "", errLocateSource
+		}
 	}
-	if err := toWAV(ctx, src, wav, 16000, 0, 0); err != nil {
-		return "", err
+	return prepareWAV(ctx, rec.ID, src, track)
+}
+func trustedSource(rec *Recording) bool {
+	if transcriptOnly(rec) || !isFile(rec.SourcePath) {
+		return false
 	}
-	return wav, nil
+	if rec.SourceHash == "" {
+		return true
+	}
+	hash, err := fileHash(rec.SourcePath)
+	return err == nil && hash == rec.SourceHash
 }
 
 const omlxHealth = "http://127.0.0.1:8000/health"
@@ -526,34 +649,50 @@ func stageMerge(ctx context.Context, rec *Recording, progress func(float64)) (st
 	if len(lines) == 0 {
 		return "", i18n.Error("录音中未识别到语音")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if err := ReplaceLines(rec.ID, lines); err != nil {
 		return "", err
 	}
-	// What was edited before is of a transcript that is gone.
-	_, _ = DB.X("UPDATE corrections SET undone=1 WHERE rec_id=?", rec.ID)
-	_ = UpdateRec(rec.ID, F{"edited_at": ""})
 	if n := AutoFix(rec.ID); n > 0 {
 		logf("%s: the word list fixed %d lines", rec.ID, n)
+	}
+	// A cancellation before the index stage must not leave stale auto-exports.
+	if rec.Notes != nil {
+		_, _ = WriteFolder(rec.ID)
 	}
 	return "done", nil
 }
 
 // ApplyNotes stores new notes and what they say about the recording.
 func ApplyNotes(id string, n *Notes) error {
-	rec := GetRec(id)
-	if rec == nil {
-		return nil
+	return applyNotes(id, n, -1)
+}
+func applyNotes(id string, n *Notes, version int64) error {
+	err := DB.Tx(func(tx *sqlite.Tx) error {
+		rec, err := recordingTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if version >= 0 && rec.TranscriptVersion != version {
+			return errStale
+		}
+		f := F{"notes": n, "notes_status": "final", "notes_model": n.Model, "notes_at": n.At, "summary": n.Summary}
+		// The notes name a recording once, while it still has its file's name;
+		// rewriting them later keeps the title it has.
+		if !rec.TitleLocked && n.Title != "" && (rec.Title == "" || rec.Title == strings.TrimSuffix(rec.SourceName, filepath.Ext(rec.SourceName)) || rec.Notes == nil) {
+			f["title"] = n.Title
+		}
+		if rec.Kind == "auto" && n.Kind != "" {
+			f["kind"] = n.Kind
+		}
+		return updateRec(tx, id, f)
+	})
+	if err == nil {
+		changed(id)
 	}
-	f := F{"notes": n, "notes_status": "final", "notes_model": n.Model, "notes_at": n.At, "summary": n.Summary}
-	// The notes name a recording once, while it still has its file's name;
-	// rewriting them later keeps the title it has.
-	if !rec.TitleLocked && n.Title != "" && (rec.Title == "" || rec.Title == strings.TrimSuffix(rec.SourceName, filepath.Ext(rec.SourceName)) || rec.Notes == nil) {
-		f["title"] = n.Title
-	}
-	if rec.Kind == "auto" && n.Kind != "" {
-		f["kind"] = n.Kind
-	}
-	return UpdateRec(id, f)
+	return err
 }
 
 func stageNotes(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
@@ -570,21 +709,29 @@ func stageNotes(ctx context.Context, rec *Recording, progress func(float64)) (st
 		_ = UpdateRec(rec.ID, F{"notes_status": "failed", "error": tr("纪要生成失败：%s", err)})
 		return "skipped", nil
 	}
-	return "done", ApplyNotes(rec.ID, n)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return "done", applyNotes(rec.ID, n, rec.TranscriptVersion)
 }
 
 // IndexNotes rebuilds the search index of a recording's notes.
 func IndexNotes(id string) error {
-	rec := GetRec(id)
-	if rec == nil {
-		return nil
-	}
+	return DB.Tx(func(tx *sqlite.Tx) error {
+		rec, err := recordingTx(tx, id)
+		if err != nil {
+			return err
+		}
+		return indexNotes(tx, id, rec.Notes)
+	})
+}
+func indexNotes(tx *sqlite.Tx, id string, n *Notes) error {
 	type entry struct {
 		field, text string
 		t           *float64
 	}
 	rows := []entry{}
-	if n := rec.Notes; n != nil {
+	if n != nil {
 		rows = append(rows, entry{"title", n.Title, nil}, entry{"summary", n.Summary, nil})
 		for _, t := range n.Topics {
 			start := t.Start
@@ -612,93 +759,94 @@ func IndexNotes(id string) error {
 			rows = append(rows, entry{"polished", n.Polished, nil})
 		}
 	}
-	return DB.Tx(func(tx *sqlite.Tx) error {
-		if _, err := tx.Execute("DELETE FROM notes_fts WHERE rec_id=?", id); err != nil {
+	if _, err := tx.Execute("DELETE FROM notes_fts WHERE rec_id=?", id); err != nil {
+		return err
+	}
+	for _, e := range rows {
+		if e.text == "" {
+			continue
+		}
+		if _, err := TxX(tx, "INSERT INTO notes_fts(text, py, rec_id, field, t) VALUES(?,?,?,?,?)",
+			e.text, PinyinKey(e.text), id, e.field, e.t); err != nil {
 			return err
 		}
-		for _, e := range rows {
-			if e.text == "" {
-				continue
-			}
-			if _, err := TxX(tx, "INSERT INTO notes_fts(text, py, rec_id, field, t) VALUES(?,?,?,?,?)",
-				e.text, PinyinKey(e.text), id, e.field, e.t); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // SyncTodos keeps the to-do list in step with the notes, keeping what was ticked.
 func SyncTodos(id string) error {
-	rec := GetRec(id)
-	if rec == nil {
-		return nil
-	}
-	items := []Item{}
-	if rec.Notes != nil {
-		items = rec.Notes.Todos
-	}
 	return DB.Tx(func(tx *sqlite.Tx) error {
-		rows, err := TxQ(tx, "SELECT id, text, t, evidence, status FROM todos WHERE rec_id=?", id)
+		rec, err := recordingTx(tx, id)
 		if err != nil {
 			return err
 		}
-		// A to-do is the same one when its words are, or, worded anew (a voice
-		// named, a word fixed, the notes rewritten), when it cites the same
-		// moment and lines: it keeps its row, so a done one stays done.
-		byText := map[string]Row{}
-		bySpot := map[string][]Row{}
-		for _, r := range rows {
-			byText[r.S("text")] = r
-			k := todoSpot(r.FPtr("t"), r.S("evidence"))
-			bySpot[k] = append(bySpot[k], r)
+		return syncTodos(tx, id, rec.Notes)
+	})
+}
+func syncTodos(tx *sqlite.Tx, id string, n *Notes) error {
+	var items []Item
+	if n != nil {
+		items = n.Todos
+	}
+	rows, err := TxQ(tx, "SELECT id, text, t, evidence, status FROM todos WHERE rec_id=?", id)
+	if err != nil {
+		return err
+	}
+	// A to-do is the same one when its words are, or, worded anew (a voice
+	// named, a word fixed, the notes rewritten), when it cites the same
+	// moment and lines: it keeps its row, so a done one stays done.
+	byText := map[string]Row{}
+	bySpot := map[string][]Row{}
+	for _, r := range rows {
+		byText[r.S("text")] = r
+		k := todoSpot(r.FPtr("t"), r.S("evidence"))
+		bySpot[k] = append(bySpot[k], r)
+	}
+	used := map[int64]bool{}
+	match := make([]Row, len(items))
+	for i, it := range items {
+		if r, ok := byText[it.Text]; ok && !used[r.I("id")] {
+			match[i] = r
+			used[r.I("id")] = true
 		}
-		used := map[int64]bool{}
-		match := make([]Row, len(items))
-		for i, it := range items {
-			if r, ok := byText[it.Text]; ok && !used[r.I("id")] {
+	}
+	for i, it := range items {
+		if match[i] != nil {
+			continue
+		}
+		ev, _ := json.Marshal(nonNilInts(it.Ev))
+		for _, r := range bySpot[todoSpot(it.T, string(ev))] {
+			if !used[r.I("id")] {
 				match[i] = r
 				used[r.I("id")] = true
+				break
 			}
 		}
-		for i, it := range items {
-			if match[i] != nil {
-				continue
+	}
+	for i, it := range items {
+		ev, _ := json.Marshal(nonNilInts(it.Ev))
+		if r := match[i]; r != nil {
+			if _, err := TxX(tx, "UPDATE OR IGNORE todos SET text=?, owner=?, due=?, t=?, evidence=? WHERE id=?",
+				it.Text, it.Owner, it.Due, it.T, string(ev), r.I("id")); err != nil {
+				return err
 			}
-			ev, _ := json.Marshal(nonNilInts(it.Ev))
-			for _, r := range bySpot[todoSpot(it.T, string(ev))] {
-				if !used[r.I("id")] {
-					match[i] = r
-					used[r.I("id")] = true
-					break
-				}
-			}
+			continue
 		}
-		for i, it := range items {
-			ev, _ := json.Marshal(nonNilInts(it.Ev))
-			if r := match[i]; r != nil {
-				if _, err := TxX(tx, "UPDATE OR IGNORE todos SET text=?, owner=?, due=?, t=?, evidence=? WHERE id=?",
-					it.Text, it.Owner, it.Due, it.T, string(ev), r.I("id")); err != nil {
-					return err
-				}
-				continue
-			}
-			if _, err := TxX(tx, "INSERT INTO todos(rec_id, text, owner, due, t, evidence, created_at) VALUES(?,?,?,?,?,?,?) "+
-				"ON CONFLICT(rec_id, text) DO UPDATE SET owner=excluded.owner, due=excluded.due, t=excluded.t, evidence=excluded.evidence",
-				id, it.Text, it.Owner, it.Due, it.T, string(ev), NowISO()); err != nil {
+		if _, err := TxX(tx, "INSERT INTO todos(rec_id, text, owner, due, t, evidence, created_at) VALUES(?,?,?,?,?,?,?) "+
+			"ON CONFLICT(rec_id, text) DO UPDATE SET owner=excluded.owner, due=excluded.due, t=excluded.t, evidence=excluded.evidence",
+			id, it.Text, it.Owner, it.Due, it.T, string(ev), NowISO()); err != nil {
+			return err
+		}
+	}
+	for _, r := range rows {
+		if !used[r.I("id")] && r.S("status") == "open" {
+			if _, err := tx.Execute("DELETE FROM todos WHERE id=?", r.I("id")); err != nil {
 				return err
 			}
 		}
-		for _, r := range rows {
-			if !used[r.I("id")] && r.S("status") == "open" {
-				if _, err := tx.Execute("DELETE FROM todos WHERE id=?", r.I("id")); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // todoSpot is where in a recording a to-do was said: its moment and the lines it cites.
@@ -773,7 +921,7 @@ func (p *Pipeline) start(batch bool) error {
 	defer p.mu.Unlock()
 	if p.started {
 		if batch {
-			return i18n.Error("另一个「记得」正在处理录音")
+			return i18n.Error("录音库正在使用，请退出桌面应用或等待其他处理完成后重试")
 		}
 		return nil
 	}
@@ -783,7 +931,7 @@ func (p *Pipeline) start(batch bool) error {
 	}
 	if err := tryLock(f); err != nil {
 		f.Close()
-		return i18n.Error("另一个「记得」正在处理录音")
+		return i18n.Error("录音库正在使用，请退出桌面应用或等待其他处理完成后重试")
 	}
 	if _, err = DB.X("UPDATE recordings SET status='queued' WHERE status='processing'"); err == nil {
 		_, err = DB.X("UPDATE recordings SET notes_status='none' WHERE notes_status='running'")
@@ -1029,13 +1177,16 @@ func (p *Pipeline) scan(refused map[string]string) (time.Duration, error) {
 			}
 			inbox := folder == InboxDir()
 			if !inbox {
-				if r, _ := DB.Q1("SELECT 1 AS x FROM recordings WHERE source_path=?", path); r != nil {
+				if KnownMedia(path) != "" {
+					continue
+				}
+				if r, _ := DB.Q1("SELECT stamp FROM ignored_sources WHERE source_key=?", sourceKey(path)); r.S("stamp") == fileStamp(info) {
 					continue
 				}
 			}
 			// A file nothing here reads isn't tried again until it changes
 			// or the app restarts.
-			stamp := info.ModTime().String()
+			stamp := fileStamp(info)
 			if refused[path] == stamp {
 				continue
 			}
@@ -1044,7 +1195,9 @@ func (p *Pipeline) scan(refused map[string]string) (time.Duration, error) {
 				p.Kick()
 			} else {
 				problems = append(problems, i18n.Error("%s：%s", name, err))
-				refused[path] = stamp
+				if !inbox {
+					refused[path] = stamp
+				}
 				logf("watch: %s: %v", name, err)
 			}
 		}

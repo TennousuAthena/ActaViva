@@ -22,13 +22,16 @@ const usage = `ActaViva：本机 AI 录音纪要库
 
   list [--limit N] [--folder 名称] [--tag 标签]
                                       最近的录音
-  search <关键词> [--json]             搜索原话、误识写法和同音字
+  search <关键词> [--json] [--rec ID] [--offset N] [--line-offset N]
+                                      搜索标题、原话、纪要和同音字
   find <描述>                          按描述查找录音（AI）
   show <id> [--transcript] [--json]    查看录音的纪要（和原文）
   ask <问题> [--rec <id>]              向录音库或某条录音提问
   todos [--all]                       待办
-  import <文件或文件夹…> [--kind K] [--speakers N] [--folder 名称]
+  import <文件或文件夹…> [--kind K] [--speakers N] [--folder 名称] [--track N]
   import-transcripts <文件夹>          导入 JSON 转写文件
+  history <id>                        查看原文和纪要的历史版本（JSON）
+  restore-settings                    从备份恢复损坏的设置
   --version                           显示版本号
   reprocess <id> [--from notes|transcribe|…]
   process                             在终端中处理队列（ActaViva 未运行时使用）
@@ -44,10 +47,10 @@ type commandSpec struct {
 }
 
 var cliCommands = map[string]commandSpec{
-	"list": {0, 0, "limit folder tag"}, "search": {1, -1, "json"}, "find": {1, -1, ""}, "show": {1, 1, "transcript json"},
-	"ask": {1, -1, "rec"}, "todos": {0, 0, "all"}, "import": {1, -1, "kind speakers folder"},
+	"list": {0, 0, "limit folder tag"}, "search": {1, -1, "json offset line-offset rec"}, "find": {1, -1, ""}, "show": {1, 1, "transcript json"},
+	"ask": {1, -1, "rec"}, "todos": {0, 0, "all"}, "import": {1, -1, "kind speakers folder track"},
 	"import-transcripts": {1, 1, "kind"}, "reprocess": {1, 1, "from"}, "process": {}, "mcp": {}, "call": {0, 2, ""},
-	"help": {}, "-h": {}, "--help": {}, "version": {}, "--version": {},
+	"restore-settings": {}, "history": {1, 1, ""}, "help": {}, "-h": {}, "--help": {}, "version": {}, "--version": {},
 }
 
 func runCLI(args []string) int {
@@ -88,6 +91,17 @@ func runCLI(args []string) int {
 		return 1
 	}
 	switch cmd {
+	case "restore-settings":
+		if err := core.RestoreSettings(); err != nil {
+			return fail(err)
+		}
+		core.Touch("")
+	case "history":
+		rows, err := core.TranscriptHistory(pos[0])
+		if err != nil {
+			return fail(err)
+		}
+		printJSON(rows)
 	case "mcp":
 		if err := core.ServeMCP(ctx, os.Stdin, os.Stdout); err != nil {
 			return fail(err)
@@ -131,7 +145,13 @@ func runCLI(args []string) int {
 			fmt.Printf("%s  %-16.16s  %3dmin  %-9s %-10s %s\n", r.ID, r.RecordedAt, int(r.Duration)/60, r.Kind, r.Status, r.Title)
 		}
 	case "search":
-		res := core.Search(strings.Join(pos, " "), nil, 0)
+		off, _ := strconv.Atoi(flags["offset"])
+		line, _ := strconv.Atoi(flags["line-offset"])
+		var ids []string
+		if flags["rec"] != "" {
+			ids = []string{flags["rec"]}
+		}
+		res := core.SearchPage(strings.Join(pos, " "), ids, 40, off, 60, line)
 		if _, ok := flags["json"]; ok {
 			printJSON(res)
 		} else {
@@ -174,6 +194,8 @@ func runCLI(args []string) int {
 		fmt.Println(core.FormatTodos(status))
 	case "import":
 		n, _ := strconv.Atoi(flags["speakers"])
+		track, _ := strconv.Atoi(flags["track"])
+		track = max(0, track-1)
 		folder := flags["folder"]
 		if folder != "" {
 			var err error
@@ -199,12 +221,12 @@ func runCLI(args []string) int {
 				}
 			}
 			for _, f := range files {
-				if id := core.KnownMedia(f); id != "" {
+				if id := core.KnownMediaTrack(f, track); id != "" {
 					fmt.Printf("%s  %s  %s\n", id, tr("已在录音库中"), filepath.Base(f))
 					known++
 					continue
 				}
-				id, err := core.AddMedia(f, flags["kind"], "", false, n)
+				id, err := core.AddMediaTrack(f, flags["kind"], "", false, n, track)
 				if err != nil {
 					fmt.Fprintln(os.Stderr, tr("%s：%s", f, err))
 					failed++
@@ -349,7 +371,11 @@ func splitArgs(cmd string, args []string) ([]string, map[string]string, error) {
 			}
 		}
 		switch name {
-		case "speakers", "limit":
+		case "offset", "line-offset":
+			if n, err := strconv.Atoi(v); err != nil || n < 0 {
+				return nil, nil, i18n.Error("选项 --%s 需要非负整数", name)
+			}
+		case "speakers", "limit", "track":
 			if n, err := strconv.Atoi(v); err != nil || n <= 0 {
 				return nil, nil, i18n.Error("选项 --%s 需要正整数", name)
 			}

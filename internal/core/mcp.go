@@ -133,8 +133,8 @@ func init() {
 				"from": text("recorded on or after this date, YYYY-MM-DD"), "to": text("recorded on or before this date, YYYY-MM-DD"),
 				"status": oneOf("only finished, waiting or failed ones", "ready", "queued", "processing", "failed")},
 			Run: listRecordings},
-		{Name: "actaviva_search", Title: "搜索录音", About: "Search what was said, and the notes, for words, names or phrases. Matches known misheard forms and same-sounding Chinese too. Returns recordings with the matching lines, their numbers and times.",
-			Params: map[string]any{"query": text("a few keywords"), "folder": text("only in this folder"), "id": text("only in this recording")}, Required: []string{"query"},
+		{Name: "actaviva_search", Title: "搜索录音", About: "Search titles, transcripts and notes for words, names or phrases. Matches known misheard forms and same-sounding Chinese too. Returns recordings with the matching lines, their numbers and times.",
+			Params: map[string]any{"query": text("a few keywords"), "offset": number("recordings to skip"), "line_offset": number("matches to skip per recording"), "folder": text("only in this folder"), "id": text("only in this recording")}, Required: []string{"query"},
 			Run: func(_ context.Context, a toolArgs) (string, error) {
 				var ids []string
 				if a.str("id") != "" {
@@ -149,7 +149,7 @@ func init() {
 					}
 					ids = inFolder(f)
 				}
-				return FormatSearch(Search(a.str("query"), ids, 0)), nil
+				return FormatSearch(SearchPage(a.str("query"), ids, 8, a.num("offset", 0), 15, a.num("line_offset", 0))), nil
 			}},
 		{Name: "actaviva_find", Title: "按描述查找", Online: true, About: "Find recordings from a vague description (who was there, what it was about, what was decided, roughly when). The user's AI service reads the library's catalog, so prefer actaviva_search when you have a word to look for.",
 			Params: map[string]any{"description": text("what the user remembers of it")}, Required: []string{"description"},
@@ -452,7 +452,9 @@ func updateRecordings(_ context.Context, a toolArgs) (string, error) {
 		if err := UpdateRec(r.ID, f); err != nil {
 			return "", err
 		}
-		_, _ = WriteFolder(r.ID)
+		if _, err := WriteFolder(r.ID); err != nil {
+			return "", err
+		}
 	}
 	if a.has("folder") {
 		if folder != "" {
@@ -599,21 +601,21 @@ func FormatSearch(res SearchResult) string {
 		also = listed(res.Forms[1:])
 	}
 	out := []string{tr("「%s」（同时匹配：%s）", res.Query, also)}
-	for i, r := range res.Recordings {
-		if i >= 15 {
-			break
+	if res.Total > len(res.Recordings) {
+		out = append(out, tr("显示第 %d 至 %d 条，共 %d 条录音", res.Offset+1, res.Offset+len(res.Recordings), res.Total))
+	}
+	for _, r := range res.Recordings {
+		out = append(out, tr("\n## %s %s (id %s, %d 处)", day(r.RecordedAt), r.Title, r.ID, r.Total+r.NoteTotal))
+		if r.Total > len(r.Lines) || r.NoteTotal > len(r.Notes) {
+			out = append(out, tr("仅显示部分匹配，可继续翻页"))
 		}
-		out = append(out, tr("\n## %s %s (id %s, %d 处)", day(r.RecordedAt), r.Title, r.ID, r.Total))
-		for j, n := range r.Notes {
-			if j >= 3 {
-				break
+		for _, n := range r.Notes {
+			if n.Field == "title" && n.Text == r.Title {
+				continue
 			}
 			out = append(out, tr("- 纪要 · %s：%s", n.Field, truncate(n.Text, 160)))
 		}
-		for j, l := range r.Lines {
-			if j >= 8 {
-				break
-			}
+		for _, l := range r.Lines {
 			who := ""
 			if l.Who != "" {
 				who = " " + l.Who

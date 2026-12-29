@@ -113,6 +113,13 @@ func moveOldLibrary() {
 func MoveLibrary(from, to string) error {
 	if from != "" && isDir(from) {
 		if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
+			root, err := filepath.Abs(from)
+			if err != nil {
+				return err
+			}
+			if err = replaceExport(filepath.Join(from, ".moved-from"), []byte(root)); err != nil {
+				return err
+			}
 			if err := os.Rename(from, to); err != nil {
 				return err
 			}
@@ -127,6 +134,17 @@ func MoveLibrary(from, to string) error {
 	}
 	if _, err := os.Stat(newDB); err == nil {
 		return nil
+	}
+	// A previous version may have moved the folder but stopped before
+	// renaming the database. Only finish that move if the old root is gone.
+	if from != "" && !isDir(from) && !isFile(filepath.Join(to, ".moved-from")) {
+		root, err := filepath.Abs(from)
+		if err != nil {
+			return err
+		}
+		if err = replaceExport(filepath.Join(to, ".moved-from"), []byte(root)); err != nil {
+			return err
+		}
 	}
 	for _, suffix := range []string{"-wal", "-shm", ""} {
 		if err := os.Rename(oldDB+suffix, newDB+suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -170,6 +188,7 @@ type ASRSettings struct {
 
 // Settings are kept, with any key, in one 0600 JSON file of the library.
 type Settings struct {
+	revision     string
 	OwnerName    string   `json:"owner_name"`
 	OwnerAliases []string `json:"owner_aliases"`
 	Language     string   `json:"language"`
@@ -283,17 +302,40 @@ func defaults() Settings {
 	}
 }
 
-var settingsMu sync.Mutex
-
-// LoadSettings reads the settings over the defaults.
+// Readers see an entire old or new file. Never apply a partially parsed
+// configuration or enable an agent while settings need recovery.
 func LoadSettings() Settings {
 	moveOldLibrary()
-	settingsMu.Lock()
-	defer settingsMu.Unlock()
+	s, err := readSettings()
+	if err != nil {
+		s = defaults()
+		s.Agent = "off"
+		s.AgentNet = "off"
+		s.Keys = map[string]string{}
+		s.LLMUses = map[string]string{}
+		s.revision = "invalid"
+	}
+	return s
+}
+
+// SettingsError lets the desktop warn before starting services with defaults.
+func SettingsError() error {
+	_, err := readSettings()
+	return err
+}
+
+func readSettings() (Settings, error) {
 	s := defaults()
 	raw, err := os.ReadFile(SettingsPath())
 	if err == nil {
-		_ = json.Unmarshal(raw, &s)
+		if !validSettings(raw) || json.Unmarshal(raw, &s) != nil {
+			return Settings{}, i18n.Error("设置文件已损坏，请运行 actaviva restore-settings 恢复备份")
+		}
+		s.revision = digest(raw)
+	} else if !os.IsNotExist(err) {
+		return Settings{}, err
+	} else {
+		s.revision = "new"
 	}
 	// A new library transcribes with the engine in the app; one from before
 	// it, which said nothing, keeps oMLX.
@@ -323,22 +365,24 @@ func LoadSettings() Settings {
 		s.LLMUses = map[string]string{}
 	}
 	s.gather()
-	return s
+	return s, nil
+}
+func validSettings(raw []byte) bool {
+	return strings.HasPrefix(strings.TrimSpace(string(raw)), "{") && json.Valid(raw)
 }
 
-// SaveSettings writes the settings atomically, readable only by this user.
 func SaveSettings(s Settings) error {
-	s.mirror()
-	settingsMu.Lock()
-	defer settingsMu.Unlock()
-	if err := EnsureDirs(); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(SettingsPath()), ".settings-*")
+	_, err := UpdateSettingsChecked(func(current *Settings) error {
+		if s.revision != "" && s.revision != current.revision {
+			return i18n.Error("设置已变化，请重试")
+		}
+		*current = s
+		return nil
+	})
+	return err
+}
+func writePrivate(path string, raw []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".settings-*")
 	if err != nil {
 		return err
 	}
@@ -347,6 +391,9 @@ func SaveSettings(s Settings) error {
 	if err == nil {
 		_, err = f.Write(raw)
 	}
+	if err == nil {
+		err = f.Sync()
+	}
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -354,17 +401,80 @@ func SaveSettings(s Settings) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err := os.Rename(f.Name(), SettingsPath()); err != nil {
+	if err := os.Rename(f.Name(), path); err != nil {
 		return err
 	}
 	return nil
 }
 
-// UpdateSettings applies fn to the settings and saves them.
+// UpdateSettings serializes the entire read-modify-replace across processes.
 func UpdateSettings(fn func(*Settings)) (Settings, error) {
-	s := LoadSettings()
-	fn(&s)
-	return s, SaveSettings(s)
+	return UpdateSettingsChecked(func(s *Settings) error { fn(s); return nil })
+}
+func UpdateSettingsChecked(fn func(*Settings) error) (Settings, error) {
+	if err := EnsureDirs(); err != nil {
+		return Settings{}, err
+	}
+	lock, err := libraryLock("settings")
+	if err != nil {
+		return Settings{}, err
+	}
+	defer lock.Close()
+	s, err := readSettings()
+	if err != nil {
+		return Settings{}, err
+	}
+	revision := s.revision
+	if err = fn(&s); err != nil {
+		return Settings{}, err
+	}
+	s.mirror()
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return Settings{}, err
+	}
+	// Detect changes by editors that don't participate in our lock.
+	current, e := os.ReadFile(SettingsPath())
+	if (e != nil && (!os.IsNotExist(e) || revision != "new")) || (e == nil && digest(current) != revision) {
+		return Settings{}, i18n.Error("设置已变化，请重试")
+	}
+	if err = writePrivate(SettingsPath()+".bak", raw); err != nil {
+		return Settings{}, err
+	}
+	if err = writePrivate(SettingsPath(), raw); err != nil {
+		return Settings{}, err
+	}
+	s.revision = digest(raw)
+	return s, nil
+}
+
+// RestoreSettings is explicit. Keep a private copy of the damaged bytes and
+// refuse to roll back a valid configuration (including service consent).
+func RestoreSettings() error {
+	lock, err := libraryLock("settings")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if _, err = readSettings(); err == nil {
+		return i18n.Error("当前设置无需恢复")
+	}
+	path := SettingsPath()
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		return err
+	}
+	if !validSettings(backup) || json.Unmarshal(backup, &Settings{}) != nil {
+		return i18n.Error("设置备份无效")
+	}
+	broken, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err = writePrivate(path+".damaged-"+NewID(), broken); err != nil {
+		return err
+	}
+	return writePrivate(path, backup)
 }
 
 // MediaToken is the secret in the address of the loopback server that plays
@@ -377,8 +487,15 @@ func MediaToken() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	tok := hex.EncodeToString(b)
-	_, _ = UpdateSettings(func(s *Settings) { s.MediaToken = tok })
-	return tok
+	s, err := UpdateSettings(func(s *Settings) {
+		if s.MediaToken == "" {
+			s.MediaToken = tok
+		}
+	})
+	if err != nil {
+		return ""
+	}
+	return s.MediaToken
 }
 
 // AgentPort is the port of the MCP server over HTTP until the user picks one.
@@ -389,15 +506,22 @@ func AgentKey() string {
 	if k := LoadSettings().AgentKey; k != "" {
 		return k
 	}
-	return NewAgentKey()
+	return agentKey(false)
 }
 
 // NewAgentKey replaces the key: agents that have the old one are out.
-func NewAgentKey() string {
+func NewAgentKey() string { return agentKey(true) }
+func agentKey(rotate bool) string {
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	k := "av_" + hex.EncodeToString(b)
-	if _, err := UpdateSettings(func(s *Settings) { s.AgentKey = k }); err != nil {
+	if _, err := UpdateSettings(func(s *Settings) {
+		if !rotate && s.AgentKey != "" {
+			k = s.AgentKey
+		} else {
+			s.AgentKey = k
+		}
+	}); err != nil {
 		return ""
 	}
 	return k

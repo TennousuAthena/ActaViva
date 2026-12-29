@@ -40,6 +40,26 @@ jobs:
       - name: Check versions, resources and documentation links
         run: bun test ./scripts
 
+  windows-tests:
+    name: Windows native tests
+    runs-on: windows-2022
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: bun run build -- -platform windows/amd64 -skip-installer
+      - run: go test -count=1 ./...
+      - name: Transcribe through EOF and release the queue after window close
+        shell: powershell
+        run: ./scripts/windows-smoke.ps1
+
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -106,6 +126,14 @@ jobs:
           export ACTAVIVA_HOME="$dir/library" ACTAVIVA_VOICEPRINTS="$dir/voices"
           "$dir/usr/bin/actaviva" --version
           "$dir/usr/bin/actaviva" list
+          sudo apt-get update && sudo apt-get install -y rpm xvfb xdotool openbox dbus-x11 libwebkitgtk-6.0-4
+          for arch in amd64 arm64; do
+            rpm -qp --requires build/linux-"$arch"/*.rpm > "$dir/rpm-deps"
+            grep -Fxq gstreamer1-plugins-good "$dir/rpm-deps"
+            grep -Fxq gstreamer1-plugin-libav "$dir/rpm-deps"
+            test -s build/linux-"$arch"/install.sh
+          done
+          xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$dir/usr/bin/actaviva"
       - uses: actions/upload-artifact@v7
         with:
           name: ActaViva-${{ matrix.name }}
@@ -116,3 +144,4 @@ jobs:
             build/*/*.deb
             build/*/*.rpm
             build/*/*.tar.gz
+            build/*/install.sh

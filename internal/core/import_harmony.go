@@ -22,18 +22,19 @@ func ImportWave(path, title, folder string) (string, error) {
 	if w.frames <= 0 {
 		return "", ErrSilent
 	}
-	id := NewID()
-	dir := RecDir(id)
-	if err = os.Mkdir(dir, 0700); err != nil {
+	id, err := reserveRecording()
+	if err != nil {
 		return "", err
 	}
+	dir := RecDir(id)
 	dest := filepath.Join(dir, "audio.wav")
-	if err = os.Rename(path, dest); err == nil {
+	if err = copyFile(path, dest); err == nil {
 		_, err = InsertRec(F{"id": id, "title": title, "kind": "auto", "status": "ready", "source_path": dest, "source_name": title + ".wav", "audio_file": "audio.wav", "duration": w.duration(), "folder": folder, "recorded_at": NowISO()})
 	}
 	if err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
+	_ = os.Remove(path)
 	return id, nil
 }

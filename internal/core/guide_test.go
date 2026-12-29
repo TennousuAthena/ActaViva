@@ -15,7 +15,7 @@ func library(t *testing.T) {
 	VoiceprintDir = Home + "/voiceprints"
 	if err := Open(); err != nil {
 		Home, VoiceprintDir = home, prints
-		t.Skipf("no database here: %v", err)
+		t.Fatalf("open test library: %v", err)
 	}
 	t.Cleanup(func() { Close(); Home, VoiceprintDir = home, prints })
 }

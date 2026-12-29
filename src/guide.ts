@@ -20,12 +20,13 @@ type Step = {
   next?: string;
   /** It needs the sample recording. */
   sample?: boolean;
+  audio?: boolean;
   setup?: "asr" | "llm";
 };
 
 const STEPS: Step[] = [
   { at: () => "#/", target: "[data-rec='$']", text: tr("从示例录音开始"), next: tr("打开"), sample: true },
-  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: tr("点按时间，播放原话"), sample: true },
+  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: tr("点按时间，播放原话"), sample: true, audio: true },
   { at: (s) => "#/r/" + s, target: ".whos .who:nth-child(2)", text: tr("点按名字，为说话人命名"), sample: true },
   { at: (s) => "#/r/" + s, target: ".navs [data-page='todos']", text: tr("会议中的承诺汇总在「待办」"), sample: true },
   { at: () => "#/", target: ".rec-btn", text: tr("开会时在此录音") },
@@ -33,12 +34,12 @@ const STEPS: Step[] = [
   { at: () => "#/settings?tab=models", target: "#set-llm", text: "", setup: "llm", next: tr("完成") },
 ];
 
-const info = store<{ show: boolean; sample: string; ready: boolean }>({ show: false, sample: "", ready: false });
+const info = store<{ show: boolean; sample: string; has_audio: boolean; ready: boolean }>({ show: false, sample: "", has_audio: false, ready: false });
 
 /** Follows whether the guide is wanted, for the whole window. */
 export function watchGuide() {
   let late = 0;
-  const take = (g: { show: boolean; sample: string }, made: boolean) => {
+  const take = (g: { show: boolean; sample: string; has_audio: boolean }, made: boolean) => {
     clearTimeout(late);
     info.set({ ...g, ready: made || !!g.sample });
     // The sample takes a few seconds to make; without one the guide goes on.
@@ -52,7 +53,7 @@ export function watchGuide() {
 export function Guide({ hash }: { hash: string }) {
   const g = info.use();
   const [i, setI] = useState(0);
-  const steps = STEPS.filter((s) => !s.sample || g.sample);
+  const steps = STEPS.filter((s) => (!s.sample || g.sample) && (!s.audio || g.has_audio));
   const on = g.show && g.ready;
   // Asked for again, it starts over.
   useEffect(() => { if (!on) setI(0); }, [on]);

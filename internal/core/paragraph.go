@@ -295,6 +295,7 @@ func swapLines(rec *Recording, all []Line, from, count int, fresh []Line, moved 
 				}
 			}
 			c.Lines, c.Notes = kept, followNotes(c.Notes, follow)
+			c.After = followNotes(c.After, follow)
 			raw, _ := json.Marshal(c)
 			if _, err := TxX(tx, "UPDATE corrections SET changes=? WHERE id=?", string(raw), r.I("id")); err != nil {
 				return err
@@ -454,7 +455,23 @@ func layOver(old []Line, parts []EditPart, clock func(l Line, f float64) float64
 	toNew, toOld := alignText(o, n)
 	cuts := []cut{{0, 0, 0, 0}}
 	for _, b := range bounds[1 : len(bounds)-1] {
-		cuts = append(cuts, cut{at: carry(b, toNew, len(n)), before: b, after: b, part: -1})
+		at := carry(b, toNew, len(n))
+		// Rewriting a paragraph can put an old timestamp inside a new
+		// word. Keep that word intact. A user-specified cut still wins.
+		if at > 0 && at < len(n) {
+			if wordBoundary(n[at-1], n[at]) {
+				continue
+			}
+			// Don't trim an explicit space at a mixed-script boundary.
+			space := at
+			if n[at-1] == ' ' {
+				space--
+			}
+			if space > 0 && space+1 < len(n) && n[space] == ' ' && !wordBoundary(n[space-1], n[space+1]) {
+				continue
+			}
+		}
+		cuts = append(cuts, cut{at: at, before: b, after: b, part: -1})
 	}
 	for i, e := range ends {
 		if i < len(ends)-1 {

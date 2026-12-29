@@ -44,13 +44,21 @@ func TestSystemSpeechLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
+	last := -1.0
 	for _, part := range got {
 		if strings.Contains(strings.ToLower(part.Text), "library") {
 			found = true
 		}
+		if part.Start < last {
+			t.Fatal("recognizer returned out-of-order segments")
+		}
+		last = part.Start
 		if part.Start < 0 || part.End <= part.Start || part.End > audio.Seconds+0.1 {
 			t.Fatalf("invalid timing %.3f–%.3f", part.Start, part.End)
 		}
+	}
+	if os.Getenv("ACTAVIVA_SYSTEM_MULTIPLE") == "1" && (len(got) < 2 || last < audio.Seconds/3) {
+		t.Fatalf("incomplete file: %d phrases, last starts at %.3f of %.3f", len(got), last, audio.Seconds)
 	}
 	if !found {
 		t.Fatalf("keyword missing from %d phrases", len(got))

@@ -59,7 +59,7 @@ func localAgent(ctx context.Context, method string, r request) (any, error) {
 				}
 			}
 		}
-		if err := core.SaveSettings(s); err != nil {
+		if _, err := core.UpdateSettings(func(v *core.Settings) { v.Agent, v.AgentNet, v.AgentPort = s.Agent, s.AgentNet, s.AgentPort }); err != nil {
 			return nil, err
 		}
 		return localAgent(ctx, "agentInfo", r)

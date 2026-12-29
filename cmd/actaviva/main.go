@@ -222,7 +222,11 @@ func main() {
 			mygo.App.WhenReady(func() { navigate("#/r/" + strings.TrimPrefix(id, "rec/")) })
 		}
 	})
-	mygo.App.OnWindowAllClosed(func() {})
+	// Only macOS has a persistent Dock entry and application menu.
+	// Elsewhere let the last close invoke the normal shutdown hooks.
+	if runtime.GOOS == "darwin" {
+		mygo.App.OnWindowAllClosed(func() {})
+	}
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
 		if !hasVisibleWindows {
 			openMainWindow()
@@ -240,6 +244,9 @@ func main() {
 			mygo.Dialog.Error(tr("无法打开录音库"), err.Error())
 			mygo.App.Quit()
 			return
+		}
+		if err := core.SettingsError(); err != nil {
+			mygo.Dialog.Error(tr("设置"), err.Error())
 		}
 		startMedia()
 		startSpeech()

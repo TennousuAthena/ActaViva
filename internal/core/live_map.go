@@ -502,10 +502,7 @@ func SaveLiveOutline(id string, topics []LiveBranch) error {
 		return err
 	}
 	path := filepath.Join(RecDir(id), "live-map.json")
-	if err = os.WriteFile(path+".tmp", data, 0600); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
+	return writePrivate(path, data)
 }
 func SavedLiveOutline(id string) []LiveBranch {
 	if id == "" || filepath.Base(id) != id || id == "." || id == ".." || GetRec(id) == nil {

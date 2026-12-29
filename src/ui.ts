@@ -210,10 +210,13 @@ export function Toast() {
     ${t.action && html`<button class="toast-act" onClick=${() => { t.action!.fn(); setT(null); }}>${t.action.label}</button>`}</div>`;
 }
 
-type Ask = { text: string; detail?: string; ok: string; danger?: boolean; resolve: (v: boolean) => void };
+type Ask = { notice?: boolean; text: string; detail?: string; ok: string; danger?: boolean; resolve: (v: boolean) => void };
 let pushAsk: (a: Ask | null) => void = () => {};
 export function confirmBox(text: string, ok = tr("确定"), detail = "", danger = false) {
   return new Promise<boolean>((resolve) => pushAsk({ text, detail, ok, danger, resolve }));
+}
+export function notice(text: string, detail: string) {
+  pushAsk({ text, detail, ok: tr("确定"), notice: true, resolve: () => {} });
 }
 export function Confirm() {
   const [a, setA] = useState<Ask | null>(null);
@@ -223,7 +226,7 @@ export function Confirm() {
   return html`<${Modal} onClose=${() => done(false)}>
     <p class="ask">${a.text}</p>
     ${a.detail && html`<p class="ask-detail">${a.detail}</p>`}
-    <div class="acts"><button class="btn" onClick=${() => done(false)}>${tr("取消")}</button>
+    <div class="acts">${!a.notice && html`<button class="btn" onClick=${() => done(false)}>${tr("取消")}</button>`}
       <button class="btn primary" autofocus onClick=${() => done(true)}>${a.ok}</button></div>
   </${Modal}>`;
 }

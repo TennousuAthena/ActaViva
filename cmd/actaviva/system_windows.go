@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,9 @@ func (s windowsSpeech) run(ctx context.Context, wav, locale string) (windowsResu
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.Env = append(os.Environ(), "ACTAVIVA_SPEECH_LOCALE="+locale, "ACTAVIVA_SPEECH_FILE="+wav)
 	raw, err := cmd.Output()
+	if ctx.Err() != nil {
+		return windowsResult{}, ctx.Err()
+	}
 	if err != nil {
 		return windowsResult{}, err
 	}
@@ -55,5 +59,11 @@ func (s windowsSpeech) Status(ctx context.Context, locale string, prepare bool) 
 
 func (s windowsSpeech) Recognize(ctx context.Context, audio core.SystemAudio, locale string, progress func(float64)) ([]core.Segment, error) {
 	result, err := s.run(ctx, audio.Path, locale)
-	return result.Segments, err
+	if err != nil {
+		return nil, err
+	}
+	if result.Status != "ready" {
+		return nil, errors.ErrUnsupported
+	}
+	return result.Segments, nil
 }

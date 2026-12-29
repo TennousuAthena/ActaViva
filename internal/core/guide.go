@@ -225,11 +225,12 @@ func AddSample(ctx context.Context) (string, error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	id, now := NewID(), time.Now()
-	dir := RecDir(id)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	id, err := reserveRecording()
+	if err != nil {
 		return "", err
 	}
+	now := time.Now()
+	dir := RecDir(id)
 	notes := sampleNotes(lines, now)
 	f := F{"id": id, "title": notes.Title, "title_locked": 1, "kind": "meeting", "status": "ready", "language": LoadSettings().Language,
 		"source_name": notes.Title, "source_path": "", "duration": lines[len(lines)-1].End, "recorded_at": localISO(now), "num_speakers": len(sampleNames)}

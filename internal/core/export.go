@@ -2,8 +2,10 @@ package core
 
 import (
 	"actaviva/internal/i18n"
+	"actaviva/internal/sqlite"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 var conclusionsLabel = map[string]string{"meeting": "结论", "call": "结论", "lecture": "要点回顾", "media": "要点回顾",
@@ -117,9 +121,9 @@ func SetTodo(id int64, status string) error {
 	if _, err := DB.X("UPDATE todos SET status=?, done_at=? WHERE id=?", status, done, id); err != nil {
 		return err
 	}
-	_, _ = WriteFolder(row.S("rec_id"))
+	_, err := WriteFolder(row.S("rec_id"))
 	changed(row.S("rec_id"))
-	return nil
+	return err
 }
 
 func tclock(t *float64) string {
@@ -131,11 +135,33 @@ func tclock(t *float64) string {
 
 // Markdown is a recording as one Markdown file with frontmatter.
 func Markdown(id string, transcript bool) string {
-	rec := GetRec(id)
-	if rec == nil {
+	// Read one revision, even while another process installs a transcript.
+	var rec *Recording
+	var lines []Line
+	var todos []TodoRow
+	err := DB.Tx(func(tx *sqlite.Tx) error {
+		var err error
+		rec, err = recordingTx(tx, id)
+		if err != nil {
+			return err
+		}
+		rows, err := TxQ(tx, "SELECT * FROM lines WHERE rec_id=? ORDER BY idx", id)
+		if err != nil {
+			return err
+		}
+		lines = linesOf(rows)
+		rows, err = TxQ(tx, "SELECT * FROM todos WHERE rec_id=? AND status!='dismissed' ORDER BY t", id)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			todos = append(todos, todoOf(r))
+		}
+		return nil
+	})
+	if err != nil {
 		return ""
 	}
-	lines := GetLines(id)
 	n := rec.Notes
 	kind := knownKind(rec.Kind)
 	if kind == "" && n != nil {
@@ -212,7 +238,7 @@ func Markdown(id string, transcript bool) string {
 			}
 			out = append(out, "")
 		}
-		if todos := TodosOf(id); len(todos) > 0 {
+		if len(todos) > 0 {
 			out = append(out, tr("## 待办"), "")
 			for _, t := range todos {
 				box := " "
@@ -262,9 +288,9 @@ func Markdown(id string, transcript bool) string {
 				return
 			}
 			if voices {
-				out = append(out, fmt.Sprintf("**[%s] %s**  %s", Clock(start), SpeakerLabel(cur, rec.Speakers, owner), strings.Join(buf, "")), "")
+				out = append(out, fmt.Sprintf("**[%s] %s**  %s", Clock(start), SpeakerLabel(cur, rec.Speakers, owner), joinSpoken(buf)), "")
 			} else {
-				out = append(out, fmt.Sprintf("**[%s]** %s", Clock(start), strings.Join(buf, "")), "")
+				out = append(out, fmt.Sprintf("**[%s]** %s", Clock(start), joinSpoken(buf)), "")
 			}
 			buf = nil
 		}
@@ -278,6 +304,31 @@ func Markdown(id string, transcript bool) string {
 		flush()
 	}
 	return strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n"
+}
+
+// Render consecutive speech fragments without gluing words or inserting
+// spaces into CJK text. Explicit whitespace always wins.
+func joinSpoken(parts []string) string {
+	var b strings.Builder
+	var last rune
+	for _, s := range parts {
+		if s == "" {
+			continue
+		}
+		first, _ := utf8.DecodeRuneInString(s)
+		if wordBoundary(last, first) {
+			b.WriteByte(' ')
+		}
+		b.WriteString(s)
+		last, _ = utf8.DecodeLastRuneInString(s)
+	}
+	return b.String()
+}
+func wordBoundary(a, b rune) bool {
+	word := func(r rune) bool {
+		return (unicode.IsLetter(r) || unicode.IsDigit(r)) && !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+	}
+	return (word(a) || strings.ContainsRune(".,!?:;)]”", a)) && word(b)
 }
 
 func exportIndexPath() string { return filepath.Join(Home, "export-index.json") }
@@ -316,22 +367,55 @@ func PrepareExportFolder(folder string) (string, error) {
 }
 
 // WriteFolder saves a recording's Markdown into the export folder, if one is set.
-func WriteFolder(id string) (string, error) {
+func WriteFolder(id string) (path string, err error) {
 	exportMu.Lock()
 	defer exportMu.Unlock()
 	folder := exportDir(LoadSettings().Export.Folder)
 	if folder == "" {
 		return "", nil
 	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	defer func() { err = exportStatus(id, err) }()
+	lock, err := libraryLock("export")
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err = os.MkdirAll(folder, 0755); err != nil {
 		return "", err
 	}
 	index := exportIndex(folder)
-	path, err := writeMarkdown(id, folder, index)
-	if err != nil || path == "" {
-		return path, err
+	path, err = writeMarkdown(id, folder, index, exportOwners(index))
+	if path != "" {
+		if e := saveExportIndex(index); e != nil {
+			return path, e
+		}
 	}
-	return path, saveExportIndex(index)
+	return path, err
+}
+
+var errManualExport = i18n.Error("已保留手动修改的文件，新内容已另存")
+
+func exportStatus(id string, err error) error {
+	if err != nil && !errors.Is(err, errManualExport) {
+		err = i18n.Error("修改已保存，自动导出失败，请检查文件夹后重试")
+	}
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	if r, e := DB.X("UPDATE recordings SET export_error=? WHERE id=? AND export_error<>?", msg, id, msg); e == nil && r.Changes > 0 {
+		changed(id)
+	}
+	return err
+}
+func exportOwners(index map[string]string) map[string]string {
+	owned := map[string]string{}
+	for k, v := range index {
+		if !strings.HasPrefix(k, "_") {
+			owned[v] = k
+		}
+	}
+	return owned
 }
 
 // ExportAll writes to the requested destination before making it automatic.
@@ -339,19 +423,34 @@ func WriteFolder(id string) (string, error) {
 func ExportAll(folder string) (int, error) {
 	exportMu.Lock()
 	defer exportMu.Unlock()
-	folder, err := PrepareExportFolder(folder)
+	lock, err := libraryLock("export")
+	if err != nil {
+		return 0, err
+	}
+	defer lock.Close()
+	folder, err = PrepareExportFolder(folder)
 	if err != nil {
 		return 0, err
 	}
 	index := exportIndex(folder)
-	n, failed := 0, 0
-	rows, err := DB.Q("SELECT id FROM recordings WHERE status='ready' ORDER BY created_at,id")
+	owned := exportOwners(index)
+	n, failed, conflicts := 0, 0, 0
+	rows, err := DB.Q("SELECT id,export_error FROM recordings WHERE status='ready' ORDER BY created_at,id")
 	if err != nil {
 		return 0, err
 	}
 	for _, r := range rows {
 		id := r.S("id")
-		if path, err := writeMarkdown(id, folder, index); err != nil {
+		path, e := writeMarkdown(id, folder, index, owned)
+		if r.S("export_error") != "" || e != nil {
+			_ = exportStatus(id, e)
+		}
+		if errors.Is(e, errManualExport) {
+			conflicts++
+			n++
+			continue
+		}
+		if err := e; err != nil {
 			failed++
 			log.Printf("%s: export failed: %v", id, err)
 		} else if path != "" {
@@ -374,6 +473,9 @@ func ExportAll(folder string) (int, error) {
 		if _, err := UpdateSettings(func(s *Settings) { s.Export.Folder = folder }); err != nil {
 			return n, i18n.Error("已导出 %d 条，无法保存导出设置", n)
 		}
+	}
+	if conflicts > 0 {
+		return n, errManualExport
 	}
 	return n, nil
 }
@@ -404,6 +506,9 @@ func replaceExport(target string, raw []byte) error {
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write(raw)
+	if err == nil {
+		err = f.Sync()
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
@@ -413,7 +518,7 @@ func replaceExport(target string, raw []byte) error {
 	return os.Rename(f.Name(), target)
 }
 
-func writeMarkdown(id, folder string, index map[string]string) (string, error) {
+func writeMarkdown(id, folder string, index, owned map[string]string) (string, error) {
 	rec := GetRec(id)
 	if rec == nil {
 		return "", nil
@@ -426,40 +531,92 @@ func writeMarkdown(id, folder string, index map[string]string) (string, error) {
 	if safe := SafeFilename(rec.Title); safe != "" {
 		desired = base + " " + safe + ".md"
 	}
-	owned := map[string]string{}
-	for k, v := range index {
-		if k != "_folder" {
-			owned[v] = k
-		}
-	}
 	text := Markdown(id, true)
-	taken := func(name string) bool {
-		owner, ok := owned[name]
-		if ok {
-			return owner != id
+	if text == "" {
+		return "", errNoRec
+	}
+	previous, key := index[id], "_digest:"+id
+	if !filepath.IsLocal(previous) || filepath.Base(previous) != previous {
+		previous = ""
+	}
+	conflict := false
+	// A legacy index without a digest proves only the filename. Adopt it
+	// only when its bytes match the current export exactly.
+	if previous != "" {
+		p := filepath.Join(folder, previous)
+		old, e := os.ReadFile(p)
+		if e != nil && !os.IsNotExist(e) {
+			return "", e
 		}
-		path := filepath.Join(folder, name)
-		if !isFile(path) {
-			return false
+		if e == nil && string(old) != text && digest(old) != index[key] {
+			conflict = true
+			owned[previous] = "manual"
 		}
-		// A previous attempt can have written this exact file before a
-		// later recording failed and the folder change was abandoned.
-		old, err := os.ReadFile(path)
-		return err != nil || string(old) != text
 	}
 	name := desired
-	for k := 2; taken(name); k++ {
+	for k := 2; ; k++ {
+		target := filepath.Join(folder, name)
+		owner := owned[name]
+		if owner == "" || owner == id {
+			old, e := os.ReadFile(target)
+			if os.IsNotExist(e) {
+				if err := createExport(target, []byte(text)); err != nil {
+					return "", err
+				}
+				break
+			}
+			if e != nil {
+				return "", e
+			}
+			if string(old) == text {
+				break
+			}
+			if owner == id && digest(old) == index[key] {
+				if err := replaceExport(target, []byte(text)); err != nil {
+					return "", err
+				}
+				break
+			}
+			if owner == id {
+				conflict = true
+			}
+		}
 		name = fmt.Sprintf("%s %d.md", strings.TrimSuffix(desired, ".md"), k)
 	}
 	target := filepath.Join(folder, name)
-	if old, err := os.ReadFile(target); err != nil || string(old) != text {
-		if err := replaceExport(target, []byte(text)); err != nil {
-			return "", err
+	if previous != "" && previous != name && !conflict {
+		old := filepath.Join(folder, previous)
+		if info, err := os.Stat(old); err == nil {
+			now, _ := os.Stat(target)
+			if now == nil || !os.SameFile(info, now) {
+				if h, e := fileHash(old); e != nil || h != index[key] {
+					conflict = true
+				} else if e = os.Remove(old); e != nil {
+					return "", e
+				}
+			}
 		}
+		delete(owned, previous)
 	}
-	if old := index[id]; old != "" && old != name {
-		_ = os.Remove(filepath.Join(folder, old))
+	index[id], index[key], owned[name] = name, digest([]byte(text)), id
+	if conflict {
+		return target, errManualExport
 	}
-	index[id] = name
 	return target, nil
+}
+
+// An unrelated file created after the existence check must survive.
+func createExport(target string, raw []byte) error {
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(raw)
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	return err
 }

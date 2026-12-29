@@ -35,6 +35,7 @@ type MediaEngine interface {
 
 // MediaInfo is what a media file holds.
 type MediaInfo struct {
+	Tracks  int
 	Audio   bool
 	Seconds float64
 	Created time.Time
@@ -67,21 +68,33 @@ var errNoSound = i18n.Error("此文件不含音频")
 // CheckMedia says whether a file can be imported here: that the system, or
 // ffmpeg, reads its sound.
 func CheckMedia(ctx context.Context, path string) error {
-	if Media != nil {
-		if info, err := Media.Probe(ctx, path); err == nil {
+	_, err := probeMedia(ctx, path, 0)
+	return err
+}
+
+func probeMedia(ctx context.Context, path string, track int) (MediaInfo, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return MediaInfo{}, err
+	}
+	if st.Size() == 0 {
+		return MediaInfo{}, i18n.Error("音频文件为空")
+	}
+	if Media != nil && track == 0 {
+		if info, e := Media.Probe(ctx, path); e == nil {
 			if info.Audio {
-				return nil
+				info.Tracks = max(info.Tracks, 1)
+				return info, nil
 			}
-			// The system may not know the format of its sound.
 			if !HasFFmpeg() {
-				return errNoSound
+				return MediaInfo{}, errNoSound
 			}
 		}
 	}
 	if !HasFFmpeg() {
-		return i18n.Error("%s 格式%v", strings.ToLower(filepath.Ext(path)), ErrNeedsFFmpeg)
+		return MediaInfo{}, i18n.Error("%s 格式%v", strings.ToLower(filepath.Ext(path)), ErrNeedsFFmpeg)
 	}
-	return nil
+	return probeStream(ctx, path, track)
 }
 
 // convert runs the system's way, then ffmpeg's where that fails and ffmpeg
@@ -110,22 +123,37 @@ func convert(ctx context.Context, dst string, native func() error, args ...strin
 // toWAV writes a file's sound as a mono 16-bit PCM WAV at a rate: from from
 // seconds, for seconds, or to the end when seconds is 0.
 func toWAV(ctx context.Context, src, dst string, rate int, from, seconds float64) error {
+	return trackWAV(ctx, src, dst, rate, from, seconds, 0)
+}
+func trackWAV(ctx context.Context, src, dst string, rate int, from, seconds float64, track int) error {
 	args := []string{}
 	if from > 0 {
 		args = append(args, "-ss", fmt.Sprintf("%.3f", from))
 	}
-	args = append(args, "-i", src, "-vn")
+	args = append(args, "-i", src, "-map", fmt.Sprintf("0:a:%d", track), "-vn")
 	if seconds > 0 {
 		args = append(args, "-t", fmt.Sprintf("%.3f", seconds))
 	}
 	args = append(args, "-ac", "1", "-ar", strconv.Itoa(rate), "-c:a", "pcm_s16le", "-f", "wav")
-	return convert(ctx, dst, func() error { return Media.WAV(ctx, src, dst, rate, from, seconds) }, args...)
+	return convert(ctx, dst, func() error {
+		if track != 0 {
+			return errNoSound
+		}
+		return Media.WAV(ctx, src, dst, rate, from, seconds)
+	}, args...)
 }
 
 // toM4A writes a file's sound as a mono AAC file, its index first.
 func toM4A(ctx context.Context, src, dst string, kbps int) error {
-	return convert(ctx, dst, func() error { return Media.M4A(ctx, []string{src}, dst, kbps) },
-		"-i", src, "-vn", "-ac", "1", "-c:a", "aac", "-b:a", fmt.Sprintf("%dk", kbps), "-movflags", "+faststart")
+	return trackM4A(ctx, src, dst, kbps, 0)
+}
+func trackM4A(ctx context.Context, src, dst string, kbps, track int) error {
+	return convert(ctx, dst, func() error {
+		if track != 0 {
+			return errNoSound
+		}
+		return Media.M4A(ctx, []string{src}, dst, kbps)
+	}, "-i", src, "-map", fmt.Sprintf("0:a:%d", track), "-vn", "-ac", "1", "-c:a", "aac", "-b:a", fmt.Sprintf("%dk", kbps), "-movflags", "+faststart")
 }
 
 // mediaInfo is a file's length and when it was made, zero when nothing here
@@ -136,26 +164,63 @@ func mediaInfo(path string) MediaInfo {
 			return info
 		}
 	}
+	info, _ := probeStream(context.Background(), path, 0)
+	return info
+}
+
+func probeStream(ctx context.Context, path string, track int) (MediaInfo, error) {
 	tool := findTool("ffprobe")
 	if tool == "" {
-		return MediaInfo{}
+		return MediaInfo{}, i18n.Error("需要安装 ffprobe")
 	}
-	out, err := exec.Command(tool, "-v", "error", "-show_entries",
-		"format=duration:format_tags=creation_time,com.apple.quicktime.creationdate", "-of", "json", path).Output()
-	if err != nil {
-		return MediaInfo{}
+	out, err := exec.CommandContext(ctx, tool, "-v", "error", "-select_streams", "a", "-show_entries",
+		"stream=codec_name,duration,sample_rate,channels:stream_tags=duration:format=duration:format_tags=creation_time,com.apple.quicktime.creationdate", "-of", "json", path).Output()
+	if ctx.Err() != nil {
+		return MediaInfo{}, ctx.Err()
 	}
 	var v struct {
+		Streams []struct {
+			Codec      string `json:"codec_name"`
+			Duration   string
+			SampleRate string `json:"sample_rate"`
+			Channels   int
+			Tags       map[string]string
+		}
 		Format struct {
-			Duration string            `json:"duration"`
-			Tags     map[string]string `json:"tags"`
-		} `json:"format"`
+			Duration string
+			Tags     map[string]string
+		}
 	}
-	if json.Unmarshal(out, &v) != nil {
-		return MediaInfo{}
+	invalid := i18n.Error("音频损坏或无法解码")
+	if err != nil || json.Unmarshal(out, &v) != nil || v.Streams == nil {
+		return MediaInfo{}, invalid
 	}
-	info := MediaInfo{Audio: true}
-	info.Seconds, _ = strconv.ParseFloat(v.Format.Duration, 64)
+	if len(v.Streams) == 0 {
+		return MediaInfo{}, errNoSound
+	}
+	if track < 0 || track >= len(v.Streams) {
+		return MediaInfo{}, i18n.Error("音轨不存在")
+	}
+	stream := v.Streams[track]
+	if stream.Codec == "" || stream.Codec == "unknown" || stream.SampleRate == "0" || stream.Channels < 1 {
+		return MediaInfo{}, invalid
+	}
+	info := MediaInfo{Audio: true, Tracks: len(v.Streams)}
+	info.Seconds, _ = strconv.ParseFloat(stream.Duration, 64)
+	if info.Seconds <= 0 { // Matroska commonly keeps durations on the tracks as tags.
+		for k, d := range stream.Tags {
+			if strings.EqualFold(k, "duration") {
+				var h, m int
+				var sec float64
+				if n, _ := fmt.Sscanf(d, "%d:%d:%f", &h, &m, &sec); n == 3 {
+					info.Seconds = float64(h*3600+m*60) + sec
+				}
+			}
+		}
+	}
+	if info.Seconds <= 0 && info.Tracks == 1 {
+		info.Seconds, _ = strconv.ParseFloat(v.Format.Duration, 64)
+	}
 	raw := v.Format.Tags["com.apple.quicktime.creationdate"]
 	if raw == "" {
 		raw = v.Format.Tags["creation_time"]
@@ -166,7 +231,7 @@ func mediaInfo(path string) MediaInfo {
 			break
 		}
 	}
-	return info
+	return info, nil
 }
 
 // MARK: - PCM

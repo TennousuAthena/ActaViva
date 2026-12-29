@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -24,6 +26,12 @@ type DB struct{ db *sql.DB }
 type Tx struct{ tx *sql.Tx }
 
 func Open(ctx context.Context, path string, opts OpenOptions) (*DB, error) {
+	path = filepath.ToSlash(path)
+	if len(path) > 2 && path[1] == ':' {
+		path = "/" + path
+	} else if strings.HasPrefix(path, "//") {
+		path = "//" + path
+	}
 	u := url.URL{Scheme: "file", Path: path, RawQuery: fmt.Sprintf("_busy_timeout=%d&_foreign_keys=on&_txlock=immediate", opts.BusyTimeout.Milliseconds())}
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {

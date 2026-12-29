@@ -26,6 +26,7 @@ type Change struct {
 	Progress    float64 `json:"progress"`
 	Error       string  `json:"error"`
 	NotesStatus string  `json:"notes_status"`
+	ExportError string  `json:"export_error"`
 	Title       string  `json:"title"`
 	Deleted     bool    `json:"deleted"`
 	// Outside says the page didn't change it: an agent or the command line did.
@@ -85,7 +86,7 @@ func flushChanges() {
 				continue
 			}
 			_ = RecordingChanged.Broadcast(Change{ID: id, Status: rec.Status, Stage: rec.Stage, StageLabel: stageLabel(rec),
-				Progress: rec.Progress, Error: rec.Error, NotesStatus: rec.NotesStatus, Title: rec.Title, Outside: outside})
+				Progress: rec.Progress, Error: rec.Error, NotesStatus: rec.NotesStatus, ExportError: rec.ExportError, Title: rec.Title, Outside: outside})
 		}
 		updateBadge()
 	}
@@ -123,6 +124,10 @@ func serveMedia() {
 		return
 	}
 	token := core.MediaToken()
+	if token == "" {
+		ln.Close()
+		return
+	}
 	mediaBase = "http://" + ln.Addr().String() + "/" + token + "/"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/"+token+"/", func(w http.ResponseWriter, r *http.Request) {
@@ -293,6 +298,8 @@ func notifyReady(rec *core.Recording) {
 	}()
 }
 
+func (Library) Quit() { mygo.App.Quit() }
+
 // MARK: - Menus
 
 func buildMenu() *mygo.Menu {
@@ -315,7 +322,7 @@ func buildMenu() *mygo.Menu {
 			{Role: mygo.RoleHideOthers, Label: tr("隐藏其他")},
 			{Role: mygo.RoleUnhide, Label: tr("全部显示")},
 			mygo.Separator(),
-			{Role: mygo.RoleQuit, Label: tr("退出记得")},
+			{Role: mygo.RoleQuit, Label: tr("退出记得"), Accelerator: "CmdOrCtrl+Q"},
 		}},
 		{Label: tr("文件"), Submenu: []*mygo.MenuItem{
 			{ID: "record", Label: tr("开始录音"), Accelerator: "CmdOrCtrl+R", Disabled: runtime.GOOS != "darwin", Click: func(*mygo.MenuItem, *mygo.Window) { toggleRecording() }},
@@ -325,9 +332,13 @@ func buildMenu() *mygo.Menu {
 					if err != nil || len(paths) == 0 {
 						return
 					}
-					if _, err := importPaths(paths); err != nil {
+					result, err := importPaths(paths)
+					if err != nil {
 						mygo.Dialog.Error(tr("导入失败"), err.Error())
 						return
+					}
+					if len(result.Problems) > 0 {
+						mygo.Dialog.Error(tr("导入失败"), strings.Join(result.Problems, "\n"))
 					}
 					navigate("#/")
 				}()

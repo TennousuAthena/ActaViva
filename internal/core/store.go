@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -54,6 +55,8 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS folders(name TEXT PRIMARY KEY, created_at TEXT NOT NULL)`,
 	// Recordings another process changed (an agent through MCP, the command
 	// line), for the open window to show; "" is something else of the library.
+	`CREATE TABLE IF NOT EXISTS ignored_sources(source_key TEXT PRIMARY KEY, stamp TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS transcript_history(id INTEGER PRIMARY KEY, rec_id TEXT NOT NULL, saved_at TEXT NOT NULL, snapshot TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS touched(rec_id TEXT PRIMARY KEY)`,
 	`CREATE INDEX IF NOT EXISTS idx_samples_voice ON voice_samples(voice)`,
 	`CREATE INDEX IF NOT EXISTS idx_todos_status ON todos(status)`,
@@ -64,8 +67,8 @@ var schema = []string{
 // queries agree on every character's reading. 3: avatars, when a word of the
 // word list was last used, who made a correction, and voiceprint clips. 4:
 // folders, and when a transcript was last edited. 5: folders inside folders,
-// by path.
-const schemaVersion = 5
+// by path. 6: canonical source identities, audio streams and transcript history.
+const schemaVersion = 6
 
 // newColumns came after schema 2, for libraries made before.
 var newColumns = [][3]string{
@@ -74,6 +77,13 @@ var newColumns = [][3]string{
 	{"corrections", "source", "TEXT NOT NULL DEFAULT ''"},
 	{"recordings", "folder", "TEXT NOT NULL DEFAULT ''"},
 	{"recordings", "edited_at", "TEXT NOT NULL DEFAULT ''"},
+	{"recordings", "transcript_version", "INTEGER NOT NULL DEFAULT 0"},
+	{"recordings", "source_key", "TEXT NOT NULL DEFAULT ''"},
+	{"recordings", "audio_hash", "TEXT NOT NULL DEFAULT ''"},
+	{"recordings", "source_hash", "TEXT NOT NULL DEFAULT ''"},
+	{"recordings", "audio_track", "INTEGER NOT NULL DEFAULT 0"},
+	{"recordings", "track_count", "INTEGER NOT NULL DEFAULT 1"},
+	{"recordings", "export_error", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // Row is one result row by column name.
@@ -147,16 +157,26 @@ func Open() error {
 	if err := EnsureDirs(); err != nil {
 		return err
 	}
+	lock, err := libraryLock("open")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	ctx := context.Background()
 	db, err := sqlite.Open(ctx, DBPath(), sqlite.OpenOptions{BusyTimeout: 15 * time.Second})
 	if err != nil {
 		return i18n.Error("无法打开录音库：%v", err)
 	}
 	s := &Store{db: db}
+	defer func() {
+		if DB == nil {
+			db.Close()
+		}
+	}()
 	if _, err := s.Q("PRAGMA journal_mode=WAL"); err != nil {
 		return err
 	}
-	if _, err := s.X("PRAGMA synchronous=NORMAL"); err != nil {
+	if _, err := s.X("PRAGMA synchronous=FULL"); err != nil {
 		return err
 	}
 	for _, stmt := range schema {
@@ -164,8 +184,17 @@ func Open() error {
 			return i18n.Error("建表失败：%v", err)
 		}
 	}
+	if err = s.migrate(); err != nil {
+		return err
+	}
+	if err = s.rebaseLibrary(); err != nil {
+		return err
+	}
+	if err = s.recoverInbox(); err != nil {
+		return err
+	}
 	DB = s
-	return s.migrate()
+	return nil
 }
 
 // Close closes the library.
@@ -211,6 +240,9 @@ func (s *Store) migrate() error {
 				return err
 			}
 		}
+	}
+	if err := s.migrateSources(); err != nil {
+		return err
 	}
 	if version >= 2 {
 		_, err = s.X(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion))
@@ -322,9 +354,9 @@ func TxQ(tx *sqlite.Tx, sql string, a ...any) ([]Row, error) {
 // NowISO is local time with its offset and no fraction.
 func NowISO() string { return time.Now().Format("2006-01-02T15:04:05-07:00") }
 
-// NewID is a date and six hex digits, like Python's version.
+// Existing IDs are opaque. New ones keep the date and use 80 random bits.
 func NewID() string {
-	b := make([]byte, 3)
+	b := make([]byte, 10)
 	_, _ = rand.Read(b)
 	return time.Now().Format("060102") + hex.EncodeToString(b)
 }
@@ -333,32 +365,38 @@ func NewID() string {
 
 // Recording is one row of recordings, with its JSON fields decoded.
 type Recording struct {
-	ID          string            `json:"id"`
-	Title       string            `json:"title"`
-	TitleLocked bool              `json:"title_locked"`
-	Kind        string            `json:"kind"`
-	Status      string            `json:"status"`
-	Stage       string            `json:"stage"`
-	Progress    float64           `json:"progress"`
-	Error       string            `json:"error"`
-	SourcePath  string            `json:"source_path"`
-	SourceName  string            `json:"source_name"`
-	AudioFile   string            `json:"audio_file"`
-	Duration    float64           `json:"duration"`
-	Language    string            `json:"language"`
-	NumSpeakers int               `json:"num_speakers"`
-	RecordedAt  string            `json:"recorded_at"`
-	CreatedAt   string            `json:"created_at"`
-	UpdatedAt   string            `json:"updated_at"`
-	Speakers    map[string]string `json:"speakers"`
-	Voices      map[string]any    `json:"voices"`
-	Stages      map[string]string `json:"stages"`
-	Notes       *Notes            `json:"notes"`
-	NotesStatus string            `json:"notes_status"`
-	NotesModel  string            `json:"notes_model"`
-	NotesAt     string            `json:"notes_at"`
-	Tags        []string          `json:"tags"`
-	Summary     string            `json:"summary"`
+	TranscriptVersion int64             `json:"-"`
+	ID                string            `json:"id"`
+	Title             string            `json:"title"`
+	TitleLocked       bool              `json:"title_locked"`
+	Kind              string            `json:"kind"`
+	Status            string            `json:"status"`
+	Stage             string            `json:"stage"`
+	Progress          float64           `json:"progress"`
+	Error             string            `json:"error"`
+	SourcePath        string            `json:"source_path"`
+	AudioHash         string            `json:"-"`
+	SourceHash        string            `json:"-"`
+	AudioTrack        int               `json:"audio_track"`
+	TrackCount        int               `json:"track_count"`
+	ExportError       string            `json:"export_error"`
+	SourceName        string            `json:"source_name"`
+	AudioFile         string            `json:"audio_file"`
+	Duration          float64           `json:"duration"`
+	Language          string            `json:"language"`
+	NumSpeakers       int               `json:"num_speakers"`
+	RecordedAt        string            `json:"recorded_at"`
+	CreatedAt         string            `json:"created_at"`
+	UpdatedAt         string            `json:"updated_at"`
+	Speakers          map[string]string `json:"speakers"`
+	Voices            map[string]any    `json:"voices"`
+	Stages            map[string]string `json:"stages"`
+	Notes             *Notes            `json:"notes"`
+	NotesStatus       string            `json:"notes_status"`
+	NotesModel        string            `json:"notes_model"`
+	NotesAt           string            `json:"notes_at"`
+	Tags              []string          `json:"tags"`
+	Summary           string            `json:"summary"`
 	// Folder is the folder it is in, "" for none.
 	Folder string `json:"folder"`
 	// EditedAt is when its transcript was last edited by hand.
@@ -367,9 +405,9 @@ type Recording struct {
 
 func decodeRec(r Row) *Recording {
 	rec := &Recording{
-		ID: r.S("id"), Title: r.S("title"), TitleLocked: r.I("title_locked") != 0, Kind: r.S("kind"),
+		TranscriptVersion: r.I("transcript_version"), ID: r.S("id"), Title: r.S("title"), TitleLocked: r.I("title_locked") != 0, Kind: r.S("kind"),
 		Status: r.S("status"), Stage: r.S("stage"), Progress: r.F("progress"), Error: r.S("error"),
-		SourcePath: r.S("source_path"), SourceName: r.S("source_name"), AudioFile: r.S("audio_file"),
+		SourcePath: r.S("source_path"), AudioHash: r.S("audio_hash"), SourceHash: r.S("source_hash"), AudioTrack: int(r.I("audio_track")), TrackCount: int(r.I("track_count")), ExportError: r.S("export_error"), SourceName: r.S("source_name"), AudioFile: r.S("audio_file"),
 		Duration: r.F("duration"), Language: r.S("language"), NumSpeakers: int(r.I("num_speakers")),
 		RecordedAt: r.S("recorded_at"), CreatedAt: r.S("created_at"), UpdatedAt: r.S("updated_at"),
 		NotesStatus: r.S("notes_status"), NotesModel: r.S("notes_model"), NotesAt: r.S("notes_at"),
@@ -460,6 +498,9 @@ func insertRec(f F, lines []Line) (string, error) {
 	if _, ok := f["updated_at"]; !ok {
 		f["updated_at"] = now
 	}
+	if path, ok := f["source_path"].(string); ok {
+		f["source_key"] = sourceKey(path)
+	}
 	keys := sortedKeys(f)
 	vals := make([]any, len(keys))
 	for i, k := range keys {
@@ -489,7 +530,20 @@ func UpdateRec(id string, f F) error {
 	if len(f) == 0 {
 		return nil
 	}
+	err := DB.Tx(func(tx *sqlite.Tx) error { return updateRec(tx, id, f) })
+	if err == nil {
+		changed(id)
+	}
+	return err
+}
+func updateRec(tx *sqlite.Tx, id string, f F) error {
+	if len(f) == 0 {
+		return nil
+	}
 	f["updated_at"] = NowISO()
+	if path, ok := f["source_path"].(string); ok {
+		f["source_key"] = sourceKey(path)
+	}
 	keys := sortedKeys(f)
 	sets := make([]string, len(keys))
 	vals := make([]any, 0, len(keys)+1)
@@ -498,10 +552,7 @@ func UpdateRec(id string, f F) error {
 		vals = append(vals, encodeField(k, f[k]))
 	}
 	vals = append(vals, id)
-	_, err := DB.X("UPDATE recordings SET "+strings.Join(sets, ",")+" WHERE id=?", vals...)
-	if err == nil {
-		changed(id)
-	}
+	_, err := TxX(tx, "UPDATE recordings SET "+strings.Join(sets, ",")+" WHERE id=?", vals...)
 	return err
 }
 
@@ -527,12 +578,26 @@ func MarkStage(id, stage, state string) {
 // DeleteRec removes a recording and everything that hangs off it.
 func DeleteRec(id string) error {
 	err := DB.Tx(func(tx *sqlite.Tx) error {
-		for _, t := range []string{"lines", "lines_fts", "notes_fts", "todos", "insights", "corrections"} {
+		rows, err := TxQ(tx, "SELECT source_path,source_key FROM recordings WHERE id=?", id)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return errNoRec
+		}
+		if path := rows[0].S("source_path"); path != "" && filepath.Dir(path) != RecDir(id) {
+			if info, e := os.Stat(path); e == nil {
+				if _, err = tx.Execute("INSERT OR REPLACE INTO ignored_sources(source_key,stamp) VALUES(?,?)", rows[0].S("source_key"), fileStamp(info)); err != nil {
+					return err
+				}
+			}
+		}
+		for _, t := range []string{"lines", "lines_fts", "notes_fts", "todos", "insights", "corrections", "transcript_history"} {
 			if _, err := tx.Execute("DELETE FROM "+t+" WHERE rec_id=?", id); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Execute("DELETE FROM recordings WHERE id=?", id)
+		_, err = tx.Execute("DELETE FROM recordings WHERE id=?", id)
 		return err
 	})
 	if err == nil {
@@ -560,6 +625,9 @@ func GetLines(id string) []Line {
 	if err != nil {
 		return nil
 	}
+	return linesOf(rows)
+}
+func linesOf(rows []Row) []Line {
 	out := make([]Line, len(rows))
 	for i, r := range rows {
 		out[i] = Line{Idx: int(r.I("idx")), Start: r.F("start"), End: r.F("end"), Speaker: int(r.I("speaker")),
@@ -570,7 +638,12 @@ func GetLines(id string) []Line {
 
 // ReplaceLines writes a whole transcript and its search index.
 func ReplaceLines(id string, lines []Line) error {
-	return DB.Tx(func(tx *sqlite.Tx) error { return replaceLines(tx, id, lines) })
+	return DB.Tx(func(tx *sqlite.Tx) error {
+		if err := archiveTranscript(tx, id); err != nil {
+			return err
+		}
+		return replaceLines(tx, id, lines)
+	})
 }
 
 func replaceLines(tx *sqlite.Tx, id string, lines []Line) error {
@@ -595,16 +668,21 @@ func replaceLines(tx *sqlite.Tx, id string, lines []Line) error {
 
 // SetLineText changes one line and its index entry.
 func SetLineText(id string, idx int, text string) error {
-	return DB.Tx(func(tx *sqlite.Tx) error {
-		if _, err := tx.Execute("UPDATE lines SET text=? WHERE rec_id=? AND idx=?", text, id, idx); err != nil {
-			return err
-		}
-		if _, err := tx.Execute("DELETE FROM lines_fts WHERE rec_id=? AND idx=?", id, idx); err != nil {
-			return err
-		}
-		_, err := tx.Execute("INSERT INTO lines_fts(text, py, rec_id, idx) VALUES(?,?,?,?)", text, PinyinKey(text), id, idx)
+	return DB.Tx(func(tx *sqlite.Tx) error { return setLineText(tx, id, idx, text) })
+}
+func setLineText(tx *sqlite.Tx, id string, idx int, text string) error {
+	res, err := tx.Execute("UPDATE lines SET text=? WHERE rec_id=? AND idx=?", text, id, idx)
+	if err != nil {
 		return err
-	})
+	}
+	if res.Changes != 1 {
+		return errStale
+	}
+	if _, err = tx.Execute("DELETE FROM lines_fts WHERE rec_id=? AND idx=?", id, idx); err != nil {
+		return err
+	}
+	_, err = tx.Execute("INSERT INTO lines_fts(text, py, rec_id, idx) VALUES(?,?,?,?)", text, PinyinKey(text), id, idx)
+	return err
 }
 
 func contains(xs []string, x string) bool {

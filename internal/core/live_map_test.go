@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -190,7 +191,7 @@ func TestLiveMapStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(RecDir(id), "live-map.json"))
-	if err != nil || info.Mode().Perm()&0077 != 0 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		t.Fatal("missing or shared map")
 	}
 	if got := SavedLiveOutline(id); len(got) != 1 || got[0].Points[0].Index != 6 || len(GetLines(id)) != 0 {

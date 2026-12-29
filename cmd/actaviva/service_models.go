@@ -190,13 +190,9 @@ var errNoService = i18n.Error("大模型服务不存在")
 // changeLLMs saves a change to the AI services.
 func changeLLMs(fn func(*core.Settings) error) (PublicSettings, error) {
 	had := core.RouteFor(core.UseNotes).Ready()
-	var failed error
-	saved, err := core.UpdateSettings(func(s *core.Settings) { failed = fn(s) })
+	saved, err := core.UpdateSettingsChecked(fn)
 	if err != nil {
 		return PublicSettings{}, err
-	}
-	if failed != nil {
-		return PublicSettings{}, failed
 	}
 	liveSummaryChanged(saved.LiveSummary().Selection)
 	if !had && core.RouteFor(core.UseNotes).Ready() {

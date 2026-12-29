@@ -5,8 +5,10 @@ package core
 
 import (
 	"actaviva/internal/i18n"
+	"actaviva/internal/sqlite"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,11 +20,32 @@ func replaceInNotes(n *Notes, old, new string) *Notes {
 		return n
 	}
 	raw, _ := json.Marshal(n)
-	o, _ := json.Marshal(old)
-	w, _ := json.Marshal(new)
-	out := replaceName(string(raw), strings.Trim(string(o), `"`), strings.Trim(string(w), `"`))
+	// Replace data only. A correction such as “text” must never rename JSON keys.
+	var data any
+	if json.Unmarshal(raw, &data) != nil {
+		return n
+	}
+	var replace func(any) any
+	replace = func(v any) any {
+		switch x := v.(type) {
+		case string:
+			return replaceName(x, old, new)
+		case map[string]any:
+			for k, w := range x {
+				if k != "model" && k != "at" {
+					x[k] = replace(w)
+				}
+			}
+		case []any:
+			for i, w := range x {
+				x[i] = replace(w)
+			}
+		}
+		return v
+	}
+	out, _ := json.Marshal(replace(data))
 	var m Notes
-	if json.Unmarshal([]byte(out), &m) != nil {
+	if json.Unmarshal(out, &m) != nil {
 		return n
 	}
 	return &m
@@ -144,26 +167,24 @@ type CorrectResult struct {
 }
 
 type correction struct {
-	Lines [][2]any `json:"lines"`
-	Notes *Notes   `json:"notes"`
-	Title string   `json:"title"`
+	Lines   [][2]any `json:"lines"`
+	Notes   *Notes   `json:"notes"`
+	Title   string   `json:"title"`
+	After   *Notes   `json:"after,omitempty"`
+	Locked  bool     `json:"locked,omitempty"`
+	Learned bool     `json:"learned,omitempty"`
 }
 
 // Correct fixes a misheard word in every line of a recording and in its
 // notes, and with learn keeps the pair in the word list; Undo reverts it.
 func Correct(id, heard, word string, learn bool) (CorrectResult, error) {
-	h, w, ok := learnForms(heard, word)
+	_, _, ok := learnForms(heard, word)
 	learn = learn && ok
 	source := "user"
 	if learn {
 		source = "learned"
 	}
-	res, err := correct(id, heard, word, source)
-	if err == nil && learn {
-		_ = AddVocab(w, []string{h}, "", "learned", 0)
-		markUsed(w, res.Lines)
-	}
-	return res, err
+	return correct(id, heard, word, source)
 }
 
 // correct replaces heard with word; source says who asked: "user",
@@ -174,48 +195,106 @@ func correct(id, heard, word, source string) (CorrectResult, error) {
 	if heard == "" || word == "" || heard == word {
 		return CorrectResult{}, i18n.Error("两个词不能为空或相同")
 	}
-	rec := GetRec(id)
-	if rec == nil {
-		return CorrectResult{}, i18n.Error("录音不存在")
-	}
-	changes := [][2]any{}
-	for _, l := range GetLines(id) {
-		if strings.Contains(l.Text, heard) {
-			changes = append(changes, [2]any{l.Idx, l.Text})
-			if err := SetLineText(id, l.Idx, strings.ReplaceAll(l.Text, heard, word)); err != nil {
-				return CorrectResult{}, err
+	var result CorrectResult
+	err := DB.Tx(func(tx *sqlite.Tx) error {
+		rec, err := recordingTx(tx, id)
+		if err != nil {
+			return err
+		}
+		rows, err := TxQ(tx, "SELECT idx,text FROM lines WHERE rec_id=? AND instr(text,?)>0 ORDER BY idx", id, heard)
+		if err != nil {
+			return err
+		}
+		c := correction{Lines: [][2]any{}, Notes: rec.Notes, Title: rec.Title, Locked: rec.TitleLocked}
+		for _, r := range rows {
+			idx, text := int(r.I("idx")), r.S("text")
+			c.Lines = append(c.Lines, [2]any{idx, text})
+			if err = setLineText(tx, id, idx, strings.ReplaceAll(text, heard, word)); err != nil {
+				return err
 			}
 		}
-	}
-	if n := replaceInNotes(rec.Notes, heard, word); n != nil {
-		for i := range n.Terms {
-			if n.Terms[i].Name == word {
-				kept := []string{}
-				for _, h := range n.Terms[i].Heard {
-					if h != heard {
-						kept = append(kept, h)
-					}
-				}
-				n.Terms[i].Heard = kept
+		if rec.Notes != nil {
+			c.After = correctedNotes(rec.Notes, heard, word)
+			f := notesFields(F{}, c.After)
+			if strings.Contains(rec.Title, heard) {
+				f["title"] = strings.ReplaceAll(rec.Title, heard, word)
+			}
+			if err = writeCorrectionNotes(tx, id, f, c.After); err != nil {
+				return err
 			}
 		}
-		if err := UpdateRec(id, F{"notes": n, "summary": n.Summary, "title": strings.ReplaceAll(rec.Title, heard, word)}); err != nil {
-			return CorrectResult{}, err
+		if source == "learned" {
+			h, w, _ := learnForms(heard, word)
+			c.Learned, err = learnCorrection(tx, w, h, len(rows))
+			if err != nil {
+				return err
+			}
 		}
-	}
-	raw, _ := json.Marshal(correction{Lines: changes, Notes: rec.Notes, Title: rec.Title})
-	res, err := DB.X("INSERT INTO corrections(rec_id, heard, word, changes, created_at, source) VALUES(?,?,?,?,?,?)",
-		id, heard, word, string(raw), NowISO(), source)
+		raw, err := json.Marshal(c)
+		if err != nil {
+			return err
+		}
+		res, err := tx.Execute("INSERT INTO corrections(rec_id, heard, word, changes, created_at, source) VALUES(?,?,?,?,?,?)", id, heard, word, string(raw), NowISO(), source)
+		if err == nil {
+			result = CorrectResult{ID: res.LastInsertID, Lines: len(rows)}
+		}
+		return err
+	})
 	if err != nil {
 		return CorrectResult{}, err
 	}
-	Refresh(id)
-	return CorrectResult{ID: res.LastInsertID, Lines: len(changes)}, nil
+	_, _ = WriteFolder(id)
+	changed(id)
+	return result, nil
 }
 
-// Undo reverts a correction.
+func correctedNotes(n *Notes, heard, word string) *Notes {
+	n = replaceInNotes(n, heard, word)
+	for i := range n.Terms {
+		if n.Terms[i].Name == word {
+			kept := []string{}
+			for _, h := range n.Terms[i].Heard {
+				if h != heard && h != word {
+					kept = append(kept, h)
+				}
+			}
+			n.Terms[i].Heard = kept
+		}
+	}
+	return n
+}
+func writeCorrectionNotes(tx *sqlite.Tx, id string, f F, n *Notes) error {
+	if err := updateRec(tx, id, f); err != nil {
+		return err
+	}
+	if err := indexNotes(tx, id, n); err != nil {
+		return err
+	}
+	return syncTodos(tx, id, n)
+}
+func learnCorrection(tx *sqlite.Tx, word, heard string, count int) (bool, error) {
+	rows, err := TxQ(tx, "SELECT * FROM vocab")
+	if err != nil {
+		return false, err
+	}
+	v := VocabEntry{Word: word}
+	for _, r := range rows {
+		if vocabKey(r.S("word")) == vocabKey(word) {
+			v = entryOf(r)
+			break
+		}
+	}
+	forms := withHeard(v.Heard, []string{heard}, v.Word)
+	raw, _ := json.Marshal(forms)
+	_, err = tx.Execute(`INSERT INTO vocab(word,heard,source,fixes,used_at,updated_at) VALUES(?,?,'learned',?,?,?) ON CONFLICT(word) DO UPDATE SET heard=excluded.heard,fixes=vocab.fixes+excluded.fixes,used_at=excluded.used_at,updated_at=excluded.updated_at`, v.Word, string(raw), count, NowISO(), NowISO())
+	return len(forms) > len(v.Heard), err
+}
+
+// Undo compares each value with the result of this specific correction.
+// Later edits in the same second are protected too.
 func Undo(id string, correctionID int64) (int, error) {
-	row, err := DB.Q1("SELECT * FROM corrections WHERE id=? AND rec_id=? AND undone=0", correctionID, id)
+	const query = "SELECT * FROM corrections WHERE id=? AND rec_id=? AND undone=0"
+	row, err := DB.Q1(query, correctionID, id)
 	if err != nil {
 		return 0, err
 	}
@@ -229,37 +308,97 @@ func Undo(id string, correctionID int64) (int, error) {
 		}
 		return undoEdit(rec, correctionID, row.S("changes"), row.S("created_at"))
 	}
-	var c correction
-	if err := json.Unmarshal([]byte(row.S("changes")), &c); err != nil {
+	restored := 0
+	err = DB.Tx(func(tx *sqlite.Tx) error {
+		rows, err := TxQ(tx, query, correctionID, id)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return errStale
+		}
+		r := rows[0]
+		rec, err := recordingTx(tx, id)
+		if err != nil {
+			return err
+		}
+		var c correction
+		if err = json.Unmarshal([]byte(r.S("changes")), &c); err != nil {
+			return err
+		}
+		heard, word := r.S("heard"), r.S("word")
+		for _, ch := range c.Lines {
+			idx := int(ch[0].(float64))
+			old, _ := ch[1].(string)
+			cur, e := TxQ(tx, "SELECT text FROM lines WHERE rec_id=? AND idx=?", id, idx)
+			if e != nil {
+				return e
+			}
+			if len(cur) == 0 || cur[0].S("text") != strings.ReplaceAll(old, heard, word) {
+				continue
+			}
+			if e = setLineText(tx, id, idx, old); e != nil {
+				return e
+			}
+			restored++
+		}
+		if c.Notes != nil {
+			if c.After == nil {
+				c.After = correctedNotes(c.Notes, heard, word)
+			}
+			f := F{}
+			if title := strings.ReplaceAll(c.Title, heard, word); title != c.Title && title == rec.Title && rec.TitleLocked == c.Locked {
+				f["title"] = c.Title
+			}
+			if rec.NotesAt <= r.S("created_at") && reflect.DeepEqual(c.After, rec.Notes) && !reflect.DeepEqual(c.After, c.Notes) {
+				if err = writeCorrectionNotes(tx, id, notesFields(f, c.Notes), c.Notes); err != nil {
+					return err
+				}
+			} else if err = updateRec(tx, id, f); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Execute("UPDATE corrections SET undone=1 WHERE id=?", correctionID); err != nil {
+			return err
+		}
+		if c.Learned || r.S("source") == "" {
+			if h, w, ok := learnForms(heard, word); ok {
+				heard, word = h, w
+			}
+			entries, e := TxQ(tx, "SELECT * FROM vocab")
+			if e != nil {
+				return e
+			}
+			for _, item := range entries {
+				if vocabKey(item.S("word")) != vocabKey(word) {
+					continue
+				}
+				v := entryOf(item)
+				word = v.Word
+				kept := []string{}
+				for _, h := range v.Heard {
+					if vocabKey(h) != vocabKey(heard) {
+						kept = append(kept, h)
+					}
+				}
+				raw, _ := json.Marshal(kept)
+				if _, e = tx.Execute("UPDATE vocab SET heard=?,updated_at=? WHERE word=?", string(raw), NowISO(), word); e != nil {
+					return e
+				}
+				break
+			}
+		}
+		if r.S("source") != "user" {
+			_, err = tx.Execute("UPDATE vocab SET fixes=MAX(0,fixes-?) WHERE word=?", restored, word)
+		}
+		return err
+	})
+	if err != nil {
 		return 0, err
 	}
-	for _, ch := range c.Lines {
-		idx, _ := ch[0].(float64)
-		text, _ := ch[1].(string)
-		if err := SetLineText(id, int(idx), text); err != nil {
-			return 0, err
-		}
-	}
-	// Notes written after the fix stay, and so does the title they gave: a fix
-	// the word list makes in a new transcript comes before there are any.
-	if rec := GetRec(id); c.Notes != nil && rec != nil && rec.NotesAt <= row.S("created_at") {
-		f := F{"notes": c.Notes, "summary": c.Notes.Summary}
-		if c.Title != "" {
-			f["title"] = c.Title
-		}
-		if err := UpdateRec(id, f); err != nil {
-			return 0, err
-		}
-	}
-	_, _ = DB.X("UPDATE corrections SET undone=1 WHERE id=?", correctionID)
-	// A fix the user kept in the word list is unlearned with it; fixes the
-	// word list made only count down.
-	if row.S("source") == "learned" || row.S("source") == "" {
-		_ = ForgetHeard(row.S("word"), row.S("heard"))
-	}
-	_, _ = DB.X("UPDATE vocab SET fixes=MAX(0, fixes-?) WHERE word=?", len(c.Lines), row.S("word"))
-	Refresh(id)
-	return len(c.Lines), nil
+	_, _ = WriteFolder(id)
+	changed(id)
+	return restored, nil
 }
 
 // RenamePerson renames someone across the whole library.

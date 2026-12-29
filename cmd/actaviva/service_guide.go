@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"log"
+	"path/filepath"
 
 	"github.com/egoist/mygo"
 
@@ -17,7 +18,8 @@ type GuideInfo struct {
 	// after it was asked for again.
 	Show bool `json:"show"`
 	// Sample is the sample recording, "" until it is made.
-	Sample string `json:"sample"`
+	Sample   string `json:"sample"`
+	HasAudio bool   `json:"has_audio"`
 }
 
 // GuideChanged is sent when the guide is asked for, and when its sample is there.
@@ -48,7 +50,8 @@ func makeSample() {
 }
 
 func guideInfo() GuideInfo {
-	return GuideInfo{Show: core.LoadSettings().Guide == "new", Sample: core.SampleID()}
+	id := core.SampleID()
+	return GuideInfo{Show: core.LoadSettings().Guide == "new", Sample: id, HasAudio: id != "" && fileExists(filepath.Join(core.RecDir(id), "audio.m4a"))}
 }
 
 // Guide says whether to show the first-run guide.

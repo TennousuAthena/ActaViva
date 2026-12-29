@@ -51,6 +51,18 @@ for module in media recorder speech; do
 done
 ```
 
+## Library recovery and desktop regression checks
+
+Use an isolated library for the following checks. Closing the last window on Windows or Linux quits the app and releases the queue. On macOS use **Quit**. Run `actaviva process` against the same library to resume unfinished jobs.
+
+- `actaviva history ID` prints the snapshots saved when a new transcript replaced the previous one. Each snapshot includes the old lines, notes and to-dos with their original evidence. Deleting the recording also deletes this history.
+- `actaviva restore-settings` restores `settings.json.bak` only when the current configuration is damaged. A private copy of the damaged file is kept. These files contain credentials. Keep them out of logs and source control.
+- Automatic Markdown export records a content digest. After a manual edit, ActaViva preserves the edited file, writes the new export separately and reports the conflict. Check both files before retrying from the recording page.
+- `actaviva import talk.mkv --track 2` selects the second audio stream for both playback and recognition on FFmpeg systems. Track numbers start at one. The desktop track menu can import another stream as a separate recording.
+- `actaviva search project --json --offset 60` skips 60 matching recordings. Use `--rec ID --line-offset 40` to continue within one recording. The MCP search tool accepts `offset` and `line_offset`.
+
+`go test ./cmd/actaviva -run TestConcurrentCLIImport -count=3` starts twelve independent processes per run and checks that one source produces one recording while every settings update survives. Run [the Linux close test](../scripts/linux-close.sh) in an isolated X11 session with Openbox and xdotool. On Windows, [the smoke test](../scripts/windows-smoke.ps1) uses the installed offline English recognizer and synthetic speech with a pause, then checks queue ownership before and after closing the desktop window.
+
 ## Packages and versions
 
 ```sh
@@ -59,7 +71,7 @@ bun run build -- -platform windows/amd64,windows/arm64
 bun run build -- -platform linux/amd64,linux/arm64
 ```
 
-Find packages in `build/`. Build macOS on a Mac. Omit `-skip-dmg` to create a disk image. Install NSIS to package Windows installers. The [HarmonyOS build](../harmony/README.md#build) uses the DevEco SDK separately. Keep signing credentials outside the checkout.
+Find packages in `build/`. To install the Linux archive for the current user, put the matching `install.sh` and `.tar.gz` from the same architecture directory together and run `sh install.sh`. Build macOS on a Mac. Omit `-skip-dmg` to create a disk image. Install NSIS to package Windows installers. The [HarmonyOS build](../harmony/README.md#build) uses the DevEco SDK separately. Keep signing credentials outside the checkout.
 
 ActaViva uses Pride Versioning. Run `bun run bump` once per new version to advance the last segment across platforms. Rebuilding the same version keeps the number. **Settings → About** displays the short Git revision. Click the version to copy the build identifier. An orange label marks development builds. Only a verified stable release built from its matching clean tag receives a release identifier. Update checks are manual and use GitHub Releases.
 

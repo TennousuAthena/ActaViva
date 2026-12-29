@@ -49,6 +49,7 @@ export default defineConfig({
     command: "actaviva",
     depends: {
       deb: ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "gstreamer1.0-libav", "gstreamer1.0-pulseaudio | gstreamer1.0-alsa | gstreamer1.0-pipewire"],
+      rpm: ["gstreamer1-plugins-base", "gstreamer1-plugins-good", "gstreamer1-plugin-libav"],
       arch: ["gst-plugins-base", "gst-plugins-good", "gst-libav"],
     },
   },

@@ -52,9 +52,9 @@ func saveTags(rec *Recording, tags []string) error {
 	if err := UpdateRec(rec.ID, F{"tags": tags}); err != nil {
 		return err
 	}
-	_, _ = WriteFolder(rec.ID)
+	_, err := WriteFolder(rec.ID)
 	changed(rec.ID)
-	return nil
+	return err
 }
 
 // SetTags gives a recording its tags.

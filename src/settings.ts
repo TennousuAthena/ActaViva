@@ -38,6 +38,7 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
     const f = { ...s, ...patch };
     try {
       const p = await Library.saveSettings({
+        changed: Object.keys(patch).map((k) => k === "aliases_text" ? "owner_aliases" : k),
         owner_name: f.owner_name, owner_aliases: f.aliases_text.split(lang === "en" ? /[,，、]/ : /[,，、\s]+/).map((x) => x.trim()).filter(Boolean), language: f.language,
         export_folder: f.export_folder, watch_folders: f.watch_folders,
       });

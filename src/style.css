@@ -228,7 +228,7 @@ select.input { appearance: none; padding-right: 40px; background-repeat: no-repe
 .modal { width: min(480px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; padding: 32px; border-radius: 32px; background: var(--bg); box-shadow: var(--float); }
 .modal.wide { width: min(720px, 100%); }
 .modal .ask { font: 500 16px/24px var(--font); }
-.modal .ask-detail { margin-top: 8px; color: var(--ink-2); font: 400 14px/20px var(--font); }
+.modal .ask-detail { white-space: pre-line; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; margin-top: 8px; color: var(--ink-2); font: 400 14px/20px var(--font); }
 .modal .acts .grow { flex: 1; }
 .gap-top { margin-top: 12px; }
 .modal h3 { margin-bottom: 24px; font: 600 18px/28px var(--font); }
@@ -459,9 +459,10 @@ mark.sound.cur { background: var(--accent-soft); }
 .play { display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 20px; background: var(--primary); color: #FFFFFF; flex: none; }
 .play:hover { background: var(--primary-hover); }
 .clock { min-width: 120px; color: var(--ink-2); font: 400 14px/20px var(--mono); font-variant-numeric: tabular-nums; }
-.seek { position: relative; flex: 1; height: 32px; }
+.player .player-more { display: none; }
+.seek { touch-action: none; position: relative; flex: 1; height: 32px; }
 /* A narrow window keeps room to seek; ⌥← and ⌥→ still skip. */
-@media (max-width: 860px) { .player .skip, .clock-all { display: none; } .clock { min-width: 48px; } }
+@media (max-width: 860px) { .player .skip, .clock-all { display: none; } .player .player-more { display: inline-flex; } .clock { min-width: 48px; } }
 /* Who speaks at the playhead, their mouth moving with the sound. */
 /* A fixed width, so the seek bar stays put as speakers change. */
 .now-who { display: inline-flex; align-items: center; gap: 8px; width: 128px; min-width: 0; flex: none; font: 500 14px/20px var(--font); color: var(--ink); }
