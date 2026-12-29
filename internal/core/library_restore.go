@@ -67,8 +67,12 @@ func ImportLibrary(ctx context.Context, src io.ReaderAt, size int64, progress Ar
 	raw, err := io.ReadAll(io.LimitReader(r, 128<<20+1))
 	r.Close()
 	var m libraryManifest
-	if err != nil || json.Unmarshal(raw, &m) != nil || m.Version != archiveVersion || m.Schema != schemaVersion || !m.Preferences.valid() || len(m.Files) != len(z.File)-1 || m.Files["settings.json"] == "" || m.Files["database.jsonl"] == "" {
+	if err != nil || json.Unmarshal(raw, &m) != nil || m.Version != archiveVersion || m.Schema != archiveSchema || !m.Preferences.valid() || len(m.Files) != len(z.File)-1 || m.Files["settings.json"] == "" || m.Files["database.jsonl"] == "" {
 		return empty, errArchive
+	}
+	omitted, err := m.omissions()
+	if err != nil {
+		return empty, err
 	}
 	stage, err := os.MkdirTemp(Home, ".restore-*")
 	if err != nil {
@@ -87,25 +91,38 @@ func ImportLibrary(ctx context.Context, src io.ReaderAt, size int64, progress Ar
 		}
 		used += f.UncompressedSize64
 		seen[name] = true
-		if err = t.extract(f, stage, m.Files[name]); err != nil {
+		if err = t.extract(f, stage, m.Files[name], omitted[name]); err != nil {
 			return empty, err
 		}
+	}
+	for name := range omitted {
+		delete(m.Files, name)
 	}
 	if err = validatePreferences(stage); err != nil {
 		return empty, err
 	}
-	if err = t.restore(stage, m.Files); err != nil {
+	if err = t.restore(stage, m.Files, omitted); err != nil {
 		return empty, err
 	}
 	return m.Preferences, nil
 }
 
-func (t *transfer) extract(f *zip.File, stage, expected string) error {
+func (t *transfer) extract(f *zip.File, stage, expected string, discard bool) error {
 	r, err := f.Open()
 	if err != nil {
 		return err
 	}
 	defer r.Close()
+	if discard {
+		h := sha256.New()
+		if err = t.copy(h, r); err != nil {
+			return err
+		}
+		if hex.EncodeToString(h.Sum(nil)) != expected {
+			return errArchive
+		}
+		return nil
+	}
 	p := filepath.Join(stage, filepath.FromSlash(f.Name))
 	if err = os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 		return err
@@ -138,33 +155,51 @@ func validatePreferences(stage string) error {
 	if err != nil {
 		return err
 	}
-	var s Settings
-	if !validSettings(raw) || json.Unmarshal(raw, &s) != nil {
+	// Decode known fields only. A future Settings struct may contain more
+	// fields or new defaults. Reject secrets and host capabilities, then
+	// write a sanitized document so unknown fields cannot become active.
+	s := defaults()
+	if !validSettings(raw) || json.Unmarshal(raw, &s) != nil || !allowedPreferences(s) {
 		return errArchive
 	}
 	safe, err := portableSettings(s)
-	if err != nil || !bytes.Equal(raw, safe) {
+	if err != nil {
 		return errArchive
+	}
+	if err = os.WriteFile(p, safe, 0600); err != nil {
+		return err
 	}
 	if err = restrictSettings(p); err != nil {
 		return err
 	}
-	if b, e := os.ReadFile(filepath.Join(stage, "live-voices.json")); e == nil {
-		var bank LiveVoices
-		if json.Unmarshal(b, &bank) != nil {
+	for _, name := range []string{"inputs", "live-voices.json"} {
+		b, e := os.ReadFile(filepath.Join(stage, name))
+		if errors.Is(e, fs.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		if !validAuxiliary(name, b) {
 			return errArchive
 		}
-	} else if !errors.Is(e, fs.ErrNotExist) {
-		return e
-	}
-	if b, e := os.ReadFile(filepath.Join(stage, "inputs")); e == nil {
-		if !slices.Contains([]string{"mic", "system", "both", "mic,live", "system,live", "both,live"}, string(b)) {
-			return errArchive
-		}
-	} else if !errors.Is(e, fs.ErrNotExist) {
-		return e
 	}
 	return nil
+}
+
+func allowedPreferences(s Settings) bool {
+	if len(s.Keys) != 0 || len(s.Server) != 0 || s.MediaToken != "" || s.AgentKey != "" || (s.AgentNet != "" && s.AgentNet != "off") || s.Export.Folder != "" || len(s.Watch.Folders) != 0 {
+		return false
+	}
+	if s.ASR.APIKey != "" || s.ASR.Consent != "" || s.ASR.BaseURL != portableURL(s.ASR.BaseURL) || s.LLM.APIKey != "" || s.LLM.UseOMLXKey || s.LLM.BaseURL != portableURL(s.LLM.BaseURL) {
+		return false
+	}
+	for _, v := range s.LLMs {
+		if v.APIKey != "" || v.Consent != "" || v.BaseURL != portableURL(v.BaseURL) {
+			return false
+		}
+	}
+	return true
 }
 
 func restoredSource(id, src, audio string) (string, error) {
@@ -239,7 +274,7 @@ func (a archiveInsert) insert(tx *sqlite.Tx, r Row) error {
 	return err
 }
 
-func (t *transfer) restoreRows(tx *sqlite.Tx, stage string, files map[string]string, added map[string]bool) error {
+func (t *transfer) restoreRows(tx *sqlite.Tx, stage string, files map[string]string, omitted, added map[string]bool) error {
 	db, err := os.Open(filepath.Join(stage, "database.jsonl"))
 	if err != nil {
 		return err
@@ -286,7 +321,19 @@ func (t *transfer) restoreRows(tx *sqlite.Tx, stage string, files map[string]str
 			}
 			src, a := r.S("source_path"), r.S("audio_file")
 			local, e := restoredSource(id, src, a)
-			if e != nil || r.S("source_key") != "" || src != "" && files[src] == "" || a != "" && files["recordings/"+id+"/"+a] == "" {
+			if e != nil {
+				return errArchive
+			}
+			if omitted[src] {
+				local = ""
+				src = ""
+				r["source_hash"] = ""
+			}
+			if omitted["recordings/"+id+"/"+a] {
+				a = ""
+				r["audio_file"], r["audio_hash"] = "", ""
+			}
+			if r.S("source_key") != "" || src != "" && files[src] == "" || a != "" && files["recordings/"+id+"/"+a] == "" {
 				return errArchive
 			}
 			r["source_path"] = local
@@ -326,11 +373,14 @@ func (t *transfer) restoreRows(tx *sqlite.Tx, stage string, files map[string]str
 				r["id"] = nil
 			}
 			if record.Table == "transcript_history" {
-				if err = historySource(r, true); err != nil {
+				if err = historySource(r, true, files); err != nil {
 					return err
 				}
 			}
 		case "people":
+			if omitted["avatars/"+photoOf(r.S("avatar"))] {
+				r["avatar"] = ""
+			}
 			if p := photoOf(r.S("avatar")); p != "" && (!archiveComponent(p) || files["avatars/"+p] == "") {
 				return errArchive
 			}
@@ -359,7 +409,7 @@ func (t *transfer) restoreRows(tx *sqlite.Tx, stage string, files map[string]str
 	return scan.Err()
 }
 
-func (t *transfer) restore(stage string, files map[string]string) error {
+func (t *transfer) restore(stage string, files map[string]string, omitted map[string]bool) error {
 	lock, err := libraryLock("settings")
 	if err != nil {
 		return err
@@ -373,7 +423,7 @@ func (t *transfer) restore(stage string, files map[string]string) error {
 	var installed []string
 	err = DB.Tx(func(tx *sqlite.Tx) error {
 		added := map[string]bool{}
-		if e := t.restoreRows(tx, stage, files, added); e != nil {
+		if e := t.restoreRows(tx, stage, files, omitted, added); e != nil {
 			return e
 		}
 		for name := range files {

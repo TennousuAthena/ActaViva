@@ -910,7 +910,7 @@
     },
     {
       "name": "library_export_failed",
-      "value": "匯出失敗，請檢查可用空間和檔案權限。"
+      "value": "暫時無法匯出，請稍後再試。"
     },
     {
       "name": "library_export_exists",
@@ -923,6 +923,70 @@
     {
       "name": "library_export_pending",
       "value": "請先在錄音庫中復原未儲存的錄音。"
+    },
+    {
+      "name": "library_export_space",
+      "value": "儲存空間不足，請選擇其他位置。"
+    },
+    {
+      "name": "library_export_changed",
+      "value": "匯出期間檔案已變更，請重新匯出。"
+    },
+    {
+      "name": "library_export_database",
+      "value": "無法讀取錄音庫資料庫，已停止匯出。"
+    },
+    {
+      "name": "library_export_write",
+      "value": "無法寫入匯出檔案，請選擇其他位置。"
+    },
+    {
+      "name": "library_export_audio",
+      "value": "已匯出 · %1$s 筆錄音缺少音訊"
+    },
+    {
+      "name": "library_export_partial",
+      "value": "已匯出 · 已略過 %1$s 個項目"
+    },
+    {
+      "name": "library_export_library",
+      "value": "錄音庫"
+    },
+    {
+      "name": "library_export_more",
+      "value": "顯示更多"
+    },
+    {
+      "name": "library_skip_audio",
+      "value": "音訊"
+    },
+    {
+      "name": "library_skip_history",
+      "value": "修改記錄"
+    },
+    {
+      "name": "library_skip_avatar",
+      "value": "頭像"
+    },
+    {
+      "name": "library_skip_attachment",
+      "value": "附件"
+    },
+    {
+      "name": "library_skip_missing",
+      "value": "檔案遺失"
+    },
+    {
+      "name": "library_skip_link",
+      "value": "符號連結"
+    },
+    {
+      "name": "library_skip_unreadable",
+      "value": "無法讀取"
+    },
+    {
+      "name": "library_skip_invalid",
+      "value": "格式無效"
     }
   ]
 }

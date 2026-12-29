@@ -21,6 +21,10 @@ Stop recording and recover any unfinished recordings. Choose **Settings → Gene
 
 The file includes audio, transcripts, notes, tasks and completion status, insights, folders, tags, categories, vocabulary, edit history, avatars, voiceprint features and portable settings. **It is unencrypted.** Keep it private. API keys, the Agent key and model sharing approvals are excluded. You will need to enter keys and review recipients again.
 
+Review the result before relying on the file. The export lists skipped items, including recording titles and dates where available. Missing, unreadable, invalid or linked attachments and unreadable history entries are skipped. The database transcript, notes and tasks stay with the recording. A recording without audio will be restored without playback. Recover missing files if possible and export again. Invalid input preferences or voice data can be skipped. If the settings file cannot be read, safe defaults are exported and the omission is reported.
+
+A database read error, a change detected while copying a file, a destination write failure, insufficient space or cancellation stops the export. Address the reported problem and start another export. Discard interrupted files, even if they look complete.
+
 ## Settings and privacy
 
 - **General** follows the system language and appearance by default. Set your name and aliases here.

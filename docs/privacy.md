@@ -22,6 +22,8 @@ Connected agents can read or modify content within their permissions. Their mode
 
 On HarmonyOS PC, **Export library** saves an unencrypted file at the location you choose. It includes recordings, transcripts, notes, tasks, insights, edit history, avatars, voiceprint features and portable settings. Service API keys and the Agent key are excluded. Anyone with access to the file can read its contents. Store it privately. A sync service may upload it if you choose a synced folder.
 
+The export also records skipped items, including affected recording titles, dates, relative filenames and the reasons for omission. If a read fails partway through a file, the export may contain a fragment that will be ignored on restore. Protect these files as carefully as the original library.
+
 You can check GitHub for stable releases manually. Automatic checks are off by default. If you enable them during setup or in Settings → About, ActaViva checks when you enable the feature, at startup and daily while running. You can turn it off in About. GitHub sees your network address and may see the platform and architecture when ActaViva requests update metadata. ActaViva compares versions locally and downloads the update only when you request it. These requests contain no recordings, transcripts, notes, voiceprints or credentials. External websites have their own privacy policies.
 
 ## Managing your data

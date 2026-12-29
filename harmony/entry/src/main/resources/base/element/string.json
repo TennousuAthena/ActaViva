@@ -910,7 +910,7 @@
     },
     {
       "name": "library_export_failed",
-      "value": "导出失败，请检查可用空间和文件权限。"
+      "value": "暂时无法导出，请稍后重试。"
     },
     {
       "name": "library_export_exists",
@@ -923,6 +923,70 @@
     {
       "name": "library_export_pending",
       "value": "请先在录音库中恢复未保存的录音。"
+    },
+    {
+      "name": "library_export_space",
+      "value": "存储空间不足，请选择其他位置。"
+    },
+    {
+      "name": "library_export_changed",
+      "value": "导出期间文件已更改，请重新导出。"
+    },
+    {
+      "name": "library_export_database",
+      "value": "无法读取录音库数据库，导出已停止。"
+    },
+    {
+      "name": "library_export_write",
+      "value": "无法写入导出文件，请选择其他位置。"
+    },
+    {
+      "name": "library_export_audio",
+      "value": "已导出 · %1$s 条录音缺少音频"
+    },
+    {
+      "name": "library_export_partial",
+      "value": "已导出 · 已跳过 %1$s 项"
+    },
+    {
+      "name": "library_export_library",
+      "value": "录音库"
+    },
+    {
+      "name": "library_export_more",
+      "value": "显示更多"
+    },
+    {
+      "name": "library_skip_audio",
+      "value": "音频"
+    },
+    {
+      "name": "library_skip_history",
+      "value": "修改历史"
+    },
+    {
+      "name": "library_skip_avatar",
+      "value": "头像"
+    },
+    {
+      "name": "library_skip_attachment",
+      "value": "附件"
+    },
+    {
+      "name": "library_skip_missing",
+      "value": "文件缺失"
+    },
+    {
+      "name": "library_skip_link",
+      "value": "符号链接"
+    },
+    {
+      "name": "library_skip_unreadable",
+      "value": "无法读取"
+    },
+    {
+      "name": "library_skip_invalid",
+      "value": "格式无效"
     }
   ]
 }

@@ -48,7 +48,7 @@ func savedRows(t *testing.T) map[string][]Row {
 			for _, field := range []string{"source_path", "source_key", "snapshot"} {
 				if _, ok := r[field]; ok {
 					if field == "snapshot" {
-						checkArchive(t, historySource(r, false))
+						checkArchive(t, historySource(r, false, nil))
 					} else {
 						r[field] = filepath.Base(r.S(field))
 					}
@@ -256,7 +256,7 @@ func TestLibraryArchiveCancellation(t *testing.T) {
 	library(t)
 	id := NewID()
 	name := "recordings/" + id + "/audio.wav"
-	fixtureFile(t, name, make([]byte, 2<<20))
+	fixtureFile(t, name, wavBytes(make([]byte, 2<<20), 16000, 0, 0))
 	_, err := InsertRec(F{"id": id, "title": "original", "audio_file": "audio.wav"})
 	checkArchive(t, err)
 	limited := stopWriter(600000)
@@ -357,7 +357,7 @@ func TestLibraryArchiveHostLinks(t *testing.T) {
 	library(t)
 	id := NewID()
 	name := "recordings/" + id + "/audio.wav"
-	fixtureFile(t, name, []byte("test"))
+	fixtureFile(t, name, wavBytes(make([]byte, 320), 16000, 0, 0))
 	_, err := InsertRec(F{"id": id, "title": "link", "audio_file": "audio.wav"})
 	checkArchive(t, err)
 	data := exportFixture(t)
@@ -370,7 +370,9 @@ func TestLibraryArchiveHostLinks(t *testing.T) {
 	if restoreFixture(t, data) == nil || GetRec(id) != nil || isFile(filepath.Join(outside, "audio.wav")) {
 		t.Fatal("followed destination link")
 	}
-	if ExportLibrary(t.Context(), io.Discard, LibraryPreferences{}, nil) == nil {
-		t.Fatal("followed source link")
+	skipped, e := ExportLibraryReport(t.Context(), io.Discard, LibraryPreferences{}, nil)
+	checkArchive(t, e)
+	if len(skipped) != 1 || skipped[0].Reason != "link" {
+		t.Fatal("unreported source link", skipped)
 	}
 }

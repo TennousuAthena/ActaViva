@@ -20,12 +20,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"actaviva/internal/i18n"
 	"actaviva/internal/sqlite"
 )
 
 const archiveVersion = 1
+const archiveSchema = 6 // The format shipped with 0.9.0, independent of the live DB.
 
 var archiveTables = []string{"recordings", "lines", "todos", "insights", "corrections", "transcript_history", "folders", "vocab", "people", "voices", "voice_samples"}
 
@@ -45,6 +47,7 @@ type libraryManifest struct {
 	Schema      int                `json:"schema"`
 	Preferences LibraryPreferences `json:"preferences"`
 	Files       map[string]string  `json:"sha256"`
+	Skipped     []LibrarySkip      `json:"skipped,omitempty"`
 }
 type archiveRow struct {
 	Table  string `json:"table"`
@@ -189,7 +192,7 @@ func portableSettings(s Settings) ([]byte, error) {
 }
 
 func archiveComponent(s string) bool {
-	return s != "" && len(s) <= 255 && !strings.HasPrefix(s, ".") && !strings.ContainsAny(s, "/\\:\x00") && !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, " ") && filepath.IsLocal(s)
+	return s != "" && utf8.ValidString(s) && !strings.ContainsAny(s, `<>"|?*`) && len(s) <= 255 && !strings.HasPrefix(s, ".") && !strings.ContainsAny(s, "/\\:\x00") && !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, " ") && filepath.IsLocal(s)
 }
 func archivePath(name string) bool {
 	if !fs.ValidPath(name) || len(name) > 1024 {
@@ -243,7 +246,7 @@ func relativeRecording(id, src, audio string) (string, error) {
 }
 
 // Historical snapshots contain a copy of the old source path.
-func historySource(row Row, restore bool) error {
+func historySource(row Row, restore bool, payload map[string]string) error {
 	var snapshot map[string]json.RawMessage
 	if e := json.Unmarshal([]byte(row.S("snapshot")), &snapshot); e != nil {
 		return e
@@ -252,12 +255,23 @@ func historySource(row Row, restore bool) error {
 	if e := json.Unmarshal(snapshot["recording"], &rec); e != nil {
 		return e
 	}
-	if rec.ID != row.S("rec_id") {
+	var lines []Line
+	var tasks []Row
+	if rec.ID != row.S("rec_id") || json.Unmarshal(snapshot["lines"], &lines) != nil || json.Unmarshal(snapshot["todos"], &tasks) != nil {
 		return os.ErrInvalid
 	}
 	var err error
 	if restore {
-		rec.SourcePath, err = restoredSource(rec.ID, rec.SourcePath, rec.AudioFile)
+		src := rec.SourcePath
+		rec.SourcePath, err = restoredSource(rec.ID, src, rec.AudioFile)
+		if payload != nil {
+			if payload[src] == "" {
+				rec.SourcePath = ""
+			}
+			if payload["recordings/"+rec.ID+"/"+rec.AudioFile] == "" {
+				rec.AudioFile = ""
+			}
+		}
 	} else {
 		rec.SourcePath, err = relativeRecording(rec.ID, rec.SourcePath, rec.AudioFile)
 	}
@@ -273,16 +287,35 @@ func historySource(row Row, restore bool) error {
 	return err
 }
 
-func (t *transfer) snapshot(w io.Writer, required map[string]bool, ids map[string]bool) error {
-	enc := json.NewEncoder(w)
+func (t *transfer) snapshot(w io.Writer, x *archiveInventory) error {
+	if DB == nil || schemaVersion != archiveSchema {
+		return ErrArchiveDatabase
+	}
 	return DB.Tx(func(tx *sqlite.Tx) error {
+		// Gaps would change the meaning of evidence and undo history. Reject
+		// inconsistent database rows rather than producing an unrestorable file.
+		bad, e := TxQ(tx, "SELECT rec_id FROM lines GROUP BY rec_id HAVING min(idx)<>0 OR max(idx)<>count(*)-1 OR min(typeof(idx)='integer')=0 LIMIT 1")
+		if e != nil {
+			return e
+		}
+		if len(bad) != 0 {
+			return ErrArchiveDatabase
+		}
 		for _, table := range archiveTables {
 			var last int64
+			first := true
 			for {
 				if err := t.tick(0); err != nil {
 					return err
 				}
-				rows, err := TxQ(tx, "SELECT rowid AS cursor,* FROM "+table+" WHERE rowid>? ORDER BY rowid LIMIT 128", last)
+				q := "SELECT rowid AS cursor,* FROM " + table
+				var args []any
+				if !first {
+					q += " WHERE rowid>?"
+					args = []any{last}
+				}
+				first = false
+				rows, err := TxQ(tx, q+" ORDER BY rowid LIMIT 128", args...)
 				if err != nil {
 					return err
 				}
@@ -292,36 +325,48 @@ func (t *transfer) snapshot(w io.Writer, required map[string]bool, ids map[strin
 				for _, r := range rows {
 					last = r.I("cursor")
 					delete(r, "cursor")
+					id, ref := r.S("id"), r.S("rec_id")
 					switch table {
 					case "recordings":
-						id, a := r.S("id"), r.S("audio_file")
-						src, err := relativeRecording(id, r.S("source_path"), a)
-						if err != nil {
+						if err = x.recording(r); err != nil {
 							return err
 						}
-						ids[id] = true
-						r["source_path"] = src
-						r["source_key"] = ""
-						if a != "" {
-							required["recordings/"+id+"/"+a] = true
+					case "lines", "todos", "insights", "corrections", "transcript_history":
+						if _, ok := x.recordings[ref]; !ok && !(table == "insights" && ref == "") {
+							x.skip("", "", table, "orphan", r.I("id"))
+							continue
 						}
-						if src != "" {
-							required[src] = true
-						}
-					case "transcript_history":
-						if err = historySource(r, false); err != nil {
-							return err
+						if table == "transcript_history" && historySource(r, false, nil) != nil {
+							x.skip(ref, "", "history", "invalid", r.I("id"))
+							continue
 						}
 					case "people":
 						if photo := photoOf(r.S("avatar")); photo != "" {
-							required["avatars/"+photo] = true
+							if archivePath("avatars/" + photo) {
+								x.required["avatars/"+photo] = true
+							} else {
+								r["avatar"] = ""
+								x.skip("", "", "avatar", "invalid", 0)
+							}
 						}
-					case "voice_samples":
+						if v := r.S("voiceprint"); v != "" && !archiveComponent(v) {
+							r["voiceprint"] = ""
+							x.skip("", "", "voice", "invalid", 0)
+						}
+					case "voices", "voice_samples":
+						if !archiveComponent(id) || table == "voice_samples" && !archiveComponent(r.S("voice")) {
+							x.skip("", "", "voice", "invalid", 0)
+							continue
+						}
 						if src := r.S("source"); src != "" {
 							r["source"] = filepath.Base(src)
 						}
 					}
-					if err = enc.Encode(archiveRow{table, r}); err != nil {
+					b, err := json.Marshal(archiveRow{table, r})
+					if err != nil || len(b) >= 256<<20 {
+						return ErrArchiveDatabase
+					}
+					if _, err = w.Write(append(b, '\n')); err != nil {
 						return err
 					}
 				}
@@ -357,7 +402,7 @@ func (t *transfer) copyEntry(w io.Writer, f *os.File, item archiveFile) error {
 				return os.ErrInvalid
 			}
 			dec := json.NewDecoder(r)
-			if dec.Decode(&doc) != nil || dec.Decode(new(any)) != io.EOF {
+			if dec.Decode(&doc) != nil || dec.Decode(new(any)) != io.EOF || doc.Segments == nil {
 				return os.ErrInvalid
 			}
 			doc.SourceFile, doc.SourceName = "", ""
@@ -390,16 +435,13 @@ func (t *transfer) copyEntry(w io.Writer, f *os.File, item archiveFile) error {
 	return t.copy(w, r)
 }
 
-func (t *transfer) inventory(ids, required map[string]bool) ([]archiveFile, error) {
+func (t *transfer) inventory(x *archiveInventory) ([]archiveFile, error) {
 	var files []archiveFile
 	for _, dir := range []string{"recordings", "avatars", "voices", "voiceprints", "live-voices.json", "inputs"} {
 		base := filepath.Join(Home, dir)
 		err := filepath.WalkDir(base, func(p string, d fs.DirEntry, e error) error {
-			if e != nil {
-				if p == base && errors.Is(e, fs.ErrNotExist) {
-					return nil
-				}
-				return e
+			if e != nil && p == base && errors.Is(e, fs.ErrNotExist) {
+				return nil
 			}
 			if err := t.tick(0); err != nil {
 				return err
@@ -409,26 +451,36 @@ func (t *transfer) inventory(ids, required map[string]bool) ([]archiveFile, erro
 				return err
 			}
 			name = filepath.ToSlash(name)
+			if e != nil {
+				x.skipFile(name, "unreadable")
+				return nil
+			}
 			if d.Type()&fs.ModeSymlink != 0 {
-				return os.ErrInvalid
+				x.skipFile(name, "link")
+				return nil
 			}
 			if d.IsDir() {
-				if dir == "recordings" && p != base && ((filepath.Dir(p) == base && !ids[d.Name()]) || (filepath.Dir(p) != base && d.Name() != "asr")) {
+				if p != base && dir == "recordings" && filepath.Dir(p) == base {
+					if _, ok := x.recordings[d.Name()]; !ok {
+						return fs.SkipDir
+					}
+				}
+				if x.required[name] || dir == "live-voices.json" || dir == "inputs" || (dir == "recordings" && p != base && filepath.Dir(p) != base && d.Name() != "asr") {
+					x.skipFile(name, "invalid")
 					return fs.SkipDir
 				}
 				return nil
 			}
 			if !archivePath(name) {
+				x.skipFile(name, "invalid")
 				return nil
 			}
 			info, e := d.Info()
-			if e != nil {
-				return e
+			if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0444 == 0 {
+				x.skipFile(name, "unreadable")
+				return nil
 			}
-			if !info.Mode().IsRegular() {
-				return os.ErrInvalid
-			}
-			delete(required, name)
+			delete(x.required, name)
 			t.total += info.Size()
 			files = append(files, archiveFile{name, info})
 			return nil
@@ -437,15 +489,28 @@ func (t *transfer) inventory(ids, required map[string]bool) ([]archiveFile, erro
 			return nil, err
 		}
 	}
-	if len(required) > 0 {
-		return nil, os.ErrNotExist
+	for name := range x.required {
+		x.skipFile(name, "missing")
 	}
 	return files, nil
 }
 
-// ExportLibrary streams directly to the destination. The DB transaction ends
-// before copying any media. Changed or missing files invalidate the export.
+// ExportLibrary streams to the destination. Call ExportLibraryReport to
+// display the same omissions that are written into the manifest.
 func ExportLibrary(ctx context.Context, dst io.Writer, prefs LibraryPreferences, progress ArchiveProgress) error {
+	_, err := ExportLibraryReport(ctx, dst, prefs, progress)
+	return err
+}
+func ExportLibraryReport(ctx context.Context, dst io.Writer, prefs LibraryPreferences, progress ArchiveProgress) ([]LibrarySkip, error) {
+	x := archiveInventory{recordings: map[string]archiveRecording{}, required: map[string]bool{}, skipped: []LibrarySkip{}}
+	t := transfer{ctx: ctx, progress: progress}
+	if err := t.export(dst, prefs, &x); err != nil {
+		return nil, err
+	}
+	return x.skipped, nil
+}
+
+func (t *transfer) export(dst io.Writer, prefs LibraryPreferences, x *archiveInventory) error {
 	lock, err := transferLock()
 	if err != nil {
 		return err
@@ -457,47 +522,7 @@ func ExportLibrary(ctx context.Context, dst io.Writer, prefs LibraryPreferences,
 	if !prefs.valid() {
 		return os.ErrInvalid
 	}
-	t := transfer{ctx: ctx, progress: progress}
 	if err = t.tick(0); err != nil {
-		return err
-	}
-	if fi, err := os.Lstat(SettingsPath()); err == nil && !fi.Mode().IsRegular() {
-		return os.ErrInvalid
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	settings, err := readSettings()
-	if err != nil {
-		return err
-	}
-	raw, err := portableSettings(settings)
-	if err != nil {
-		return err
-	}
-	m := libraryManifest{archiveVersion, schemaVersion, prefs, map[string]string{}}
-	sum := sha256.New()
-	z := zip.NewWriter(io.MultiWriter(dst, sum))
-	add := func(name string, write func(io.Writer) error) error {
-		w, e := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
-		if e != nil {
-			return e
-		}
-		hash := sha256.New()
-		if e = write(io.MultiWriter(w, hash)); e != nil {
-			return e
-		}
-		m.Files[name] = hex.EncodeToString(hash.Sum(nil))
-		return nil
-	}
-	if err = add("settings.json", func(w io.Writer) error { _, e := w.Write(raw); return e }); err != nil {
-		return err
-	}
-	ids, required := map[string]bool{}, map[string]bool{}
-	if err = add("database.jsonl", func(w io.Writer) error { return t.snapshot(w, required, ids) }); err != nil {
-		return err
-	}
-	files, err := t.inventory(ids, required)
-	if err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(Home)
@@ -505,46 +530,121 @@ func ExportLibrary(ctx context.Context, dst io.Writer, prefs LibraryPreferences,
 		return err
 	}
 	defer root.Close()
+	raw, settingsFile, err := x.settings(root)
+	if err != nil {
+		return err
+	}
+	m := libraryManifest{Version: archiveVersion, Schema: archiveSchema, Preferences: prefs, Files: map[string]string{}}
+	sum := sha256.New()
+	z := zip.NewWriter(io.MultiWriter(dst, sum))
+	entry := func(name string, write func(io.Writer) error) (bool, error) {
+		hash := sha256.New()
+		w := &attachmentWriter{open: func() (io.Writer, error) {
+			output, e := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+			if e != nil {
+				return nil, e
+			}
+			return io.MultiWriter(output, hash), nil
+		}}
+		e := write(w)
+		if e == nil && w.writer == nil {
+			_, e = w.Write(nil)
+		}
+		if w.writer != nil {
+			m.Files[name] = hex.EncodeToString(hash.Sum(nil))
+		}
+		return w.writer != nil, e
+	}
+	if _, err = entry("settings.json", func(w io.Writer) error { _, e := w.Write(raw); return e }); err != nil {
+		return err
+	}
+	if _, err = entry("database.jsonl", func(w io.Writer) error { return t.snapshot(w, x) }); err != nil {
+		if errors.Is(err, ErrArchiveWrite) || t.ctx.Err() != nil {
+			return err
+		}
+		return errors.Join(ErrArchiveDatabase, err)
+	}
+	files, err := t.inventory(x)
+	if err != nil {
+		return err
+	}
 	for _, item := range files {
-		err = add(item.name, func(w io.Writer) error {
+		if err = t.ctx.Err(); err != nil {
+			return err
+		}
+		if !item.unchanged(root) {
+			return ErrArchiveChanged
+		}
+		start := t.done
+		started, e := entry(item.name, func(w io.Writer) error {
 			f, e := root.Open(filepath.FromSlash(item.name))
 			if e != nil {
 				return e
 			}
 			defer f.Close()
-			start := t.done
-			if e = t.copyEntry(w, f, item); e != nil {
-				return e
+			if info, e := f.Stat(); e != nil || !sameArchiveFile(item.info, info) {
+				return ErrArchiveChanged
 			}
-			info, e := f.Stat()
-			if e != nil {
-				return e
-			}
-			if t.done-start != item.info.Size() || !os.SameFile(item.info, info) || info.Size() != item.info.Size() || !info.ModTime().Equal(item.info.ModTime()) {
-				return os.ErrInvalid
-			}
-			return nil
+			return t.copyAttachment(w, f, item)
 		})
-		if err != nil {
+		if t.ctx.Err() != nil {
+			return t.ctx.Err()
+		}
+		if errors.Is(e, ErrArchiveWrite) || errors.Is(e, ErrArchiveChanged) {
+			return e
+		}
+		if !item.unchanged(root) || e == nil && t.done-start != item.info.Size() {
+			return ErrArchiveChanged
+		}
+		if e != nil {
+			reason := "unreadable"
+			if errors.Is(e, os.ErrInvalid) {
+				reason = "invalid"
+			}
+			x.skipFile(item.name, reason)
+			x.skipped[len(x.skipped)-1].Incomplete = started
+			if err = t.tick(item.info.Size() - (t.done - start)); err != nil {
+				return err
+			}
+		}
+	}
+	if settingsFile != nil {
+		files = append(files, *settingsFile)
+	}
+	for _, item := range files {
+		if err = t.ctx.Err(); err != nil {
 			return err
+		}
+		if !item.unchanged(root) {
+			return ErrArchiveChanged
 		}
 	}
 	if err = t.tick(0); err != nil {
 		return err
 	}
+	m.Skipped = x.skipped
+	b, err := json.Marshal(m)
+	if err != nil || len(b) > 128<<20 || len(m.Files) >= 1000000 {
+		return os.ErrInvalid
+	}
+	if _, err = m.omissions(); err != nil {
+		return err
+	}
 	w, err := z.CreateHeader(&zip.FileHeader{Name: "manifest.json", Method: zip.Store})
+	if err == nil {
+		_, err = w.Write(b)
+	}
+	if err == nil {
+		err = z.Close()
+	}
 	if err != nil {
+		return errors.Join(ErrArchiveWrite, err)
+	}
+	if err = t.ctx.Err(); err != nil {
 		return err
 	}
-	if err = json.NewEncoder(w).Encode(m); err != nil {
-		return err
+	if _, err = io.Copy(dst, bytes.NewReader(sum.Sum(nil))); err != nil {
+		return errors.Join(ErrArchiveWrite, err)
 	}
-	if err = z.Close(); err != nil {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	_, err = io.Copy(dst, bytes.NewReader(sum.Sum(nil)))
-	return err
+	return t.ctx.Err()
 }

@@ -910,7 +910,7 @@
     },
     {
       "name": "library_export_failed",
-      "value": "Export failed. Check available storage and file permissions."
+      "value": "Cannot export the library right now. Try again later."
     },
     {
       "name": "library_export_exists",
@@ -923,6 +923,70 @@
     {
       "name": "library_export_pending",
       "value": "Recover unsaved recordings in the library before exporting."
+    },
+    {
+      "name": "library_export_space",
+      "value": "Not enough space. Choose another location."
+    },
+    {
+      "name": "library_export_changed",
+      "value": "A file changed during export. Export the library again."
+    },
+    {
+      "name": "library_export_database",
+      "value": "Cannot read the library database. Export stopped."
+    },
+    {
+      "name": "library_export_write",
+      "value": "Cannot write the export file. Choose another location."
+    },
+    {
+      "name": "library_export_audio",
+      "value": "Exported · Recordings without audio: %1$s"
+    },
+    {
+      "name": "library_export_partial",
+      "value": "Exported · Items skipped: %1$s"
+    },
+    {
+      "name": "library_export_library",
+      "value": "Library"
+    },
+    {
+      "name": "library_export_more",
+      "value": "Show more"
+    },
+    {
+      "name": "library_skip_audio",
+      "value": "Audio"
+    },
+    {
+      "name": "library_skip_history",
+      "value": "Edit history"
+    },
+    {
+      "name": "library_skip_avatar",
+      "value": "Avatar"
+    },
+    {
+      "name": "library_skip_attachment",
+      "value": "Attachment"
+    },
+    {
+      "name": "library_skip_missing",
+      "value": "Missing"
+    },
+    {
+      "name": "library_skip_link",
+      "value": "Symbolic link"
+    },
+    {
+      "name": "library_skip_unreadable",
+      "value": "Unreadable"
+    },
+    {
+      "name": "library_skip_invalid",
+      "value": "Invalid format"
     }
   ]
 }
