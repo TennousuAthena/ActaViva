@@ -12,6 +12,8 @@
     "generate": "mygo generate",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
+    "build:site": "tsc -p website && vite build website",
+    "preview:site": "bun run build:site && vite preview website --host 127.0.0.1 --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
     "test:harmony": "go test -tags 'harmony sqlite_fts5 sqlite_omit_load_extension' ./cmd/harmony ./internal/core",
     "check": "go vet ./... && CGO_ENABLED=0 go test ./... && bun run test:harmony && bun run typecheck && bun run strings && bun test ./scripts",

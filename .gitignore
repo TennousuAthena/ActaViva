@@ -1,6 +1,8 @@
 # Dependencies and build output
 node_modules/
 /dist/
+/website/dist/
+/website/deploy/.cloudflare/
 /build/
 /.mygo/
 mygo_windows_*.syso

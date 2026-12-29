@@ -16,6 +16,12 @@ Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), w
 
 `modules/speech/swift/Sources/Speech/CamPlusPlus.swift` is copied, with the changes its header lists, from [speech-swift](https://github.com/soniqo/speech-swift) (`Sources/CosyVoiceTTS/CamPlusPlusSpeaker.swift` and `CamPlusPlusMelExtractor.swift`), licensed under the Apache License 2.0. The rest of `modules/speech/` calls that library as its command line does.
 
+## Product website
+
+The [HarmonyOS mark](website/harmonyos.svg) is from [Simple Icons](https://simpleicons.org/?q=harmonyos) by the Simple Icons Collaborators ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
+The [llama.cpp icon](website/brands/llamacpp.svg) is from [ggml-org/llama-brand](https://github.com/ggml-org/llama-brand/blob/master/logo/svg/icon/icon-light.svg) ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)). The [SGLang icon](website/brands/sglang.svg) adapts the [SGLang project's logo](https://github.com/sgl-project/sglang/blob/main/assets/logo_square.svg) ([Apache-2.0](licenses/Apache-2.0.txt)) for small monochrome displays, simplifying the strokes and removing the shadow. Other model service icons come from LobeHub, credited below.
+
 ## Bundled in the app
 
 | Component | License |

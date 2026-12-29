@@ -6,6 +6,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      stable:
+        description: Build official installers from the selected version tag
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -34,6 +39,7 @@ jobs:
       - run: go vet ./...
       - run: CGO_ENABLED=0 go test ./...
       - run: bun run typecheck
+      - run: bun run build:site
       - run: bun run strings
       - name: Test the HarmonyOS backend with SQLite FTS5
         run: bun run test:harmony
@@ -102,13 +108,15 @@ jobs:
       - name: Test recording and live audio mixing with synthetic samples
         if: runner.os == 'macOS'
         run: swift test --package-path modules/recorder/swift
-      - name: Identify a published stable release
-        if: github.event_name == 'release' && !github.event.release.prerelease
+      - name: Verify the stable release tag
+        if: (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && inputs.stable)
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
+          test "$GITHUB_REF_TYPE" = tag
           flags="$(bun scripts/version.ts release "$RELEASE_TAG")"
           echo "MYGO_LDFLAGS=$flags" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=${RELEASE_TAG#v}+${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
       - name: Build
         env:
           MYGO_NATIVE_CACHE: ${{ runner.temp }}/native-builds
@@ -124,7 +132,9 @@ jobs:
           dir="$(mktemp -d)"
           dpkg-deb -x build/linux-amd64/*.deb "$dir"
           export ACTAVIVA_HOME="$dir/library" ACTAVIVA_VOICEPRINTS="$dir/voices"
-          "$dir/usr/bin/actaviva" --version
+          version="$("$dir/usr/bin/actaviva" --version)"
+          echo "$version"
+          if [ -n "${RELEASE_VERSION:-}" ]; then test "$version" = "actaviva $RELEASE_VERSION"; fi
           "$dir/usr/bin/actaviva" list
           sudo apt-get update && sudo apt-get install -y rpm xvfb xdotool x11-utils openbox dbus-x11 libwebkitgtk-6.0-4
           for arch in amd64 arm64; do

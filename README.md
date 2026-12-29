@@ -1,6 +1,6 @@
 <p align="center"><img src="resources/icon.png" width="80" alt=""></p>
 <h1 align="center">ActaViva</h1>
-<p align="center">Record a meeting. Click a citation in your notes to replay the exact words.</p>
+<p align="center">Open-source, cross-platform audio notes. Transcribe on your device or bring your own API key.</p>
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> · <a href="https://actaviva.kiwi.moe">Website</a> · <a href="docs/models.md">Models</a> · <a href="docs/cli.md">CLI &amp; MCP</a> · <a href="docs/privacy.md">Privacy</a>
 </p>
@@ -12,23 +12,23 @@ ActaViva keeps your recordings, transcripts and notes on your device. Search acr
 ## Try it
 
 1. Open the sample meeting on your Mac or import audio, video or a [transcript](docs/cli.md#import-and-process). Click a timestamp to listen. Double-click a paragraph to edit it and press Return to split speakers.
-2. On Mac or HarmonyOS PC, enable **Live transcript** beside **Record**. Follow the speakers and the mind map side by side. Select a point to find the original words.
+2. On Mac or HarmonyOS, enable **Live transcript** beside **Record**. Follow the speakers and the mind map side by side. Select a point to find the original words.
 3. In **Settings → Models**, choose where to process your recordings. Live speech recognition runs locally. A cloud transcription service receives saved audio. An approved notes model can receive transcript text during a meeting on Mac. [See what each service receives](docs/models.md).
 
 ## Install
 
 [![Build](https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml)
 
-Sign in to GitHub and open a [successful build on main](https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess). Download the matching ZIP under **Artifacts** and extract it. These development builds lack a publisher signature.
+Download the stable release for your device from the [website](https://actaviva.kiwi.moe/), or choose a package on [GitHub Releases](https://github.com/TennousuAthena/ActaViva/releases/latest). Verify the download against the accompanying `SHA256SUMS.txt`. The macOS build is not notarized by Apple and the Windows installers are unsigned.
 
 | Package | Requirements | Recording and transcription |
 | --- | --- | --- |
-| ActaViva-macOS · DMG | Apple silicon, macOS 14.2+ | Record microphone and system audio. Built-in Qwen3-ASR and speaker recognition require macOS 15+. |
-| ActaViva-Windows · EXE | x64 or ARM64 | Import files. Offline dictation needs Windows PowerShell and a SAPI recognizer. |
-| ActaViva-Linux · DEB, RPM, tar.gz | x64 or ARM64, GTK 4.14+, WebKitGTK 6.0 | Import files. Offline English dictation uses PocketSphinx. |
-| [HarmonyOS PC](harmony/README.md) | ARM64 2-in-1, HarmonyOS 7 (API 26) | Record or import files. Offline Mandarin dictation. Build and sign separately. |
+| macOS · DMG | Apple silicon, macOS 14.2+ | Record microphone and system audio. Built-in Qwen3-ASR and speaker recognition require macOS 15+. |
+| Windows · EXE | x64 or ARM64 | Import files. Offline dictation needs Windows PowerShell and a SAPI recognizer. |
+| Linux · DEB, RPM, tar.gz | x64 or ARM64, GTK 4.14+, WebKitGTK 6.0 | Import files. Offline English dictation uses PocketSphinx. |
+| [HarmonyOS](harmony/README.md) | ARM64 2-in-1, HarmonyOS 7 (API 26) | Record or import files. Offline Mandarin dictation. Sign the unsigned HAP before installation. |
 
-Windows, Linux and HarmonyOS PC support is experimental. Media import requires FFmpeg on Windows and Linux. On macOS it is optional for formats the system cannot read. Transcript JSON works without FFmpeg.
+Windows, Linux and HarmonyOS support is experimental. Media import requires FFmpeg on Windows and Linux. On macOS it is optional for formats the system cannot read. Transcript JSON works without FFmpeg.
 
 On Ubuntu, use 24.04 LTS or later. The default 22.04 repositories lack the required libraries. In a directory with only the matching DEB, run `sudo apt install ./actaviva_*.deb` to install the AAC playback dependencies.
 

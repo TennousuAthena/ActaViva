@@ -1,0 +1,112 @@
+import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { detectTarget, github, latestStable, latestURL, preferredDownload, stableRelease } from '../website/release';
+
+const tag = 'v0.8.3';
+const filenames = [
+  'actaviva-0.8.3-arm64.dmg', 'actaviva-setup-0.8.3-amd64.exe', 'actaviva-setup-0.8.3-arm64.exe',
+  'actaviva_0.8.3_amd64.deb', 'actaviva_0.8.3_arm64.deb', 'actaviva-0.8.3-1.x86_64.rpm',
+  'actaviva-0.8.3-1.aarch64.rpm', 'actaviva-0.8.3-linux-amd64.tar.gz', 'actaviva-0.8.3-linux-arm64.tar.gz',
+  'ActaViva-0.8.3-unsigned.hap',
+];
+function asset(name: string) {
+  return { name, state: 'uploaded', size: 100, browser_download_url: github + '/releases/download/' + tag + '/' + name };
+}
+const data = { draft: false, prerelease: false, tag_name: tag, assets: filenames.map(asset) };
+const release = stableRelease(data)!;
+
+test('only a published, numeric release can supply downloads', () => {
+  expect(release.downloads).toHaveLength(10);
+  for (const change of [{ draft: true }, { prerelease: true }, { prerelease: undefined }, { draft: undefined },
+    { tag_name: 'v0.8.3-rc.1' }, { tag_name: 'v0.8.3-dev' }, { tag_name: 'nightly' }, { tag_name: 'v1.2.3/../bad' }]) {
+    expect(stableRelease({ ...data, ...change })).toBeNull();
+  }
+  expect(() => stableRelease({ ...data, assets: null })).toThrow();
+  expect(stableRelease({ ...data, tag_name: 'v1.12.30', assets: [{ ...asset('actaviva-1.12.30-arm64.dmg'),
+    browser_download_url: github + '/releases/download/v1.12.30/actaviva-1.12.30-arm64.dmg' }] })?.downloads).toHaveLength(1);
+});
+
+test('exclude CI, mismatched releases, unfinished uploads and unrelated files', () => {
+  const dmg = data.assets[0]!;
+  const invalid = [null, 'x', { ...dmg, state: 'starter' }, { ...dmg, size: 0 }, { ...dmg, size: '100' },
+    { ...dmg, browser_download_url: github + '/actions/runs/12/artifacts/13' },
+    { ...dmg, browser_download_url: dmg.browser_download_url.replace(tag, tag + '-rc.1') },
+    { ...dmg, browser_download_url: dmg.browser_download_url.replace('github.com', 'github.com.example.org') },
+    ...['../' + dmg.name, 'ActaViva-macOS.zip', 'actaviva-0.8.3-ci-arm64.dmg', 'actaviva-0.8.3-beta-arm64.dmg',
+      'actaviva-0.8.2-arm64.dmg', 'actaviva-setup-0.8.3-i386.exe', 'ActaViva-0.8.3-signed.hap', 'install.sh', 'SHA256SUMS.txt'].map(asset)];
+  expect(stableRelease({ ...data, assets: invalid })?.downloads).toEqual([]);
+});
+
+test('choose native architecture and distribution from browser data', async () => {
+  const cases = [
+    ['Macintosh; Intel Mac OS X 10_15_7', 0], ['Windows NT 10.0; Win64; x64', 1], ['Windows NT 10.0; ARM64', 2],
+    ['X11; Ubuntu; Linux x86_64', 3], ['Linux aarch64; Debian', 4], ['X11; Fedora; Linux x86_64', 5],
+    ['Linux aarch64; Red Hat', 6], ['X11; Linux x86_64', 7], ['Linux aarch64', 8], ['OpenHarmony; PC', 9],
+  ] as const;
+  for (const [userAgent, index] of cases) {
+    const target = await detectTarget({ userAgent });
+    expect(preferredDownload(release, target)?.url).toBe(data.assets[index]!.browser_download_url);
+  }
+  const hints = { userAgent: 'Windows NT 10.0; Win64; x64', userAgentData: {
+    getHighEntropyValues: async () => ({ architecture: 'arm', bitness: '64' }) } };
+  expect(preferredDownload(release, await detectTarget(hints))?.url).toBe(data.assets[2]!.browser_download_url);
+  const blocked = await detectTarget({ ...hints, userAgentData: { getHighEntropyValues: async () => { throw Error(); } } });
+  expect(preferredDownload(release, blocked)?.url).toBe(data.assets[1]!.browser_download_url);
+});
+
+test('mobile, unsupported and missing packages leave the choice to the visitor', async () => {
+  for (const browser of [{ userAgent: 'Macintosh; Intel Mac OS X', maxTouchPoints: 5 }, { userAgent: 'iPhone' },
+    { userAgent: 'Linux; Android 13' }, { userAgent: 'HarmonyOS Mobile' }, { userAgent: 'CrOS; Linux x86_64' },
+    { userAgent: 'Linux riscv64' }, { userAgent: 'Windows NT 10.0; Win32' }, { userAgent: 'unknown' },
+    { userAgent: 'Macintosh', userAgentData: { getHighEntropyValues: async () => ({ architecture: 'x86', bitness: '64' }) } }]) {
+    expect(preferredDownload(release, await detectTarget(browser))).toBeUndefined();
+  }
+  const windowsOnly = stableRelease({ ...data, assets: [data.assets[1]] })!;
+  expect(preferredDownload(windowsOnly, { platform: 'windows', arch: 'arm64' })).toBeUndefined();
+  expect(preferredDownload(windowsOnly, { platform: 'mac', arch: 'arm64' })).toBeUndefined();
+});
+
+test('prefer an official store listing only from the same stable release', () => {
+  for (const [platform, label, url] of [
+    ['mac', 'Mac App Store', 'https://apps.apple.com/app/id1234567890'],
+    ['windows', 'Microsoft Store', 'https://apps.microsoft.com/detail/9TEST'],
+    ['harmony', 'AppGallery', 'https://appgallery.huawei.com/app/C123456'],
+  ] as const) {
+    const body = '[' + label + '](' + url + ')';
+    expect(preferredDownload(stableRelease({ ...data, body })!, { platform })?.url).toBe(url);
+    for (const invalid of [body.replace('.com/', '.com.example.org/'), body.replace('https:', 'http:'), body.replace(')', '?next=other)')]) {
+      expect(preferredDownload(stableRelease({ ...data, body: invalid })!, { platform })).toBeUndefined();
+    }
+    expect(stableRelease({ ...data, body, prerelease: true })).toBeNull();
+  }
+});
+
+test('a missing latest release, an API limit and an offline browser never trigger a second endpoint', async () => {
+  const original = globalThis.fetch;
+  const calls: unknown[] = [];
+  try {
+    for (const status of [404, 403, 0, 200]) {
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        calls.push([url, init.credentials]);
+        if (!status) throw new TypeError('offline');
+        return Response.json(data, { status });
+      }) as typeof fetch;
+      if (status === 404) expect(await latestStable()).toBeNull();
+      else if (status === 200) expect(await latestStable()).toEqual(release);
+      else await expect(latestStable()).rejects.toThrow();
+    }
+  } finally { globalThis.fetch = original; }
+  expect(latestURL).toBe('https://api.github.com/repos/TennousuAthena/ActaViva/releases/latest');
+  expect(calls).toEqual(Array(4).fill([latestURL, 'omit']));
+});
+
+test('the static site advertises the repository card before JavaScript starts', () => {
+  const html = readFileSync(new URL('../website/index.html', import.meta.url), 'utf8');
+  const png = readFileSync(new URL('../website/public/og.png', import.meta.url));
+  const image = html.match(/property="og:image" content="([^"]+)"/)?.[1];
+  expect(image).toStartWith('https://repository-images.githubusercontent.com/');
+  expect(html).toContain('name="twitter:image" content="' + image + '"');
+  expect(html).toContain('name="twitter:card" content="summary_large_image"');
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 640]);
+  expect(png.length).toBeLessThan(1_000_000);
+});

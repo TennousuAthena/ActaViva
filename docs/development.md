@@ -19,12 +19,25 @@ The checks run Go vet, desktop tests, the HarmonyOS backend tests, TypeScript, t
 | --- | --- |
 | [cmd/actaviva](../cmd/actaviva/) | MyGo desktop app, CLI, MCP server and the Go service exposed to the web view |
 | [src](../src/) | Preact interface, live meeting, recording editor and settings |
+| [website](../website/) | Public product site with sample meeting screenshots |
 | [internal/core](../internal/core/) | Recording library, queue, speech processing, model routing, live maps, citations and search |
 | [internal/sqlite](../internal/sqlite/) | SQLite drivers for desktop and HarmonyOS |
 | [internal/i18n](../internal/i18n/) | Shared Go and desktop messages in three languages |
 | [modules](../modules/) | Swift modules for macOS recording, media conversion and speech recognition |
 | [harmony](../harmony/README.md) and [cmd/harmony](../cmd/harmony/) | ArkUI interface and Go backend communicating through a private socket pair |
 | [scripts](../scripts/) | Versioning, translations, notices and repository checks |
+
+## Product website
+
+Run `bun run preview:site` from the repository root to build the site and start the preview at [127.0.0.1:4173](http://127.0.0.1:4173/). Rebuild after edits with `bun run build:site`. The preview serves only `website/dist/`. The desktop app uses a separate build in `dist/`.
+
+Deploy the static site with Cloudflare CLI 1.x from the account that manages `kiwi.moe`. Run `bun run build:site` at the root, then `cd website/deploy` and `cf deploy ../dist --dry-run`. Check that only public site files are included. Run `cf deploy ../dist` to publish to [actaviva.kiwi.moe](https://actaviva.kiwi.moe/). The Worker name and custom domain are in [cloudflare.config.ts](../website/deploy/cloudflare.config.ts).
+
+The download button reads the public GitHub Releases API at `/releases/latest`. Only a published stable release with a numeric `vX.Y.Z` tag can supply links. Upload individual installers under the filenames produced by the packagers, including `ActaViva-X.Y.Z-unsigned.hap` for HarmonyOS. Check [the package list](../website/release.ts) and run `bun test scripts/website.test.ts` when the naming scheme changes. Keep rehearsals marked as pre-releases. The site has no path to Actions artifacts.
+
+For a published store listing, include its official HTTPS link on its own line in the stable release notes. Use the Markdown link label `Mac App Store`, `Microsoft Store` or `AppGallery` and the product's permanent URL without tracking parameters. The matching store takes precedence over a package. Other installers remain available in the platform picker.
+
+[The social preview](../website/public/og.png) is shared with GitHub. When replacing it, upload the same PNG in the repository's social preview settings and update the two image URLs in [the static page](../website/index.html) to the new public repository image URL.
 
 ## Desktop workflow
 
@@ -74,6 +87,8 @@ bun run build -- -platform linux/amd64,linux/arm64
 Find packages in `build/`. To install the Linux archive for the current user, put the matching `install.sh` and `.tar.gz` from the same architecture directory together and run `sh install.sh`. Build macOS on a Mac. Omit `-skip-dmg` to create a disk image. Install NSIS to package Windows installers. The [HarmonyOS build](../harmony/README.md#build) uses the DevEco SDK separately. Keep signing credentials outside the checkout.
 
 ActaViva uses Pride Versioning. Run `bun run bump` once per new version to advance the last segment across platforms. Rebuilding the same version keeps the number. **Settings → About** displays the short Git revision. Click the version to copy the build identifier. An orange label marks development builds. Only a verified stable release built from its matching clean tag receives a release identifier. Update checks are manual and use GitHub Releases.
+
+For a stable release, push the version tag at the tested main commit. Run `gh workflow run build.yml --ref vX.Y.Z -f stable=true` against that tag. Ordinary pushes, including a tag push, keep their development identifiers. Wait for all jobs to pass and verify the packaged revision. Build the unsigned HAP from the same clean tag with `ACTAVIVA_RELEASE_TAG=vX.Y.Z harmony/build.sh` and no signing profile or test fixture. Upload the individual packages, Linux install script and SHA-256 manifest to a draft, verify their digests and then publish the draft as the latest stable release.
 
 ## Before submitting a change
 

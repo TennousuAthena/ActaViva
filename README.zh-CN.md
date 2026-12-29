@@ -1,6 +1,6 @@
 <p align="center"><img src="resources/icon.png" width="80" alt=""></p>
 <h1 align="center">记得 · ActaViva</h1>
-<p align="center">录下会议，点击纪要中的引用，回听当时的原话。</p>
+<p align="center">开源的跨平台录音整理工具。用端侧模型离线转写，或自带 API Key 接入云端。</p>
 <p align="center">
   <a href="README.md">English</a> · <a href="https://actaviva.kiwi.moe">官网</a> · <a href="docs/models.zh-CN.md">模型设置</a> · <a href="docs/cli.zh-CN.md">命令行与 MCP</a> · <a href="docs/privacy.zh-CN.md">隐私政策</a>
 </p>
@@ -12,23 +12,23 @@
 ## 快速体验
 
 1. 在 Mac 上打开示例周会，或导入音视频、[转写文件](docs/cli.zh-CN.md)。点时间回听，双击段落改字，按回车拆分不同说话人的发言。
-2. 在 Mac 或鸿蒙 PC 上，点「录音」旁的箭头开启「实时转写」。录音时可同时查看发言和思维导图，点要点定位到原话。
+2. 在 Mac 或HarmonyOS 上，点「录音」旁的箭头开启「实时转写」。录音时可同时查看发言和思维导图，点要点定位到原话。
 3. 在「设置 → 模型」选择处理方式。实时语音识别在本机完成。云端转写会上传已保存的录音。Mac 上经你确认的纪要模型还会在录音时接收转写文字。[查看模型、下载大小和数据去向](docs/models.zh-CN.md)。
 
 ## 安装
 
 [![构建](https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml)
 
-登录 GitHub，打开 [main 分支成功的构建](https://github.com/TennousuAthena/ActaViva/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)，在 **Artifacts** 下下载对应的 ZIP 并解压。开发版未经正式发行签名。
+从[官网](https://actaviva.kiwi.moe/)下载适合当前设备的正式版，或在 [GitHub Releases](https://github.com/TennousuAthena/ActaViva/releases/latest) 选择安装包。可使用同一版本的 `SHA256SUMS.txt` 校验文件。macOS 版未经 Apple 公证，Windows 安装包未签名。
 
 | 安装包 | 系统要求 | 录音与转写 |
 | --- | --- | --- |
-| ActaViva-macOS · DMG | Apple 芯片，macOS 14.2+ | 同时录制麦克风和系统音频。内置 Qwen3-ASR 和说话人识别需要 macOS 15+。 |
-| ActaViva-Windows · EXE | x64 或 ARM64 | 支持文件导入。离线听写需要 Windows PowerShell 和 SAPI 语音识别引擎。 |
-| ActaViva-Linux · DEB, RPM, tar.gz | x64 或 ARM64，GTK 4.14+、WebKitGTK 6.0 | 支持文件导入。英文离线听写使用 PocketSphinx。 |
-| [鸿蒙 PC](harmony/README.md) | ARM64 二合一设备，HarmonyOS 7（API 26） | 支持录音、导入和普通话离线听写，需单独构建和签名。 |
+| macOS · DMG | Apple 芯片，macOS 14.2+ | 同时录制麦克风和系统音频。内置 Qwen3-ASR 和说话人识别需要 macOS 15+。 |
+| Windows · EXE | x64 或 ARM64 | 支持文件导入。离线听写需要 Windows PowerShell 和 SAPI 语音识别引擎。 |
+| Linux · DEB, RPM, tar.gz | x64 或 ARM64，GTK 4.14+、WebKitGTK 6.0 | 支持文件导入。英文离线听写使用 PocketSphinx。 |
+| [HarmonyOS](harmony/README.md) | ARM64 二合一设备，HarmonyOS 7（API 26） | 支持录音、导入和普通话离线听写，HAP 未签名，安装前需自行签名。 |
 
-Windows、Linux 和鸿蒙 PC 版仍在实验阶段。Windows 和 Linux 导入音视频需要 FFmpeg，macOS 仅在系统无法解码时需要。单独导入 JSON 原文无需 FFmpeg。
+Windows、Linux 和HarmonyOS 版仍在实验阶段。Windows 和 Linux 导入音视频需要 FFmpeg，macOS 仅在系统无法解码时需要。单独导入 JSON 原文无需 FFmpeg。
 
 Ubuntu 请使用 24.04 LTS 或更高版本。22.04 的默认软件源缺少所需运行库。在仅含对应架构 DEB 包的目录中运行 `sudo apt install ./actaviva_*.deb`，可一并安装 AAC 播放插件。
 
