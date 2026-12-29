@@ -4,11 +4,10 @@
 package main
 
 import (
-	"errors"
 	"io"
-	"io/fs"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -59,32 +58,104 @@ func setupLogging() {
 	log.SetOutput(io.MultiWriter(os.Stderr, f))
 }
 
-// appFolders keeps what MyGo remembers for the app, such as the window's
-// place, apart from the library, whose folder has the app's name; what
-// builds named 记得 kept (until 2026-12-27) comes along, and their logs, as
-// the app opens; the command line leaves them, which such a build may be using.
+const (
+	desktopID  = "moe.kiwi.actaviva"
+	previousID = "dev.actaviva.app"
+)
+
+// Keep MyGo state separate from the recording library, even if creating
+// the state directory fails. Only a production GUI launch migrates it.
 func appFolders(opening bool) {
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return
 	}
-	move := func(old, now string) {
-		if !opening {
+	dev := mygo.IsDev()
+	var language string
+	if opening && !dev {
+		if home, err := os.UserHomeDir(); err == nil && runtime.GOOS == "darwin" {
+			language = previousLanguage(filepath.Join(config, desktopID), filepath.Join(home, "Library/Preferences", previousID+".plist"))
+			moveMissing(filepath.Join(home, "Library/Logs/记得"), filepath.Join(home, "Library/Logs/ActaViva")) // i18n:off
+		}
+		migrateLogin(config)
+	}
+	mygo.App.SetPath(mygo.PathUserData, stateFolder(config, opening, dev))
+	if language != "" && mygo.App.ChosenLocale() == "" {
+		mygo.App.SetLocale(language)
+	}
+}
+
+// Before the first window state is imported or saved, carry over an
+// explicit app language. Never import unrelated system preferences.
+func previousLanguage(state, plist string) string {
+	if _, err := os.Lstat(filepath.Join(state, "window-state.json")); !os.IsNotExist(err) {
+		return ""
+	}
+	if src, err := os.Lstat(plist); err != nil || !src.Mode().IsRegular() {
+		return ""
+	}
+	data, err := exec.Command("/usr/bin/plutil", "-extract", "AppleLanguages.0", "raw", "-o", "-", plist).Output()
+	lang := strings.TrimSpace(string(data))
+	if err != nil || !slices.Contains(i18n.Languages(), lang) {
+		return ""
+	}
+	return lang
+}
+
+func stateFolder(config string, opening, dev bool) string {
+	id := desktopID
+	if dev {
+		id += ".dev"
+	}
+	state := filepath.Join(config, id)
+	if opening && !dev {
+		moveMissing(filepath.Join(config, previousID), state)
+		moveMissing(filepath.Join(config, "记得"), state) // i18n:off
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		log.Printf("window state: %v", err)
+	}
+	return state
+}
+
+// Move only missing entries. A second launch completes interrupted moves,
+// and conflicting files from an older app stay in its own directory.
+func moveMissing(old, dest string) {
+	src, err := os.Lstat(old)
+	if err != nil {
+		return
+	}
+	if src.Mode().IsRegular() {
+		// Link publishes a complete file without replacing an existing one.
+		if err := os.Link(old, dest); err != nil && !os.IsExist(err) {
 			return
 		}
-		_ = os.Remove(now) // an empty one, which the command line made
-		if _, err := os.Stat(now); errors.Is(err, fs.ErrNotExist) {
-			_ = os.Rename(old, now)
+		// Retry an interrupted unlink only if neither side was replaced.
+		dst, err := os.Lstat(dest)
+		if err != nil || !os.SameFile(src, dst) {
+			return
+		}
+		if current, err := os.Lstat(old); err == nil && os.SameFile(src, current) {
+			_ = os.Remove(old)
+		}
+		return
+	}
+	if !src.IsDir() {
+		return
+	}
+	if err := os.Mkdir(dest, src.Mode().Perm()); err != nil {
+		if dst, err := os.Lstat(dest); err != nil || !dst.IsDir() {
+			return
 		}
 	}
-	state := filepath.Join(config, "dev.actaviva.app")
-	move(filepath.Join(config, "记得"), state) // i18n:off
-	if home, err := os.UserHomeDir(); err == nil && runtime.GOOS == "darwin" {
-		move(filepath.Join(home, "Library/Logs/记得"), filepath.Join(home, "Library/Logs/ActaViva")) // i18n:off
+	entries, err := os.ReadDir(old)
+	if err != nil {
+		return
 	}
-	if os.MkdirAll(state, 0o755) == nil {
-		mygo.App.SetPath(mygo.PathUserData, state)
+	for _, entry := range entries {
+		moveMissing(filepath.Join(old, entry.Name()), filepath.Join(dest, entry.Name()))
 	}
+	_ = os.Remove(old) // only succeeds if empty
 }
 
 // followLanguage has texts said in the language the app shows: the user's,
@@ -270,10 +341,10 @@ func main() {
 			log.Printf("queue: %v", err)
 		} else {
 			processing = true
+			go recoverLive()
 		}
 		go flushChanges()
 		go watchTouched()
-		go recoverLive()
 		updateBadge()
 		openMainWindow()
 		opened.Lock()

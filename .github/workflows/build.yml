@@ -34,7 +34,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: gofmt
         run: |
-          unformatted="$(gofmt -l $(git ls-files '*.go'))"
+          unformatted="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
           if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
       - run: go vet ./...
       - run: CGO_ENABLED=0 go test ./...
@@ -157,3 +157,66 @@ jobs:
             build/*/*.tar.gz
             build/*/install.sh
             build/*/update-*.json
+
+  upgrade:
+    name: Upgrade 0.8.4 on ${{ matrix.platform }}
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: Windows, runner: windows-2022, previous: actaviva-setup-0.8.4-amd64.exe }
+          - { platform: Linux, runner: ubuntu-24.04, previous: actaviva_0.8.4_amd64.deb }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ActaViva-${{ matrix.platform }}
+          path: candidate
+      - name: Verify the published 0.8.4 package
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.previous }}
+        run: |
+          set -euo pipefail
+          mkdir -p upgrade-diagnostics
+          mkdir previous
+          cd previous
+          trap 'echo "Verification failed at line $LINENO" >> ../upgrade-diagnostics/install.log' ERR
+          url=https://github.com/TennousuAthena/ActaViva/releases/download/v0.8.4
+          for asset in SHA256SUMS.txt "$PACKAGE"; do
+            curl --proto '=https' --fail --silent --show-error --location --retry 3 -o "$asset" "$url/$asset"
+          done
+          digest=$(tr -d '\r' < SHA256SUMS.txt | awk -v name="$PACKAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
+          [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
+          printf '%s  %s\n' "$digest" "$PACKAGE" | sha256sum -c -
+      - name: Upgrade the per-user installation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          UPGRADE_RUNNER: ${{ runner.environment }}
+        run: ./scripts/windows-upgrade.ps1
+      - name: Upgrade the system package
+        env:
+          UPGRADE_RUNNER: ${{ runner.environment }}
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdotool x11-utils openbox dbus-x11 jq
+          xvfb-run -a dbus-run-session -- bash scripts/linux-upgrade.sh
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: upgrade-diagnostics-${{ matrix.platform }}
+          path: |
+            upgrade-diagnostics/install.log
+            upgrade-diagnostics/directories.txt
+            upgrade-diagnostics/registry.json
+            upgrade-diagnostics/package.txt
+          if-no-files-found: warn
+          retention-days: 7

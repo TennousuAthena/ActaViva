@@ -18,7 +18,7 @@ function signingIdentity(): string | undefined {
 export default defineConfig({
   name: "ActaViva",
   slug: "actaviva",
-  identifier: "dev.actaviva.app",
+  identifier: "moe.kiwi.actaviva",
   version: "0.8.4",
   main: "./cmd/actaviva",
   updates: {
@@ -48,6 +48,7 @@ export default defineConfig({
     signingIdentity: signingIdentity(), icon: "resources/AppIcon.icon",
     infoPlist: { CFBundleDevelopmentRegion: "en", CFBundleLocalizations: ["zh-Hans", "zh-Hant", "en"] },
   },
+  windows: { installerInclude: "scripts/installer.nsh" },
   // WebKitGTK uses GStreamer for M4A playback. The MP4 demuxer is in
   // plugins-good, the AAC decoder in libav. FFmpeg's CLI stays optional.
   linux: {

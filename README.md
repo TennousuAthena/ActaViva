@@ -34,6 +34,8 @@ On Ubuntu, use 24.04 LTS or later. The default 22.04 repositories lack the requi
 
 ### Updates
 
+**Upgrading the desktop app from 0.8.4 or earlier?** Quit the old app and install the new release over it once. The app identifier has changed. Your recordings stay in place. On macOS, replace ActaViva.app in the same folder, review recording and notification permissions, and check Open at Login.
+
 During setup or in **Settings → About**, choose whether to check GitHub for stable releases at startup and daily. Checks are off by default. If a red dot appears on **Settings**, click it to open **About**. On writable desktop installations, **Update now** downloads and verifies the signed update. Restart when convenient. You can also check manually. Use your package manager for system installations and sign the HAP before updating on HarmonyOS.
 
 ## Build from source

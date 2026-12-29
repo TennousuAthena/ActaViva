@@ -174,3 +174,28 @@ func TestBatchExport(t *testing.T) {
 		t.Fatalf("leftovers %v: %v", files, err)
 	}
 }
+
+// The old desktop's single-instance ID differs. Its library lock still
+// excludes both kinds of worker even when two applications are running.
+func TestOldDesktopOwnsQueue(t *testing.T) {
+	library(t)
+	old, err := os.OpenFile(filepath.Join(Home, ".pipeline.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := tryLock(old); err != nil {
+		t.Fatal(err)
+	}
+	p := &Pipeline{wake: make(chan struct{}, 8)}
+	defer p.Stop()
+	if p.Start() == nil || p.StartBatch() == nil {
+		t.Fatal("another application owns the queue")
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+}
