@@ -225,7 +225,10 @@ launch() {
     timeout 10 xdotool windowactivate --sync "$window"
     xdotool windowsize "$window" 980 680
     sleep 1
-    xdotool key alt+F4
+    # A synthetic Alt+F4 can miss the window when focus changes during
+    # startup. Ask Openbox to close this exact window via _NET_CLOSE_WINDOW.
+    log "Request normal close of window $window"
+    wmctrl -i -c "$window"
     timeout 30 tail --pid="$app" -f /dev/null || { gui_status; return 1; }
     wait "$app"
     app=
