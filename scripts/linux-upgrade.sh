@@ -56,7 +56,7 @@ check_installed() {
     [[ $(readlink -f /usr/bin/actaviva) == "$exe" && -x $exe ]]
     [[ $(find /opt/actaviva -iname actaviva -type f) == "$exe" ]]
     [[ $(find /usr/share/applications -iname '*actaviva*.desktop') == "$desktop" ]]
-    grep -Fxq 'Exec=actaviva %U' "$desktop"
+    grep -Fxq "Exec=$exe %U" "$desktop"
     for scheme in actaviva jide; do grep -Fq "x-scheme-handler/$scheme;" "$desktop"; done
     for file in "${files[@]}"; do [[ $(dpkg-query -S "$file") == "actaviva: $file" ]]; done
 }
