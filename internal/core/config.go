@@ -230,6 +230,8 @@ type Settings struct {
 	// Guide is the first-run guide's state: "new" until it was seen or
 	// skipped, then "done"; "" in a library from before it.
 	Guide string `json:"guide,omitempty"`
+	// nil means unanswered. Only explicit opt-in permits background requests.
+	AutoCheckUpdates *bool `json:"auto_check_updates,omitempty"`
 	// Languages is set once the app has settled which language to show this
 	// library in: one from before it had others stays in Chinese.
 	Languages bool `json:"languages,omitempty"`

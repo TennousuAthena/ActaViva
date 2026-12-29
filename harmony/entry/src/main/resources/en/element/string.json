@@ -710,11 +710,7 @@
     },
     {
       "name": "custom_hint",
-      "value": "Add multiple OpenAI or Anthropic compatible services"
-    },
-    {
-      "name": "llm_hint",
-      "value": "Generate notes and answer questions"
+      "value": "OpenAI or Anthropic compatible API"
     },
     {
       "name": "local_transcript",
@@ -821,8 +817,32 @@
       "value": "Checking…"
     },
     {
-      "name": "view_release",
-      "value": "View release"
+      "name": "auto_updates",
+      "value": "Automatically check for updates"
+    },
+    {
+      "name": "update_available",
+      "value": "Update available"
+    },
+    {
+      "name": "update_question",
+      "value": "Auto-check GitHub for updates?"
+    },
+    {
+      "name": "updates_off",
+      "value": "Keep off"
+    },
+    {
+      "name": "updates_on",
+      "value": "Enable"
+    },
+    {
+      "name": "download_update",
+      "value": "Download update"
+    },
+    {
+      "name": "sign_hap",
+      "value": "Sign the HAP with the original signing identity before installing."
     },
     {
       "name": "check_updates",

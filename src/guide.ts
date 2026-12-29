@@ -1,5 +1,5 @@
 // The first-run guide (DESIGN.md › 第一次打开): small marks beside the real
-// things, on a sample recording made for a new library, then the two
+// things, on a sample recording made for a new library, then the
 // choices only the user can make. Nothing is covered or locked: what a mark
 // points at works as it always does.
 import { html } from "htm/preact";
@@ -9,6 +9,7 @@ import { I, Icon } from "./icons";
 import { fail, listed, nav, pct, store } from "./ui";
 import { builtinModelLabel, Signal, reachTone } from "./service";
 import { tr } from "./i18n";
+import { updates } from "./updates";
 
 type Step = {
   /** The page it is on. */
@@ -21,17 +22,18 @@ type Step = {
   /** It needs the sample recording. */
   sample?: boolean;
   audio?: boolean;
-  setup?: "asr" | "llm";
+  setup?: "asr" | "llm" | "updates";
 };
 
 const STEPS: Step[] = [
   { at: () => "#/", target: "[data-rec='$']", text: tr("从示例录音开始"), next: tr("打开"), sample: true },
-  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: tr("点按时间，播放原话"), sample: true, audio: true },
-  { at: (s) => "#/r/" + s, target: ".whos .who:nth-child(2)", text: tr("点按名字，为说话人命名"), sample: true },
-  { at: (s) => "#/r/" + s, target: ".navs [data-page='todos']", text: tr("会议中的承诺汇总在「待办」"), sample: true },
-  { at: () => "#/", target: ".rec-btn", text: tr("开会时在此录音") },
+  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: tr("点按时间回听"), sample: true, audio: true },
+  { at: (s) => "#/r/" + s, target: ".whos .who:nth-child(2)", text: tr("点按头像，为说话人命名"), sample: true },
+  { at: (s) => "#/r/" + s, target: ".navs [data-page='todos']", text: tr("在「待办」查看任务"), sample: true },
+  { at: () => "#/", target: ".rec-btn", text: tr("从这里开始录音") },
   { at: () => "#/settings?tab=models", target: "#set-asr", text: "", setup: "asr" },
-  { at: () => "#/settings?tab=models", target: "#set-llm", text: "", setup: "llm", next: tr("完成") },
+  { at: () => "#/settings?tab=models", target: "#set-llm", text: "", setup: "llm" },
+  { at: () => "#/settings?tab=about", target: "#set-updates", text: tr("自动检查 GitHub 上的新版本？"), setup: "updates", next: tr("完成") },
 ];
 
 const info = store<{ show: boolean; sample: string; has_audio: boolean; ready: boolean }>({ show: false, sample: "", has_audio: false, ready: false });
@@ -52,6 +54,8 @@ export function watchGuide() {
 
 export function Guide({ hash }: { hash: string }) {
   const g = info.use();
+  const update = updates.use();
+  const [saving, setSaving] = useState(false);
   const [i, setI] = useState(0);
   const steps = STEPS.filter((s) => (!s.sample || g.sample) && (!s.audio || g.has_audio));
   const on = g.show && g.ready;
@@ -70,13 +74,26 @@ export function Guide({ hash }: { hash: string }) {
     end();
     nav("#/", { root: true });
   };
+  const choose = async (enabled: boolean) => {
+    if (saving) return;
+    setSaving(true);
+    try { await Library.setUpdateChecks(enabled); next(); }
+    catch (e) { fail(e); }
+    finally { setSaving(false); }
+  };
   // On another page than the step's, the mark waits in the corner.
   const here = "#/" + hash.replace(/^#?\/?/, "").split("@")[0] === page;
-  return html`<${Mark} key=${i} above=${!!step.setup} target=${here ? step.target.replace("$", g.sample) : ""} last=${i === steps.length - 1} end=${end}>
-    ${step.setup === "asr" ? html`<${SetupASR} />` : step.setup === "llm" ? html`<${SetupLLM} />` : html`<b>${step.text}</b>`}
+  const prompt = step.setup === "updates" && update?.preference.answered
+    ? update.preference.enabled ? tr("自动检查更新已开启") : tr("自动检查更新已关闭")
+    : step.text;
+  return html`<${Mark} key=${i} above=${step.setup === "asr" || step.setup === "llm"} target=${here ? step.target.replace("$", g.sample) : ""} last=${i === steps.length - 1} end=${end}>
+    ${step.setup === "asr" ? html`<${SetupASR} />` : step.setup === "llm" ? html`<${SetupLLM} />` : html`<b>${prompt}</b>`}
     <div class="mark-acts"><span class="dim">${i + 1} / ${steps.length}</span><span class="grow"></span>
       ${i < steps.length - 1 && html`<button class="btn sm quiet" onClick=${end}>${tr("跳过")}</button>`}
-      <button class="btn sm primary" onClick=${here ? next : () => nav(page)}>${here ? step.next || tr("下一步") : tr("继续")}</button></div>
+      ${here && step.setup === "updates" && !update?.preference.answered ? html`
+        <button class="btn sm quiet" disabled=${!update || saving} onClick=${() => choose(false)}>${tr("不开启")}</button>
+        <button class="btn sm primary" disabled=${!update || saving} onClick=${() => choose(true)}>${tr("开启")}</button>`
+        : html`<button class="btn sm primary" onClick=${here ? next : () => nav(page)}>${here ? step.next || tr("下一步") : tr("继续")}</button>`}</div>
   </${Mark}>`;
 }
 
@@ -94,22 +111,28 @@ function Mark({ target, above, last, end, children }: { target: string; above: b
       const m = box.current;
       if (!m) return;
       const el = target ? document.querySelector(target) : null;
+      // DOM rectangles include CSS zoom. Fixed offsets and layout sizes do not.
+      const zoom = m.currentCSSZoom || 1;
+      const W = innerWidth / zoom, H = innerHeight / zoom, gap = 12;
       if (el && el !== seen) {
         seen = el;
         // To the middle, unless it is well clear of the player and the top.
         const b = el.getBoundingClientRect();
-        if (above || b.top < 80 || b.bottom > innerHeight - 200) el.scrollIntoView({ block: "center" });
+        if (above || b.top / zoom < 80 || b.bottom / zoom > H - 200) el.scrollIntoView({ block: "center" });
       }
-      const w = m.offsetWidth, h = m.offsetHeight, W = innerWidth, H = innerHeight, gap = 12;
-      const r = el?.getBoundingClientRect();
+      const w = m.offsetWidth, h = m.offsetHeight;
+      const rect = el?.getBoundingClientRect();
+      const r = rect && zoom !== 1 ? new DOMRect(rect.x / zoom, rect.y / zoom, rect.width / zoom, rect.height / zoom) : rect;
       const shown = r && r.width > 0 && r.bottom > 0 && r.top < H;
       const clampX = (x: number) => Math.max(gap, Math.min(W - w - gap, x)), clampY = (y: number) => Math.max(gap, Math.min(H - h - gap, y));
       let x = W - w - 24, y = H - h - 24;
       if (shown) {
+        // Keep the final choice next to the switch, clear of the link names.
+        const left = clampX(last ? r.right - w : r.left);
         if (above && r.top - gap - h > 0) { x = clampX(r.right - w); y = r.top - gap - h; }
         else if (r.right < 260 && r.right + gap + w < W) { x = r.right + gap; y = clampY(r.top); }
-        else if (r.bottom + gap + h < H) { x = clampX(r.left); y = r.bottom + gap; }
-        else if (r.top - gap - h > 0) { x = clampX(r.left); y = r.top - gap - h; }
+        else if (r.bottom + gap + h < H) { x = left; y = r.bottom + gap; }
+        else if (r.top - gap - h > 0) { x = left; y = r.top - gap - h; }
         else { x = clampX(r.right - w - gap); y = clampY(r.top + gap); }
       }
       const key = [x, y, r?.x, r?.y, r?.width, r?.height, shown].map((n) => (typeof n === "number" ? Math.round(n) : n)).join();
@@ -119,7 +142,7 @@ function Mark({ target, above, last, end, children }: { target: string; above: b
     };
     place();
     return () => cancelAnimationFrame(raf);
-  }, [target, above]);
+  }, [target, above, last]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".menu, .modal, .pop")) end(); };
     addEventListener("keydown", key);
@@ -175,9 +198,9 @@ function SetupLLM() {
     return () => clearInterval(iv);
   }, []);
   if (configured === "local" || configured === "remote") return html`<${Signal} tone=${configured === "local" ? "good" : "info"} text=${tr("实时总结和纪要将使用同一个模型")} />`;
-  if (configured === "review") return html`<${Signal} tone="info" text=${tr("点按已有模型，确认转写文字的发送范围")} />`;
+  if (configured === "review") return html`<${Signal} tone="info" text=${tr("确认原文发送给哪个模型")} />`;
   const up = found.filter((f) => f.up && names[f.provider] && (f.provider === "claude-cli" || f.models.chat.length > 0)).slice(0, 2);
-  return html`<b>${up.length ? tr`为实时总结和纪要选择大模型，可用服务有 ${listed(up.map((f) => names[f.provider]!))}` : tr("为实时总结和纪要添加大模型，保存前请确认文字的发送范围")}</b>`;
+  return html`<b>${up.length ? tr`可用服务 · ${listed(up.map((f) => names[f.provider]!))}` : tr("选择纪要模型")}</b>`;
 }
 
 /** Where the AI is needed and none is chosen: the way to choose one. */

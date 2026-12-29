@@ -32,6 +32,10 @@ Windows, Linux and HarmonyOS support is experimental. Media import requires FFmp
 
 On Ubuntu, use 24.04 LTS or later. The default 22.04 repositories lack the required libraries. In a directory with only the matching DEB, run `sudo apt install ./actaviva_*.deb` to install the AAC playback dependencies.
 
+### Updates
+
+During setup or in **Settings → About**, choose whether to check GitHub for stable releases at startup and daily. Checks are off by default. If a red dot appears on **Settings**, click it to open **About**. On writable desktop installations, **Update now** downloads and verifies the signed update. Restart when convenient. You can also check manually. Use your package manager for system installations and sign the HAP before updating on HarmonyOS.
+
 ## Build from source
 
 Use Go 1.27.3+ and Bun 1.3+. For macOS, install Xcode 26+ and run `xcodebuild -downloadComponent MetalToolchain`.

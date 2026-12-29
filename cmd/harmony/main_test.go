@@ -31,6 +31,31 @@ func testLibrary(t *testing.T) {
 	}
 }
 
+func TestUpdateChecks(t *testing.T) {
+	testLibrary(t)
+	get := func() core.F {
+		v, err := run("updateChecks", request{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(core.F)
+	}
+	if v := get(); v["ask"] != true || v["enabled"] != false {
+		t.Fatalf("fresh: %v", v)
+	}
+	for _, enabled := range []bool{false, true, false} {
+		if _, err := run("setUpdateChecks", request{Enabled: enabled}); err != nil {
+			t.Fatal(err)
+		}
+		if v := get(); v["ask"] != false || v["enabled"] != enabled {
+			t.Fatalf("saved: %v", v)
+		}
+	}
+	if v, err := run("autoCheckUpdate", request{Enabled: true}); err != nil || v != (core.UpdateResult{}) {
+		t.Fatalf("disabled automatic check: %v, %v", v, err)
+	}
+}
+
 func TestAboutProject(t *testing.T) {
 	result, err := run("project", request{Value: "https://example.com"})
 	if err != nil || result != core.Project() {

@@ -6,6 +6,7 @@ import { I, Icon, type IconType } from "./icons";
 import { ModelsPanel, NO_ENGINE } from "./models";
 import { AgentPanel } from "./agent";
 import { AboutPanel } from "./about";
+import { useUpdateBadge } from "./updates";
 import { fail, listed, loadPeople, loadStatus, nav, onMac, onWindows, status as statusStore, toast, value } from "./ui";
 import { KindsPanel, TagsPanel, VocabPanel } from "./words";
 import { lang, tr } from "./i18n";
@@ -25,13 +26,15 @@ const homeShort = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
 export function SettingsPage({ tab = "general" }: { tab?: string }) {
   if (tab === "ai") tab = "models";
+  const hasUpdate = useUpdateBadge();
   const st = statusStore.use();
   const [s, setS] = useState<Form | null>(null);
   const fromPublic = (p: PublicSettings): Form => ({ ...p, aliases_text: listed(p.owner_aliases) });
   const load = () => Library.settings().then((p) => setS(fromPublic(p))).catch(fail);
   useEffect(() => { load(); }, []);
   const tabs = html`<div class="tabs settings-tabs" role="tablist">${TABS.map(([k, l, icon]) => html`<button class=${"chip" + (tab === k ? " on" : "")} role="tab"
-    aria-selected=${tab === k} onClick=${() => nav(k === "general" ? "#/settings" : `#/settings?tab=${k}`, { replace: true })}><${Icon} of=${icon} />${l}</button>`)}</div>`;
+    aria-selected=${tab === k} onClick=${() => nav(k === "general" ? "#/settings" : `#/settings?tab=${k}`, { replace: true })}><${Icon} of=${icon} />${l}
+    ${k === "about" && tab !== k && hasUpdate && html`<span class="update-dot" role="img" aria-label=${tr("有新版本")}></span>`}</button>`)}</div>`;
   if (!s) return html`<div class="page narrow"><header class="head"><h1>${tr("设置")}</h1></header>${tabs}<div class="empty"><${Icon} of=${I.loader} spin /></div></div>`;
   // Every change here is kept as it's made: no save buttons.
   const save = async (patch: Partial<Form>, done = tr("已保存")) => {

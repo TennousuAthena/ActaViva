@@ -710,11 +710,7 @@
     },
     {
       "name": "custom_hint",
-      "value": "相容 OpenAI 或 Anthropic 介面，可新增多個"
-    },
-    {
-      "name": "llm_hint",
-      "value": "產生紀要、回答問題"
+      "value": "相容 OpenAI 或 Anthropic API"
     },
     {
       "name": "local_transcript",
@@ -821,8 +817,32 @@
       "value": "正在檢查"
     },
     {
-      "name": "view_release",
-      "value": "查看新版本"
+      "name": "auto_updates",
+      "value": "自動檢查更新"
+    },
+    {
+      "name": "update_available",
+      "value": "有新版本"
+    },
+    {
+      "name": "update_question",
+      "value": "自動檢查 GitHub 上的新版本？"
+    },
+    {
+      "name": "updates_off",
+      "value": "不開啟"
+    },
+    {
+      "name": "updates_on",
+      "value": "開啟"
+    },
+    {
+      "name": "download_update",
+      "value": "下載新版"
+    },
+    {
+      "name": "sign_hap",
+      "value": "HAP 尚未簽署，安裝前請使用原簽章。"
     },
     {
       "name": "check_updates",

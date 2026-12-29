@@ -1,6 +1,6 @@
 # ActaViva Privacy Policy
 
-Updated December 28, 2026
+Updated December 29, 2026
 
 ## Recordings and voiceprints
 
@@ -20,7 +20,7 @@ Local endpoints can forward content to the cloud. If you enable automatic switch
 
 Connected agents can read or modify content within their permissions. Their models may also receive that content. Share connection settings only with trusted clients. Exported files are managed by the destination folder and any services that sync it.
 
-ActaViva contacts GitHub for the latest stable release only when you select Check for updates. GitHub can see your network address. Version comparison happens locally. This request includes no recordings, transcripts, notes, voiceprints or credentials. External websites have their own privacy policies.
+You can check GitHub for stable releases manually. Automatic checks are off by default. If you enable them during setup or in Settings → About, ActaViva checks when you enable the feature, at startup and daily while running. You can turn it off in About. GitHub sees your network address and may see the platform and architecture when ActaViva requests update metadata. ActaViva compares versions locally and downloads the update only when you request it. These requests contain no recordings, transcripts, notes, voiceprints or credentials. External websites have their own privacy policies.
 
 ## Managing your data
 

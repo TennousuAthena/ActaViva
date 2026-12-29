@@ -32,6 +32,10 @@ Windows、Linux 和HarmonyOS 版仍在实验阶段。Windows 和 Linux 导入音
 
 Ubuntu 请使用 24.04 LTS 或更高版本。22.04 的默认软件源缺少所需运行库。在仅含对应架构 DEB 包的目录中运行 `sudo apt install ./actaviva_*.deb`，可一并安装 AAC 播放插件。
 
+### 版本更新
+
+在新手引导或「设置 → 关于」里可开启自动检查。默认关闭，开启后会在启动时和之后每天向 GitHub 查询正式版。看到「设置」的红点，点按即可直达「关于」。支持应用内更新的桌面版可以点「立即更新」，应用会下载并验证签名，重启后生效。也可以随时手动检查。使用系统软件包安装的版本请通过包管理器更新，HarmonyOS 的 HAP 需用原签名签署后安装。
+
 ## 从源码构建
 
 需要 Go 1.27.3+ 和 Bun 1.3+。构建 macOS 版还需要 Xcode 26+，并运行 `xcodebuild -downloadComponent MetalToolchain` 安装 Metal 工具链。

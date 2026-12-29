@@ -880,9 +880,31 @@ export interface Turn {
   text: string;
 }
 
+export interface UpdatePreference {
+  enabled: boolean;
+  answered: boolean;
+}
+
 export interface UpdateResult {
+  version: string;
   state: string;
   text: string;
+}
+
+/**
+ * The app owns the check and installation, even when the user closes About
+ * (or the last Mac window). The web view never selects a feed or archive.
+ */
+export interface UpdateStatus {
+  revision: number;
+  preference: UpdatePreference;
+  result: UpdateResult;
+  can_install: boolean;
+  /** checking, installing, ready, or idle (empty) */
+  phase: string;
+  percent: number;
+  /** check, install, rollback */
+  problem: string;
 }
 
 export interface VocabEntry {
@@ -993,7 +1015,7 @@ export const Library = {
   askMicrophone: bind<[], boolean>("Library.AskMicrophone", () => []),
   /** AskRecording answers a question from one recording. */
   askRecording: bind<[string, string, Turn[]], Answer>("Library.AskRecording", (id: string, question: string, history: Turn[]) => [id, question, history]),
-  checkUpdate: bind<[], UpdateResult>("Library.CheckUpdate", () => []),
+  checkUpdate: bind<[], void>("Library.CheckUpdate", () => []),
   /** CheckVoice tells how well someone's voiceprint tells them apart. */
   checkVoice: bind<[string], VoiceCheck>("Library.CheckVoice", (name: string) => [name]),
   /**
@@ -1090,6 +1112,7 @@ export const Library = {
   importTrack: bind<[string, number], string>("Library.ImportTrack", (id: string, track: number) => [id, track]),
   /** ImportVocab adds pasted lines, or with apply false says what it would do. */
   importVocab: bind<[string, boolean], VocabImport>("Library.ImportVocab", (text: string, apply: boolean) => [text, apply]),
+  installUpdate: bind<[string], void>("Library.InstallUpdate", (version: string) => [version]),
   /** KeepRecording goes on recording when it was about to stop by itself. */
   keepRecording: bind<[], LiveState>("Library.KeepRecording", () => []),
   /** Kinds are the kinds of recording, with how many recordings each has. */
@@ -1219,6 +1242,7 @@ export const Library = {
   reprocess: bind<[string, string], void>("Library.Reprocess", (id: string, from: string) => [id, from]),
   /** ResetAgentKey replaces the key; agents connected with the old one are out. */
   resetAgentKey: bind<[], AgentNetwork>("Library.ResetAgentKey", () => []),
+  restartForUpdate: bind<[], void>("Library.RestartForUpdate", () => []),
   /** RestoreFolder brings a deleted folder back with what was in it. */
   restoreFolder: bind<[FolderGone], void>("Library.RestoreFolder", (gone: FolderGone) => [gone]),
   /** RestoreVocab puts back a deleted word. */
@@ -1296,6 +1320,7 @@ export const Library = {
   setTags: bind<[string, string[]], string[]>("Library.SetTags", (id: string, tags: string[]) => [id, tags]),
   /** SetTodo ticks a to-do off ("done") or opens it again ("open"). */
   setTodo: bind<[number, string], void>("Library.SetTodo", (id: number, status: string) => [id, status]),
+  setUpdateChecks: bind<[boolean], void>("Library.SetUpdateChecks", (enabled: boolean) => [enabled]),
   /** SetVocabAutofix turns fixing new transcripts with the word list on or off. */
   setVocabAutofix: bind<[boolean], void>("Library.SetVocabAutofix", (on: boolean) => [on]),
   /** SetVocabNote says who or what a word is. */
@@ -1354,6 +1379,7 @@ export const Library = {
   undoCorrections: bind<[number[]], number>("Library.UndoCorrections", (ids: number[]) => [ids]),
   /** UpdateKind renames a kind, or changes how it is noted. */
   updateKind: bind<[string, string, string, string], void>("Library.UpdateKind", (id: string, name: string, base: string, hint: string) => [id, name, base, hint]),
+  updateStatus: bind<[], UpdateStatus>("Library.UpdateStatus", () => []),
   /** Vocab is the word list, the most recently used first. */
   vocab: bind<[], VocabEntry[]>("Library.Vocab", () => []),
   /** VocabHits are, for each word, the transcript lines that still mishear it. */
@@ -1390,4 +1416,5 @@ export const events = {
   peopleChanged: event<string>("people:changed"),
   /** VoiceJobChanged is sent at every step of 在旧录音里认人. */
   voicesJob: event<VoiceJob>("voices:job"),
+  updateChanged: event<UpdateStatus>("update:changed"),
 } as const;

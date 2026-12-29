@@ -19,8 +19,13 @@ export default defineConfig({
   name: "ActaViva",
   slug: "actaviva",
   identifier: "dev.actaviva.app",
-  version: "0.8.3",
+  version: "0.8.4",
   main: "./cmd/actaviva",
+  updates: {
+    github: "TennousuAthena/ActaViva",
+    publicKey: "wjQSKFGOst8BhooldcTnQVNvyWX+Pov1/G2ou+JN46c=",
+    deltas: 0,
+  },
   copyright: "© 2026",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.

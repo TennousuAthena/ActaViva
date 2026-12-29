@@ -13,7 +13,7 @@ import (
 )
 
 // Pride Versioning: PROUD.DEFAULT.SHAME. Keep package versions numeric.
-const Version = "0.8.3"
+const Version = "0.8.4"
 
 const websiteURL = "https://actaviva.kiwi.moe"
 const githubURL = "https://github.com/TennousuAthena/ActaViva"
@@ -67,13 +67,29 @@ func projectInfo(revision string, modified bool, tag string) ProjectInfo {
 	return p
 }
 
-type UpdateResult struct {
-	State string `json:"state"` // available, current, ahead or unpublished
-	Text  string `json:"text"`
+type UpdatePreference struct {
+	Enabled  bool `json:"enabled"`
+	Answered bool `json:"answered"`
 }
 
-// Only an explicit check contacts GitHub. Its latest stable release is a
-// redirect. Read the destination without following it or downloading anything.
+func UpdateChecks() UpdatePreference {
+	v := LoadSettings().AutoCheckUpdates
+	return UpdatePreference{Enabled: v != nil && *v, Answered: v != nil}
+}
+
+func SetUpdateChecks(enabled bool) error {
+	_, err := UpdateSettings(func(s *Settings) { s.AutoCheckUpdates = &enabled })
+	return err
+}
+
+type UpdateResult struct {
+	Version string `json:"version"` // Only populated for a validated stable release on offer.
+	State   string `json:"state"`   // available, current, ahead or unpublished
+	Text    string `json:"text"`
+}
+
+// Read GitHub's stable release redirect without following it or fetching an installer.
+// An explicit manual check is independent of the startup preference.
 func CheckUpdate(ctx context.Context) (UpdateResult, error) {
 	return checkUpdate(ctx, http.DefaultTransport, Project())
 }
@@ -111,7 +127,7 @@ func checkUpdate(ctx context.Context, transport http.RoundTripper, installed Pro
 	cmp := slices.Compare(remote[:], local[:])
 	switch {
 	case cmp > 0 || (cmp == 0 && installed.Development):
-		return UpdateResult{State: "available", Text: tr("发现新版本 %s", latest)}, nil
+		return UpdateResult{State: "available", Version: latest, Text: tr("发现新版本 %s", latest)}, nil
 	case cmp < 0:
 		return UpdateResult{State: "ahead", Text: tr("当前版本高于正式版 %s", latest)}, nil
 	default:

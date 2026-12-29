@@ -6,10 +6,12 @@ import { Vocabulary, splitNames } from './Words'
 import { ModelSettings } from './Models'
 import { AgentSettings } from './Agent'
 import { About } from './About'
+import { Updates } from './Updates'
 
 @Component
 export struct Settings {
   store: Store = new Store()
+  @ObjectLink updates: Updates
   @Prop config: Models
   saved: (config: Models) => void = () => {}
   models: boolean = false
@@ -33,7 +35,7 @@ export struct Settings {
   }
   aboutToAppear(): void {
     this.appearance = readTheme(this.ctx())
-    this.sectionId = this.models ? 'models' : 'general'
+    this.sectionId = this.models ? 'models' : this.updates.enabled && this.updates.result?.state === 'available' ? 'about' : 'general'
     this.owner = this.config.owner || ''
     this.aliases = (this.config.aliases || []).join(', ')
   }
@@ -61,6 +63,9 @@ export struct Settings {
       Row({ space: 6 }) {
         Image(symbol).width(18).height(18)
         Text(label).fontSize(14).fontColor($r('app.color.ink')).fontFamily('Geist')
+        if (id === 'about' && this.sectionId !== id && this.updates.enabled && this.updates.result?.state === 'available') {
+          Circle().width(8).height(8).fill($r('app.color.error')).accessibilityText($r('app.string.update_available'))
+        }
       }
     }.height(36).padding({ left: 10, right: 10 }).borderRadius(8)
       .backgroundColor(this.sectionId === id ? $r('app.color.fill') : Color.Transparent)
@@ -132,7 +137,7 @@ export struct Settings {
         }
       }.scrollable(ScrollDirection.Horizontal).width('100%').align(Alignment.Start).height(40)
       if (this.sectionId === 'about') {
-        About({ store: this.store }).layoutWeight(1).width('100%')
+        About({ store: this.store, updates: this.updates }).layoutWeight(1).width('100%')
       } else {
         Scroll(this.scroller) {
           Column({ space: 16 }) {

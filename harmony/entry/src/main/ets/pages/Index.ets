@@ -7,6 +7,7 @@ import { Kind, Tag } from '../Store'
 import { Meeting } from '../Meeting'
 import { Recording } from '../Recording'
 import { Settings } from '../Settings'
+import { Updates } from '../Updates'
 import { signal, action, heading, caption, icon } from '../Controls'
 import { importDocument } from '../Documents'
 
@@ -14,6 +15,7 @@ import { importDocument } from '../Documents'
 @Component
 struct Index {
   private store: Store = new Store()
+  @State updates: Updates = new Updates(this.store)
   @State conversation: Conversation = new Conversation()
   @State session: RecordingSession = new RecordingSession(this.store)
   @State kind: string = ''
@@ -40,6 +42,14 @@ struct Index {
     this.store.home = this.ctx().filesDir + '/ActaViva'
     this.session.restore()
     this.session.notify = (text: ResourceStr) => { this.getUIContext().getPromptAction().showToast({ message: text }) }
+    this.updates.notify = this.session.notify
+    this.updates.start(() => {
+      if (this.session.active || this.session.busy || this.session.saving || this.page !== 'library') { return }
+      this.getUIContext().showAlertDialog({ message: $r('app.string.update_question'),
+        primaryButton: { value: $r('app.string.updates_off'), action: () => this.updates.save(false) },
+        secondaryButton: { value: $r('app.string.updates_on'), action: () => this.updates.save(true) },
+        cancel: () => this.updates.save(false) })
+    })
     this.session.done = (id: string) => {
       if (this.page === 'live') { this.go('library', this.folder) }
       if (id) { this.session.notify($r('app.string.record_saved')) }
@@ -48,7 +58,7 @@ struct Index {
     this.getUIContext().getFont().registerFont({ familyName: 'Geist', familySrc: $rawfile('Geist.ttf') })
     this.load()
   }
-  aboutToDisappear(): void { clearTimeout(this.searchTimer); this.session.close() }
+  aboutToDisappear(): void { clearTimeout(this.searchTimer); this.updates.close(); this.session.close() }
   private async load(): Promise<void> {
     const request = ++this.reading
     try {
@@ -121,12 +131,16 @@ struct Index {
       (!this.kind || item.kind === this.kind) && (!this.tag || item.tags.includes(this.tag)))
   }
   @Builder
-  navItem(symbol: Resource, title: ResourceStr, selected: () => boolean, click: () => void, indent: boolean = false, count: () => number = () => -1) {
+  navItem(symbol: Resource, title: ResourceStr, selected: () => boolean, click: () => void, indent: boolean = false,
+    count: () => number = () => -1, badge: () => boolean = () => false) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 12 }) {
         Image(symbol).width(18).height(18).margin({ left: 3, right: 3 })
         Text(title).fontFamily('Geist').fontSize(14).fontWeight(selected() ? FontWeight.Medium : FontWeight.Normal)
           .fontColor($r('app.color.ink')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        if (badge()) {
+          Circle().width(8).height(8).fill($r('app.color.error')).accessibilityText($r('app.string.update_available'))
+        }
         if (count() > 0) { Text(String(count())).fontSize(14).fontColor($r('app.color.dim')) }
       }.width('100%').padding({ left: indent ? 32 : 12, right: 12 })
     }.width('100%').height(40).padding(0).borderRadius(12).onClick(click)
@@ -149,7 +163,8 @@ struct Index {
       this.navItem($r('app.media.ic_checklist'), $r('app.string.todos'), () => this.section() === 'todos', () => this.go('todos'), false,
         () => this.shelf.todos.filter(t => t.status === 'open').length)
       this.navItem($r('app.media.ic_soundwave'), $r('app.string.voices'), () => this.page === 'voices', () => this.go('voices'))
-      this.navItem($r('app.media.ic_settings2'), $r('app.string.settings'), () => this.page === 'settings', () => this.go('settings'))
+      this.navItem($r('app.media.ic_settings2'), $r('app.string.settings'), () => this.page === 'settings', () => this.go('settings'),
+        false, () => -1, () => this.updates.enabled && this.updates.result?.state === 'available')
       Row() {
         caption($r('app.string.folders'))
         Blank()
@@ -344,7 +359,7 @@ struct Index {
           } else if (this.page === 'voices') {
             Voices({ store: this.store, records: this.shelf.records })
           } else if (this.page === 'settings') {
-            Settings({ store: this.store, models: this.modelSettings, config: this.shelf.config, saved: (v: Models) => this.savedModels(v) })
+            Settings({ store: this.store, updates: this.updates, models: this.modelSettings, config: this.shelf.config, saved: (v: Models) => this.savedModels(v) })
           } else if (this.page === 'todos') { this.todos() }
           else { this.library() }
         }.layoutWeight(1).width('100%').constraintSize({ maxWidth: this.page === 'settings' || this.page === 'todos' || this.page === 'voices' ? 760 : 1120 })

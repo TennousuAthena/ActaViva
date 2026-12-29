@@ -10,16 +10,16 @@ import { confirmBox, copyText, fail, Modal, toast, value } from "./ui";
 import { tr } from "./i18n";
 import { Signal } from "./service";
 
-const MODES: [string, string, string][] = [
-  ["", tr("查阅和管理"), tr("可搜索、阅读、导入、整理和修改原文，不能删除录音")],
-  ["read", tr("仅查阅"), tr("可搜索和阅读")],
-  ["off", tr("停用"), ""],
+const MODES: [string, string][] = [
+  ["", tr("查阅和管理")],
+  ["read", tr("仅查阅")],
+  ["off", tr("停用")],
 ];
 const WAYS: [string, string][] = [["command", tr("命令行")], ["network", tr("网络")]];
 const SCOPES: [string, string][] = [["", tr("仅本机")], ["lan", tr("局域网")], ["off", tr("关闭@@状态")]];
 
 /** One of a few, as chips. */
-function Pick({ label, of, now, pick }: { label: string; of: [string, string, ...unknown[]][]; now: string; pick: (k: string) => void }) {
+function Pick({ label, of, now, pick }: { label: string; of: [string, string][]; now: string; pick: (k: string) => void }) {
   return html`<div class="seg wrap" role="radiogroup" aria-label=${label}>${of.map(([k, name]) => html`<button class=${"chip" + (now === k ? " on" : "")} role="radio"
     aria-checked=${now === k ? "true" : "false"} onClick=${() => { if (now !== k) pick(k); }}>${name}</button>`)}</div>`;
 }
@@ -35,11 +35,12 @@ export function AgentPanel({ mode, saved }: { mode: string; saved: (mode: string
   const set = async (m: string) => {
     try { await Library.setAgentAccess(m); saved(m); toast(tr("已保存")); } catch (e) { fail(e); }
   };
-  const about = MODES.find(([k]) => k === mode)?.[2];
   return html`<section class="set">
       <h2 class="sec-h"><${Icon} of=${I.key} />${tr("权限")}</h2>
       <${Pick} label=${tr("权限")} of=${MODES} now=${mode} pick=${set} />
-      ${about && html`<p class="agent-note">${about}<br /><${Signal} tone="info" text=${tr("读取的内容会发送至 Agent 所用的模型")} /></p>`}
+      ${mode !== "off" && html`<p class="agent-note">
+        ${mode === "" && html`${tr("可搜索、阅读、导入、整理和修改原文，不能删除录音")}<br />`}
+        <${Signal} tone="info" text=${tr("读取的内容会发送至 Agent 所用的模型")} /></p>`}
     </section>
     ${mode !== "off" && html`<section class="set">
       <div class="sec-row"><h2 class="sec-h agent-h"><${Icon} of=${I.agent} />${tr("连接")}</h2><${Pick} label=${tr("连接方式")} of=${WAYS} now=${way} pick=${setWay} /></div>

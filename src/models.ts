@@ -105,7 +105,7 @@ function SystemBackup({ s, saved, ready }: { ready: (ok: boolean) => void; s: Pu
     } catch (e) { fail(e); }
     finally { setBusy(false); }
   };
-  const note = !enabled ? tr("仅使用所选服务")
+  const note = !enabled ? ""
     : !state ? tr("检测中")
     : state === "download" || state === "missing" ? tr("缺少离线语音包")
     : state === "permission" ? tr("需要语音识别权限")
@@ -113,13 +113,13 @@ function SystemBackup({ s, saved, ready }: { ready: (ok: boolean) => void; s: Pu
     : state === "english" ? tr("PocketSphinx 仅支持英文转写")
     : state === "pocketsphinx" ? tr("未安装 PocketSphinx 或英文语音包")
     : state !== "ready" ? tr("系统转写不可用")
-    : s.language === "auto" ? tr("服务不可用时，按系统语言离线转写")
-    : s.asr.provider ? tr("服务不可用时，在本机离线转写") : tr("录音将在本机离线转写");
+    : !s.asr.provider ? tr("本机离线转写")
+    : s.language === "auto" ? tr("离线备用 · 系统语言") : tr("离线备用");
   return html`<label class="lbl" for="system-asr">${tr("系统转写")}</label>
     <div class="row"><input id="system-asr" type="checkbox" class="toggle" checked=${enabled} disabled=${busy} onChange=${toggle} />
       <div class="form-acts grow"><span class="dim" role="status">${enabled && state && state !== "ready"
         ? html`<${Signal} tone=${["permission", "download", "english"].includes(state) ? "info" : "error"} text=${note} />`
-        : enabled && state === "ready" && !s.asr.provider ? html`<${Signal} tone="good" text=${tr("录音将在本机离线转写")} />` : note}</span>
+        : enabled && state === "ready" && !s.asr.provider ? html`<${Signal} tone="good" text=${note} />` : note}</span>
       ${enabled && (state === "download" || state === "permission") && html`<button class="btn sm" disabled=${busy} onClick=${prepare}>
         ${busy && html`<${Icon} of=${I.loader} spin />`}${state === "download" ? tr("下载语音包") : tr("授权")}</button>`}</div>
     </div>`;
@@ -133,8 +133,7 @@ function Using({ s, providers, engine, found, open }: { s: PublicSettings; provi
   const cur = s.asr;
   const p = providers.find((x) => x.id === cur.provider && x.asr);
   if (!p) {
-    return html`<button class="using none" onClick=${open}><${Icon} of=${I.add} /><span class="grow"><b>${tr("选择服务")}</b>
-      <span class="dim">${tr("将录音转为文字")}</span></span><${Icon} of=${I.sub} /></button>`;
+    return html`<button class="using none" onClick=${open}><${Icon} of=${I.add} /><span class="grow"><b>${tr("选择服务")}</b></span><${Icon} of=${I.sub} /></button>`;
   }
   const m = p.where === "builtin" ? engine.models.find((x) => isModel(x, cur.model || engine.default)) : undefined;
   const f = found?.[p.id];

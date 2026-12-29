@@ -85,6 +85,15 @@ func run(method string, r request) (any, error) {
 	switch method {
 	case "project":
 		return core.Project(), nil
+	case "updateChecks":
+		return core.F{"enabled": core.UpdateChecks().Enabled, "ask": core.FreshLibrary()}, nil
+	case "setUpdateChecks":
+		return true, core.SetUpdateChecks(r.Enabled)
+	case "autoCheckUpdate":
+		if !core.UpdateChecks().Enabled {
+			return core.UpdateResult{}, nil
+		}
+		fallthrough
 	case "checkUpdate":
 		return core.CheckUpdate(ctx)
 	case "liveTurn":

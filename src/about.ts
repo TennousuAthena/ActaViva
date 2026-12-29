@@ -1,6 +1,7 @@
 import { html } from "htm/preact";
 import { useEffect, useState } from "preact/hooks";
-import { Library, type ProjectInfo, type UpdateResult } from "./mygo";
+import { Library, type ProjectInfo } from "./mygo";
+import { updates } from "./updates";
 import { I, Icon } from "./icons";
 import { lang, tr } from "./i18n";
 import { copyText, fail, md, Modal, toast } from "./ui";
@@ -35,19 +36,28 @@ function Reader({ name, close }: { name: DocumentKey; close: () => void }) {
 export function AboutPanel() {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
   const [reading, read] = useState<DocumentKey | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [update, setUpdate] = useState<UpdateResult | null>(null);
+  const status = updates.use();
+  const [saving, setSaving] = useState(false);
+  const [checkedHere, setCheckedHere] = useState(false);
   useEffect(() => { Library.project().then(setInfo).catch(fail); }, []);
   const open = (page: "website" | "github" | "releases" | "latest") => Library.openProject(page).catch(() => toast(tr("无法打开网页"), { bad: true }));
-  const check = async () => {
-    if (busy) return;
-    setBusy(true);
-    setUpdate(null);
-    try { setUpdate(await Library.checkUpdate()); }
-    catch { setUpdate({ state: "failed", text: tr("无法检查更新，请稍后重试") }); }
-    finally { setBusy(false); }
+  const setChecks = (enabled: boolean) => {
+    setSaving(true);
+    Library.setUpdateChecks(enabled).catch(fail).finally(() => setSaving(false));
   };
-  const available = update?.state === "available";
+  const check = () => { setCheckedHere(true); Library.checkUpdate().catch(fail); };
+  const { result, phase, percent = 0, problem, can_install } = status || {};
+  const available = result?.state === "available" && problem !== "check" && problem !== "rollback";
+  const busy = phase === "checking" || phase === "installing";
+  const ready = phase === "ready";
+  const action = ready ? () => Library.restartForUpdate().catch(fail)
+    : !available ? check : can_install ? () => Library.installUpdate(result.version).catch(fail) : () => open("latest");
+  const label = phase === "checking" ? tr("正在检查") : phase === "installing" ? (percent === 100 ? tr("正在验证并安装") : tr`下载中 · ${percent}%`)
+    : ready ? tr("重启生效") : !available ? tr("检查更新") : problem === "install" ? tr("重试") : can_install ? tr("立即更新") : tr("查看新版");
+  const problemText = problem === "check" ? tr("无法检查更新，请稍后重试") : problem === "install" ? tr("更新失败，已保留当前版本")
+    : problem === "rollback" ? tr("新版启动失败，已恢复上一版本") : "";
+  const message = ready ? tr`版本 ${result?.version} 已就绪` : busy ? ""
+    : available ? tr`新版本 ${result.version}` : checkedHere && !problem ? result?.text : "";
   return html`<section class="about-panel">
     <header class="row about-app">
       <img src=${appIcon} width="64" height="64" alt="" />
@@ -57,25 +67,35 @@ export function AboutPanel() {
           <span>${tr`版本 ${info.version}`}</span>${info.commit && html`<span class="about-commit">${info.commit}</span>`}
         </button>`}
       </div>
-      <button class="btn" disabled=${busy} onClick=${available ? () => open("latest") : check}>
-        ${busy && html`<${Icon} of=${I.loader} spin />`}${busy ? tr("正在检查") : available ? tr("查看新版") : tr("检查更新")}
-        ${available && html`<${Icon} of=${I.external} />`}</button>
+      <div class="about-updater intent">
+        <div class="row">
+          ${available && !busy && !ready && html`<button class=${problem ? "ibtn" : "ibtn reveal"} title=${tr("重新检查")} aria-label=${tr("重新检查")} onClick=${check}><${Icon} of=${I.redo} /></button>`}
+          <button class=${"btn" + (available && can_install && !busy ? " primary" : "")} aria-busy=${busy} disabled=${!status || busy} onClick=${action}>
+            ${busy && html`<${Icon} of=${I.loader} spin />`}${label}
+            ${available && !can_install && !busy && html`<${Icon} of=${I.external} />`}</button>
+        </div>
+        <div class="about-status dim" role="status" aria-live="polite">${message}${phase === "installing" && html`<span class="bar" role="progressbar" aria-label=${tr("下载进度")} aria-valuenow=${percent} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${percent}%` }}></i></span>`}</div>
+      </div>
     </header>
-    <div class="about-status" role="status" aria-live="polite">${update && html`<${Signal} text=${update.text}
-      tone=${update.state === "failed" ? "error" : available || update.state === "current" ? "good" : "info"} />`}</div>
+    ${problemText && !busy && html`<div class="about-error" role="alert"><${Signal} text=${problemText} tone="error" /></div>`}
     <div class="about-links">
+      <label class="about-link" id="set-updates">
+        <${Icon} of=${I.redo} /><span class="grow">${tr("自动检查更新")}</span>
+        <input type="checkbox" class="toggle" checked=${!!status?.preference.enabled} disabled=${!status || saving}
+          onChange=${(e: Event) => setChecks((e.currentTarget as HTMLInputElement).checked)} />
+      </label>
       ${(["website", "github"] as const).map(page => {
         const label = page === "website" ? tr("官网") : "GitHub";
-        return html`<div class="row" key=${page}>
-          <button class="about-link grow" onClick=${() => open(page)}><${Icon} of=${I[page]} />
-            <span class="about-url"><span>${label}</span><span>${info?.[page]}</span></span><${Icon} of=${I.external} /></button>
-          <button class="ibtn" title=${tr("复制网址")} aria-label=${tr("复制网址") + " · " + label} disabled=${!info}
-            onClick=${() => info && copyText(info[page])}><${Icon} of=${I.copy} /></button>
+        return html`<div class="about-site intent" key=${page}>
+          <button class="about-link" title=${info?.[page]} onClick=${() => open(page)}><${Icon} of=${I[page]} />
+            <span class="grow">${label}</span><${Icon} of=${I.external} /></button>
+          ${info && html`<button class="ibtn reveal" title=${tr("复制网址")} aria-label=${tr("复制网址") + " · " + label}
+            onClick=${() => copyText(info[page])}><${Icon} of=${I.copy} /></button>`}
         </div>`;
       })}
       <button class="about-link" onClick=${() => open("releases")}><${Icon} of=${I.releases} /><span class="grow">${tr("版本历史")}</span><${Icon} of=${I.external} /></button>
       ${(Object.keys(documents) as DocumentKey[]).map(k => html`<button class="about-link" key=${k} onClick=${() => read(k)}>
-        <${Icon} of=${documents[k].icon} /><span class="grow">${documents[k].title}</span>${k === "license" && html`<span class="dim">MIT</span>`}${k === "notices" && html`<span class="dim">Qwen3-ASR · Apache-2.0</span>`}<${Icon} of=${I.sub} /></button>`)}
+        <${Icon} of=${documents[k].icon} /><span class="grow">${documents[k].title}</span>${k === "license" && html`<span class="dim">MIT</span>`}<${Icon} of=${I.sub} /></button>`)}
     </div>
     <p class="dim about-copyright">© 2026 TennousuAthena</p>
     ${reading && html`<${Reader} name=${reading} close=${() => read(null)} />`}

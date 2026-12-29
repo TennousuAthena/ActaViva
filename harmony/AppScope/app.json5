@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "dev.actaviva.app",
     "vendor": "ActaViva",
-    "versionCode": 803,
-    "versionName": "0.8.3",
+    "versionCode": 804,
+    "versionName": "0.8.4",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

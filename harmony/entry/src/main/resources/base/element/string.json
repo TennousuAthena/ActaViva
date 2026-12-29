@@ -710,11 +710,7 @@
     },
     {
       "name": "custom_hint",
-      "value": "兼容 OpenAI 或 Anthropic 接口，可添加多个"
-    },
-    {
-      "name": "llm_hint",
-      "value": "生成纪要、回答提问"
+      "value": "兼容 OpenAI 或 Anthropic 接口"
     },
     {
       "name": "local_transcript",
@@ -821,8 +817,32 @@
       "value": "正在检查"
     },
     {
-      "name": "view_release",
-      "value": "查看新版"
+      "name": "auto_updates",
+      "value": "自动检查更新"
+    },
+    {
+      "name": "update_available",
+      "value": "有新版本"
+    },
+    {
+      "name": "update_question",
+      "value": "自动检查 GitHub 上的新版本？"
+    },
+    {
+      "name": "updates_off",
+      "value": "不开启"
+    },
+    {
+      "name": "updates_on",
+      "value": "开启"
+    },
+    {
+      "name": "download_update",
+      "value": "下载新版"
+    },
+    {
+      "name": "sign_hap",
+      "value": "HAP 未签名，安装前需使用原签名。"
     },
     {
       "name": "check_updates",

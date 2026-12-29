@@ -234,6 +234,7 @@ func main() {
 	})
 	mygo.App.OnBeforeQuit(holdQuit)
 	mygo.App.OnQuit(func() {
+		updates.stop()
 		stopAgents()
 		core.Queue.Stop()
 		core.Close()
@@ -253,6 +254,7 @@ func main() {
 		fresh := core.FreshLibrary()
 		firstRun()
 		keepLanguage(fresh)
+		updates.start()
 		core.OnChange = recordingChanged
 		core.OnLibraryChange = func() { recordingChanged("") }
 		core.OnReady = notifyReady

@@ -30,6 +30,7 @@ import { TopicTree } from "./topics";
 import { SpeakerTracks } from "./tracks";
 import appIcon from "../resources/icon.svg";
 import { Guide, NoLLM, watchGuide } from "./guide";
+import { useUpdateBadge, watchUpdates } from "./updates";
 import { builtinModelLabel, Signal } from "./service";
 import { tr, UNNAMED } from "./i18n";
 
@@ -83,6 +84,7 @@ function App() {
     const offJob = watchVoiceJob();
     const offLive = watchLive();
     const offGuide = watchGuide();
+    const offUpdates = watchUpdates();
     const iv = setInterval(loadStatus, 15000);
     const followNav = (r: string) => {
       if (r.includes("focus=search")) {
@@ -116,7 +118,7 @@ function App() {
     document.addEventListener("click", click);
     document.addEventListener("keydown", key);
     return () => {
-      off(); offLibrary(); offPeople(); offJob(); offLive(); offGuide(); offNav(); clearInterval(iv);
+      off(); offLibrary(); offPeople(); offJob(); offLive(); offGuide(); offUpdates(); offNav(); clearInterval(iv);
       document.removeEventListener("contextmenu", ctx);
       document.removeEventListener("click", click);
       document.removeEventListener("keydown", key);
@@ -191,6 +193,7 @@ function afterImport(r: { ids: string[]; new: number; refused: number; problems?
 }
 
 function Side({ route }: { route: Route }) {
+  const hasUpdate = useUpdateBadge();
   const status = statusStore.use();
   const active = route.page === "rec" || route.page === "search" ? "library" : route.page === "person" ? "voices" : route.page;
   const q = status?.queue || [];
@@ -199,7 +202,7 @@ function Side({ route }: { route: Route }) {
   const owner = status?.owner || tr("我");
   const items: [string, string, IconType, string, number][] = [
     ["library", "#/", I.playlist, tr("全部录音"), 0], ["ask", "#/ask", I.ask, tr("问答"), 0], ["todos", "#/todos", I.todos, tr("待办"), status?.todos_mine || 0],
-    ["voices", "#/voices", I.voices, tr("声纹"), 0], ["settings", "#/settings", I.settings, tr("设置"), 0],
+    ["voices", "#/voices", I.voices, tr("声纹"), 0], ["settings", hasUpdate ? "#/settings?tab=about" : "#/settings", I.settings, tr("设置"), 0],
   ];
   const folder = route.page === "library" ? route.params.folder || "" : "";
   const meOn = route.page === "person" && route.name === owner;
@@ -210,7 +213,8 @@ function Side({ route }: { route: Route }) {
     <div class="side-body">
       <nav class="navs">
         ${items.map(([page, href, icon, label, badge]) => html`<button data-page=${page} class=${"nav" + (selected === page ? " on" : "")} aria-current=${selected === page ? "page" : undefined}
-          onClick=${() => nav(href, { root: true })}><${Icon} of=${icon} /><span class="grow">${label}</span>${badge ? html`<span class="count">${badge}</span>` : ""}</button>`)}
+          onClick=${() => nav(href, { root: true })}><${Icon} of=${icon} /><span class="grow">${label}</span>${badge ? html`<span class="count">${badge}</span>` : ""}
+          ${page === "settings" && hasUpdate && html`<span class="update-dot" role="img" aria-label=${tr("有新版本")}></span>`}</button>`)}
       </nav>
       <${FolderList} on=${folder} />
       <div class="side-foot">

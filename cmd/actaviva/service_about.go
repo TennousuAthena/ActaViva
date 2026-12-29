@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"os"
 
 	"github.com/egoist/mygo"
@@ -10,10 +9,6 @@ import (
 )
 
 func (Library) Project() core.ProjectInfo { return core.Project() }
-
-func (Library) CheckUpdate(ctx context.Context) (core.UpdateResult, error) {
-	return core.CheckUpdate(ctx)
-}
 
 // The page selects a destination, never a URL from an HTTP response.
 func (Library) OpenProject(page string) error {

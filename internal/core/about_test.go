@@ -49,6 +49,33 @@ func TestStableReleaseReplacesDevelopmentBuild(t *testing.T) {
 	}
 }
 
+func TestUpdatePreference(t *testing.T) {
+	library(t)
+	if pref := UpdateChecks(); pref.Answered || pref.Enabled || !FreshLibrary() {
+		t.Fatalf("fresh: %+v", pref)
+	}
+	if _, err := UpdateSettings(func(s *Settings) { s.AgentNet = "off"; s.Guide = "done" }); err != nil {
+		t.Fatal(err)
+	}
+	if pref := UpdateChecks(); pref.Answered || pref.Enabled {
+		t.Fatalf("older settings: %+v", pref)
+	}
+	for _, enabled := range []bool{false, true, false} {
+		if err := SetUpdateChecks(enabled); err != nil {
+			t.Fatal(err)
+		}
+		if err := BeginGuide(); err != nil {
+			t.Fatal(err)
+		}
+		if err := EndGuide(); err != nil {
+			t.Fatal(err)
+		}
+		if pref := UpdateChecks(); !pref.Answered || pref.Enabled != enabled || LoadSettings().AgentNet != "off" {
+			t.Fatalf("guide replay changed settings: %+v", pref)
+		}
+	}
+}
+
 func TestCheckUpdate(t *testing.T) {
 	const tag = releasesURL + "/tag/"
 	for _, tc := range []struct {
@@ -88,6 +115,9 @@ func TestCheckUpdate(t *testing.T) {
 					Header: http.Header{"Location": {tc.location}}}, nil
 			})
 			v, err := checkUpdate(t.Context(), rt, ProjectInfo{Version: "0.9.10"})
+			if (v.Version != "") != (v.State == "available") || (v.Version != "" && !strings.HasSuffix(tc.location, v.Version)) {
+				t.Fatalf("invalid install version: %+v", v)
+			}
 			if calls != 1 || (err != nil) != (tc.want == "") || v.State != tc.want || (err == nil && v.Text == "") {
 				t.Fatalf("got %+v, %v in %d calls, want %q", v, err, calls, tc.want)
 			}

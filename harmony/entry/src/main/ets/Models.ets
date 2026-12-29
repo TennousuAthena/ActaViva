@@ -455,12 +455,9 @@ export struct ModelSettings {
         if (!this.config.services?.length) {
           Row({ space: 12 }) {
             Image($r('app.media.ic_add')).width(18).height(18)
-            Column() {
-              Text($r('app.string.add_llm')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-              caption($r('app.string.llm_hint'))
-            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Text($r('app.string.add_llm')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).layoutWeight(1)
             Image($r('app.media.ic_chevronright')).width(18).height(18).margin({ right: 8 })
-          }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 16, right: 12, top: 8, bottom: 8 }).borderRadius(16)
+          }.width('100%').height(48).padding({ left: 16, right: 12 }).borderRadius(12)
             .backgroundColor($r('app.color.fill')).onClick(() => this.add())
         } else {
           ForEach(this.config.services || [], (m: Model, index: number) => { this.serviceRow(m, false, index) })

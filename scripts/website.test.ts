@@ -33,7 +33,8 @@ test('exclude CI, mismatched releases, unfinished uploads and unrelated files', 
     { ...dmg, browser_download_url: dmg.browser_download_url.replace(tag, tag + '-rc.1') },
     { ...dmg, browser_download_url: dmg.browser_download_url.replace('github.com', 'github.com.example.org') },
     ...['../' + dmg.name, 'ActaViva-macOS.zip', 'actaviva-0.8.3-ci-arm64.dmg', 'actaviva-0.8.3-beta-arm64.dmg',
-      'actaviva-0.8.2-arm64.dmg', 'actaviva-setup-0.8.3-i386.exe', 'ActaViva-0.8.3-signed.hap', 'install.sh', 'SHA256SUMS.txt'].map(asset)];
+      'actaviva-0.8.2-arm64.dmg', 'actaviva-setup-0.8.3-i386.exe', 'ActaViva-0.8.3-signed.hap', 'install.sh', 'SHA256SUMS.txt',
+      'update-darwin-arm64.json', 'actaviva-0.8.3-darwin-arm64.tar.gz', 'actaviva-0.8.3-windows-amd64.tar.gz'].map(asset)];
   expect(stableRelease({ ...data, assets: invalid })?.downloads).toEqual([]);
 });
 

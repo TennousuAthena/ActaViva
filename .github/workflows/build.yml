@@ -120,6 +120,7 @@ jobs:
       - name: Build
         env:
           MYGO_NATIVE_CACHE: ${{ runner.temp }}/native-builds
+          MYGO_UPDATER_PRIVATE_KEY: ${{ env.RELEASE_VERSION != '' && github.ref_type == 'tag' && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
         run: bun run build -- -platform "${{ matrix.platform }}"
       - name: Check AAC playback dependencies and the packaged command line
         if: matrix.name == 'Linux'
@@ -155,3 +156,4 @@ jobs:
             build/*/*.rpm
             build/*/*.tar.gz
             build/*/install.sh
+            build/*/update-*.json

@@ -70,8 +70,7 @@ export function LLMSection({ s, providers, found, scan, saved }: SectionProps) {
   const named = (v: PublicLLM) => (v.model ? `${v.title} · ${v.model}` : v.title);
   return html`<section class="set" id="set-llm">
     <h2 class="sec-h"><${Icon} of=${I.ai} />${tr("大模型")}</h2>
-    ${!list.length ? html`<button class="using none" onClick=${() => setOpen("new")}><${Icon} of=${I.add} /><span class="grow"><b>${tr("添加大模型")}</b>
-        <span class="dim">${tr("实时总结、生成纪要、回答提问")}</span></span><${Icon} of=${I.sub} /></button>`
+    ${!list.length ? html`<button class="using none" onClick=${() => setOpen("new")}><${Icon} of=${I.add} /><span class="grow"><b>${tr("添加大模型")}</b></span><${Icon} of=${I.sub} /></button>`
       : html`<div class="llms">${list.map(row)}</div>
         <div class="row llm-add"><button class="btn" onClick=${() => setOpen("new")}><${Icon} of=${I.add} />${tr("添加大模型…")}</button></div>`}
     ${list.length > 1 && html`<div class="form using-more">
@@ -104,7 +103,7 @@ function Sheet({ now, s, providers, found, scan, saved, close }: SectionProps & 
   const custom = providers.find((x) => x.id === "custom")!;
   return html`<${Modal} wide title=${tr("添加大模型")} onClose=${close}>
     <div class="svcs four">${main.map((x) => tile(x, x.maker !== brand(x) ? x.maker || "" : ""))}</div>
-    <div class="svcs one">${html`<button class="svc" onClick=${() => setPid("custom")}><${Logo} id="custom" /><span class="grow"><b>${custom.name}</b><span class="dim">${tr("兼容 OpenAI 或 Anthropic 接口的服务，可添加多个")}</span></span></button>`}</div>
+    <div class="svcs one">${html`<button class="svc" onClick=${() => setPid("custom")}><${Logo} id="custom" /><span class="grow"><b>${custom.name}</b><span class="dim">${tr("兼容 OpenAI 或 Anthropic 接口")}</span></span></button>`}</div>
     <div class="svc-h"><${Icon} of=${I.local} /><b>${tr("本机")}</b><span class="dim grow">${found === null ? tr("检测中") : here.length ? "" : tr("未检测到正在运行的服务")}</span>
       <button class="ibtn" aria-label=${tr("重新检测")} title=${tr("重新检测")} disabled=${found === null} onClick=${scan}><${Icon} of=${found === null ? I.loader : I.redo} spin=${found === null} /></button></div>
     ${here.length > 0 && html`<div class="svcs">${here.map((x) => { const n = found?.[x.id]?.models.chat.length || 0; return tile(x, x.relay ? tr("文字会转发至云端") : x.where === "local" && n ? tr`运行中 · ${n} 个模型` : tr("可用")); })}</div>`}
