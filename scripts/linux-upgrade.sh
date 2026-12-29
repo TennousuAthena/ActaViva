@@ -31,6 +31,9 @@ finish() {
     if [[ -n ${app:-} ]]; then kill "$app" 2>/dev/null; fi
     if [[ -n ${wm:-} ]]; then kill "$wm" 2>/dev/null; fi
     if [[ -n ${installed:-} ]]; then sudo dpkg --purge actaviva >/dev/null 2>&1; fi
+    if [[ -n ${profile_loaded:-} ]]; then
+        sudo apparmor_parser -R "$root/actaviva-upgrade" || result=1
+    fi
     rm -rf "$root"
     exit "$result"
 }
@@ -71,6 +74,30 @@ package_step() {
     log "Package command exited $code"
     return "$code"
 }
+
+# Ubuntu 24.04 can deny the user namespace WebKitGTK needs for bubblewrap.
+# Probe independently of either package. Keep WebKit's sandbox enabled and
+# grant just the installed executable this permission for the life of the job.
+check_sandbox() {
+    if bwrap --unshare-user --ro-bind / / /usr/bin/true > "$root/bwrap.log" 2>&1; then
+        log 'WebKit sandbox prerequisite: user namespace available'
+        return
+    fi
+    grep -Eio 'setting up (uid|gid) map|creating new namespace failed|operation not permitted|permission denied' \
+        "$root/bwrap.log" | tee -a "$logs/install.log" || true
+    [[ $(sysctl -n kernel.apparmor_restrict_unprivileged_userns) == 1 ]]
+    grep -Eiq '(setting up (uid|gid) map|creating new namespace failed): (permission denied|operation not permitted)' "$root/bwrap.log"
+    log 'Ubuntu restricts user namespaces. Load a temporary AppArmor profile for /opt/actaviva/actaviva only'
+    cat > "$root/actaviva-upgrade" <<'EOF'
+abi <abi/4.0>,
+profile actaviva-upgrade /opt/actaviva/actaviva flags=(unconfined) {
+    userns,
+}
+EOF
+    sudo apparmor_parser -a "$root/actaviva-upgrade"
+    profile_loaded=yes
+}
+
 # Openbox lists managed windows, even if a toolkit didn't set _NET_WM_PID.
 # Only accept an unowned window when its class and title both name ActaViva.
 # Closing it must still terminate the exact process that holds the test library.
@@ -86,7 +113,7 @@ gui_status() {
         wmctrl -lpx | awk '{print "window",$1,"pid",$3,"ActaViva class",(tolower($4) ~ /actaviva/ ? "yes" : "no")}'
         ps -C actaviva,WebKitNetworkProcess,WebKitWebProcess,xdg-desktop-portal,openbox -o pid,ppid,stat,comm,wchan || true
         if [[ -e $ACTAVIVA_HOME/.pipeline.lock ]]; then echo 'Queue lock file exists'; fi
-        grep -Eio 'panic:|fatal error|segmentation fault|cannot open display|error while loading shared libraries|symbol lookup error|GLIBC_[0-9.]+|permission denied|operation not permitted|accessibility bus|dbus|failed to create|failed to launch|bwrap|sandbox|readPIDFromPeer|WebKitWebProcess|WebKitNetworkProcess|SIG(SEGV|ABRT|TRAP|ILL|BUS)|libgtk-4|libwebkitgtk|libSqlitecore|cannot open shared object file|failed to load|unavailable|not found|GTK-(WARNING|ERROR)|Gdk-(WARNING|ERROR)|GLib-(WARNING|ERROR)' "$root/gui.log" | sort | uniq -c || true
+        grep -Eio 'panic:|fatal error|segmentation fault|cannot open display|error while loading shared libraries|symbol lookup error|GLIBC_[0-9.]+|permission denied|operation not permitted|accessibility bus|dbus|failed to create|failed to launch|bwrap|setting up (uid|gid) map|creating new namespace failed|cannot mount|cannot bind mount|cannot create directory|sandbox|readPIDFromPeer|WebKitWebProcess|WebKitNetworkProcess|SIG(SEGV|ABRT|TRAP|ILL|BUS)|libgtk-4|libwebkitgtk|libSqlitecore|cannot open shared object file|failed to load|unavailable|not found|GTK-(WARNING|ERROR)|Gdk-(WARNING|ERROR)|GLib-(WARNING|ERROR)' "$root/gui.log" | sort | uniq -c || true
     } | tee -a "$logs/install.log"
 }
 
@@ -162,6 +189,7 @@ for enabled in true false; do
     installed=yes
     package_step 'Install 0.8.4' apt-get install -y "$previous"
     check_installed
+    if [[ $enabled == true ]]; then check_sandbox; fi
     launch "$old"
     [[ ! -e $XDG_CONFIG_HOME/$new ]]
     # A second window key survives a normal rewrite when the GUI closes.
