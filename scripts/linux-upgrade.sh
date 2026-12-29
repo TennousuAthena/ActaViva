@@ -68,19 +68,26 @@ log 'Package hooks verified without AppArmor'
 (
     cd "$root/expected"
     for cmd in cat grep rm ln; do ln -s busybox "bin/$cmd"; done
-    mkdir -p proc/sys/kernel etc/apparmor.d/abi sys/kernel/security/apparmor
+    mkdir -p dev proc/sys/kernel etc/apparmor.d/abi sys/kernel/security/apparmor
+    # postinst redirects command -v to /dev/null. Without a writable target
+    # the shell skips the parser before the simulated denial can run.
+    touch dev/null
     echo 1 > proc/sys/kernel/apparmor_restrict_unprivileged_userns
     touch etc/apparmor.d/abi/4.0
     echo 'actaviva-webkit (unconfined)' > sys/kernel/security/apparmor/profiles
-    printf '#!/bin/sh\nexit 1\n' > bin/apparmor_parser
+    printf '#!/bin/sh\necho "$2" >&2\nexit 1\n' > bin/apparmor_parser
     chmod +x bin/apparmor_parser
     sudo chroot . /DEBIAN/postinst configure 2> warning
+    grep -Fxq -- '--replace' warning
     grep -q 'could not be loaded' warning
     [[ ! -L .$link ]]
     ln -s "$profile" ".$link"
     sudo chroot . /DEBIAN/postinst configure 2> warning
+    grep -Fxq -- '--replace' warning
+    grep -q 'could not be loaded' warning
     [[ -L .$link ]]
     sudo chroot . /DEBIAN/prerm remove 2> warning
+    grep -Fxq -- '--remove' warning
     grep -q 'could not be unloaded' warning
     [[ ! -L .$link ]]
 )
