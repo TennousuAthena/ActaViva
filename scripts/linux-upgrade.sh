@@ -71,24 +71,71 @@ package_step() {
     log "Package command exited $code"
     return "$code"
 }
+# Openbox lists managed windows, even if a toolkit didn't set _NET_WM_PID.
+# Only accept an unowned window when its class and title both name ActaViva.
+# Closing it must still terminate the exact process that holds the test library.
+windows() {
+    wmctrl -lpx | awk -v pid="$app" '
+        $3 == pid || ($3 == 0 && tolower($4) ~ /actaviva/ && $6 == "ActaViva") {print $1, $3}'
+}
+
+gui_status() {
+    # Never export window titles, command lines, paths or raw stderr.
+    {
+        echo "GUI pid=$app"
+        wmctrl -lpx | awk '{print "window",$1,"pid",$3,"ActaViva class",(tolower($4) ~ /actaviva/ ? "yes" : "no")}'
+        ps -C actaviva,WebKitNetworkProcess,WebKitWebProcess,xdg-desktop-portal,openbox -o pid,ppid,stat,comm,wchan || true
+        if [[ -e $ACTAVIVA_HOME/.pipeline.lock ]]; then echo 'Queue lock file exists'; fi
+        grep -Eio 'panic:|fatal error|segmentation fault|cannot open display|error while loading shared libraries|symbol lookup error|GLIBC_[0-9.]+|permission denied|operation not permitted|accessibility bus|dbus|failed to create|failed to launch|bwrap|sandbox|readPIDFromPeer|WebKitWebProcess|WebKitNetworkProcess|SIG(SEGV|ABRT|TRAP|ILL|BUS)|libgtk-4|libwebkitgtk|libSqlitecore|cannot open shared object file|failed to load|unavailable|not found|GTK-(WARNING|ERROR)|Gdk-(WARNING|ERROR)|GLib-(WARNING|ERROR)' "$root/gui.log" | sort | uniq -c || true
+    } | tee -a "$logs/install.log"
+}
+
 launch() {
     log "Open and close $1"
-    local window
-    # A previous clean shutdown leaves an unlocked file behind.
-    rm -f "$ACTAVIVA_HOME/.pipeline.lock"
+    local window='' owner held=false code=0 start=$SECONDS lock="$ACTAVIVA_HOME/.pipeline.lock"
     /usr/bin/actaviva > "$root/gui.log" 2>&1 &
     app=$!
-    window=$(timeout 45 xdotool search --sync --onlyvisible --pid "$app" | sed -n '1p')
-    timeout 30 bash -c 'until test -e "$ACTAVIVA_HOME/.pipeline.lock"; do sleep 0.2; done'
+    while (( SECONDS - start < 60 )); do
+        if ! kill -0 "$app" 2>/dev/null; then
+            wait "$app" || code=$?
+            log "GUI exited before opening, status $code"
+            gui_status
+            app=
+            return 1
+        fi
+        if read -r window owner < <(windows) && xwininfo -id "$window" 2>/dev/null | grep 'Map State: IsViewable' >/dev/null; then
+            log "Mapped window $window, window PID $owner, app PID $app after $((SECONDS - start)) seconds"
+            if ! xdotool search --onlyvisible --pid "$app" | grep -Fx "$((window))" >/dev/null; then
+                log 'xdotool did not match the mapped window by PID'
+            fi
+            break
+        fi
+        window=''
+        sleep 0.2
+    done
+    [[ -n $window ]] || { gui_status; return 1; }
+    # The lock file itself survives shutdown. Require this process to hold
+    # an exclusive lock on its inode before close, and release it on exit.
+    for _ in {1..100}; do
+        if [[ -f $lock ]] && awk -v pid="$app" -v ino="$(stat -c %i "$lock")" '
+            $2 == "FLOCK" && $4 == "WRITE" && $5 == pid && $6 ~ ":" ino "$" {held=1}
+            END {exit !held}' /proc/locks; then held=true; break; fi
+        sleep 0.1
+    done
+    [[ $held == true ]] || { gui_status; return 1; }
+    flock -n -E 75 "$lock" true || code=$?
+    [[ $code == 75 ]] || { gui_status; return 1; }
     timeout 10 xdotool windowactivate --sync "$window"
     xdotool windowsize "$window" 980 680
     sleep 1
     xdotool key alt+F4
-    timeout 30 tail --pid="$app" -f /dev/null
+    timeout 30 tail --pid="$app" -f /dev/null || { gui_status; return 1; }
     wait "$app"
     app=
+    flock -n "$lock" true
     [[ -s $XDG_CONFIG_HOME/$1/window-state.json ]]
     cmp "$root/expected.probe" "$ACTAVIVA_HOME/library.probe"
+    log "Closed $1 and released library"
 }
 
 export GSK_RENDERER=cairo WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_DISABLE=shm MYGO_LOCALE=en
