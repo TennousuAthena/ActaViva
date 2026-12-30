@@ -84,6 +84,9 @@ import Foundation
                     try await Task.sleep(for: .milliseconds(350))
                 }
             } catch {
+                if let failure = error as? Library.Failure, !failure.message.isEmpty {
+                    _ = output.yield(.notice(failure.message))
+                }
                 output.finish(throwing: error)
             }
         }

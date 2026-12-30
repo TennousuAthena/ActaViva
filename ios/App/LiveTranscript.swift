@@ -109,9 +109,6 @@ struct CompletedCapture: Encodable, Sendable {
                 }
             } catch {
                 self?.incomplete = true
-                if let failure = error as? Library.Failure, !failure.message.isEmpty {
-                    self?.notice = failure.message
-                }
             }
             guard let self, !Task.isCancelled else { return }
             if finalFrame == nil || incomplete { incomplete = true; failed = true; draft = ""; source.cancel() }
