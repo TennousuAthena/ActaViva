@@ -67,6 +67,7 @@ const (
 	omlxAutoMergeGap   = 0.04
 	omlxAutoMinRaw     = 0.10
 	omlxProbeMaxTokens = 6
+	omlxGroundedMin    = 1.5
 )
 
 // loopPads are the silences (before, after) a chunk is sent with, tried in
@@ -954,6 +955,7 @@ func mergeProbedChunks(duration float64, baseSilences, sents [][2]float64, langs
 	if len(sents) == 0 {
 		return nil, nil
 	}
+	langs = resolveGroundedLanguages(sents, langs, omlxGroundedMin)
 	only := langs[0]
 	same := only != ""
 	for _, l := range langs[1:] {
@@ -1012,6 +1014,50 @@ func mergeProbedChunks(duration float64, baseSilences, sents [][2]float64, langs
 		i = j
 	}
 	return chunks, chunkLangs
+}
+
+// resolveGroundedLanguages treats a detected language as grounded only if it
+// appears on at least one sentence of minGrounded seconds or longer. When a
+// recording has at least one grounded sentence, an ungrounded short sentence
+// adopts the language of its nearest grounded neighbors if both sides agree;
+// otherwise it falls back to "" (standalone auto-detect) instead of pinning a
+// noisy short-clip guess. Recordings made entirely of short sentences are left
+// unchanged.
+func resolveGroundedLanguages(sents [][2]float64, langs []string, minGrounded float64) []string {
+	grounded := map[string]bool{}
+	for i, s := range sents {
+		if langs[i] != "" && s[1]-s[0] >= minGrounded {
+			grounded[langs[i]] = true
+		}
+	}
+	out := append([]string(nil), langs...)
+	if len(grounded) == 0 {
+		return out
+	}
+	for i := range sents {
+		if out[i] == "" || grounded[out[i]] {
+			continue
+		}
+		var left, right string
+		for j := i - 1; j >= 0; j-- {
+			if langs[j] != "" && grounded[langs[j]] {
+				left = langs[j]
+				break
+			}
+		}
+		for j := i + 1; j < len(sents); j++ {
+			if langs[j] != "" && grounded[langs[j]] {
+				right = langs[j]
+				break
+			}
+		}
+		if left != "" && left == right {
+			out[i] = left
+		} else {
+			out[i] = ""
+		}
+	}
+	return out
 }
 
 // cut is the PCM of a chunk, as the skill's WavCutter takes it: int(start·rate)

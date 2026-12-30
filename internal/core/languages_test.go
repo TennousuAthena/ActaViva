@@ -522,6 +522,43 @@ func TestAutoDetectChunkingPreservesShortRepliesAndCloudParity(t *testing.T) {
 	}
 }
 
+func TestResolveGroundedLanguages(t *testing.T) {
+	// 1. Ungrounded short Thai ("嗯") and English ("OK") flanked by grounded
+	// Chinese adopt Chinese so the whole monolingual recording merges.
+	sents := [][2]float64{{0, 5.8}, {6.3, 6.8}, {7.3, 12.5}, {13.0, 13.9}, {14.4, 17.0}}
+	got := resolveGroundedLanguages(sents, []string{"Chinese", "Thai", "Chinese", "English", "Chinese"}, omlxGroundedMin)
+	want := []string{"Chinese", "Chinese", "Chinese", "Chinese", "Chinese"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ungrounded backchannels: got %v, want %v", got, want)
+	}
+
+	// 2. Grounded short Chinese ("我去谈。") flanked by English stays Chinese
+	// because another >= 1.5 s sentence in the recording is Chinese.
+	vendor := [][2]float64{{0, 3.3}, {3.7, 6.8}, {7.2, 8.1}, {8.5, 10.8}, {11.2, 14.8}}
+	gotVendor := resolveGroundedLanguages(vendor, []string{"Chinese", "English", "Chinese", "English", "Chinese"}, omlxGroundedMin)
+	wantVendor := []string{"Chinese", "English", "Chinese", "English", "Chinese"}
+	if !slices.Equal(gotVendor, wantVendor) {
+		t.Fatalf("grounded short Chinese between English: got %v, want %v", gotVendor, wantVendor)
+	}
+
+	// 3. Ungrounded short sentence between DIFFERENT grounded neighbors falls
+	// back to "" (standalone auto-detect) instead of pinning Thai or guessing.
+	mixed := [][2]float64{{0, 4.0}, {4.5, 5.0}, {5.5, 9.5}}
+	gotMixed := resolveGroundedLanguages(mixed, []string{"English", "Thai", "Chinese"}, omlxGroundedMin)
+	wantMixed := []string{"English", "", "Chinese"}
+	if !slices.Equal(gotMixed, wantMixed) {
+		t.Fatalf("ungrounded between different neighbors: got %v, want %v", gotMixed, wantMixed)
+	}
+
+	// 4. All-short recording (no sentence >= 1.5 s): rule does not activate.
+	allShort := [][2]float64{{0, 0.9}, {1.4, 1.9}, {2.4, 3.2}}
+	inShort := []string{"Chinese", "Japanese", "Chinese"}
+	gotShort := resolveGroundedLanguages(allShort, inShort, omlxGroundedMin)
+	if !slices.Equal(gotShort, inShort) {
+		t.Fatalf("all-short recording changed: got %v, want %v", gotShort, inShort)
+	}
+}
+
 func TestDefaultLanguageAndLegacySettingsCompat(t *testing.T) {
 	savedHome := Home
 	t.Cleanup(func() { Home = savedHome })
