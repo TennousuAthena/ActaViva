@@ -775,16 +775,19 @@ private func convert() throws {
             for _ in 0..<5 { multi += zh + gap } // ~30s -> window 1
             multi += en + gap + ja + gap         // ~11s -> window 2
             let longURL = URL.temporaryDirectory.appending(path: "tiny-multi-window.wav")
-            let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
-            let out = try AVAudioFile(forWriting: longURL, settings: [
-                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000,
-                AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
-            ], commonFormat: .pcmFormatFloat32, interleaved: false)
-            let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(multi.count))!
-            buf.frameLength = buf.frameCapacity
-            multi.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: multi.count) }
-            try out.write(from: buf)
+            try? fm.removeItem(at: longURL)
+            do {
+                let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+                let out = try AVAudioFile(forWriting: longURL, settings: [
+                    AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000,
+                    AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+                    AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+                ], commonFormat: .pcmFormatFloat32, interleaved: false)
+                let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(multi.count))!
+                buf.frameLength = buf.frameCapacity
+                multi.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: multi.count) }
+                try out.write(from: buf)
+            }
             let longID: String = try await library.call("addMedia", ["value": longURL.path])
             let ckpt = tinyHome.appending(path: "recordings").appending(path: longID).appending(path: "pending-tiny.json")
             let waitCkpt = Date().addingTimeInterval(90)
