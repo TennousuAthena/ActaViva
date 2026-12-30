@@ -892,9 +892,9 @@ extension Screens {
 }
 
 extension Screens {
-    private func models(_ args: [String], language: String = "zh-Hans") {
+    private func models(_ args: [String], language: String = "zh-Hans", appearance: XCUIDevice.Appearance = .light) {
         continueAfterFailure = false
-        device.appearance = .light
+        device.appearance = appearance
         let region = language == "zh-Hant" ? "zh_TW" : language == "en" ? "en_US" : "zh_CN"
         let title = language == "zh-Hant" ? "設定" : language == "en" ? "Settings" : "设置"
         app.launchArguments = ["-AppleLanguages", "(" + language + ")", "-AppleLocale", region] + args
@@ -903,11 +903,14 @@ extension Screens {
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         settings.tap()
         locate("model-settings").tap()
-        if pad && args.contains("UICTContentSizeCategoryAccessibilityXXXL") {
-            // The iPad sheet only creates rows down to “Choose service” at this size.
-            let form = app.collectionViews.containing(.button, identifier: "offline-models").firstMatch
+        if args.contains("UICTContentSizeCategoryAccessibilityXXXL") {
+            // At XXXL dynamic type the lazy Form only creates rows down to the
+            // first few transcription items until scrolled.
+            let form = app.collectionViews.firstMatch
             XCTAssertTrue(form.waitForExistence(timeout: 5))
-            if !locate("recognition-language").exists { form.swipeUp(velocity: .slow) }
+            for _ in 0..<2 where !locate("recognition-language").exists {
+                form.swipeUp(velocity: .slow)
+            }
         }
         XCTAssertTrue(locate("recognition-language").waitForExistence(timeout: 5))
     }
@@ -1035,15 +1038,26 @@ extension Screens {
             ("en", "en", false, false),
             ("large", "zh-Hans", false, true),
         ] {
-            device.appearance = dark ? .dark : .light
             var args = ["-empty", "-offline"]
+            if dark { args += ["-appearance", "dark"] }
             if large { args += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
-            models(args, language: lang)
-            XCTAssertTrue(locate("offline-models").waitForExistence(timeout: 5))
-            locate("offline-models").tap()
+            models(args, language: lang, appearance: dark ? .dark : .light)
+            let offline = locate("offline-models")
+            if !offline.exists || !offline.isHittable { app.collectionViews.firstMatch.swipeDown(velocity: .slow) }
+            XCTAssertTrue(offline.waitForExistence(timeout: 5))
+            offline.tap()
             let packsLink = locate("tiny-packs")
             if !packsLink.waitForExistence(timeout: 4) { app.swipeUp(velocity: .slow) }
             XCTAssertTrue(packsLink.waitForExistence(timeout: 5))
+            if !large {
+                let sizeText = lang == "en" ? "About 37–46 MB" : lang == "zh-Hant" ? "約 37–46 MB" : "约 37–46 MB"
+                XCTAssertTrue(app.staticTexts[sizeText].exists, "missing size text: " + sizeText)
+                let unavailable = lang == "en" ? "System transcription is unavailable. Download a language pack."
+                    : lang == "zh-Hant" ? "系統轉寫無法使用，請下載語言套件。"
+                    : "系统转写不可用，请下载语言包。"
+                XCTAssertTrue(app.staticTexts[unavailable].exists, "missing unavailable footer: " + unavailable)
+                XCTAssertFalse(app.staticTexts["未下载语言包时，系统转写可离线备用。"].exists)
+            }
             try await shot("tiny-downloads-" + tag)
             packsLink.tap()
             let zhAction = locate("pack-action-zh.tzf.gz")

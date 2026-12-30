@@ -618,7 +618,7 @@ private func convert() throws {
     await library.close()
 }
 
-@MainActor private func tinyASRIntegration() async throws {
+@MainActor private func tinyASRIntegration(homeName: String = "TinyOffline", standaloneRSS: Bool = false) async throws {
     let packSource = URL.documentsDirectory.appending(path: "tiny-packs")
     let required = ["silero_vad.onnx.gz", "tinylid.bin.gz", "zh.tzf.gz", "en-ru-uk.tzf.gz", "ja.tzf.gz"]
     let fm = FileManager.default
@@ -626,7 +626,7 @@ private func convert() throws {
         print("Audio SKIP uncached TinyASR packs")
         return
     }
-    let tinyHome = URL.applicationSupportDirectory.appending(path: "TinyOffline")
+    let tinyHome = URL.applicationSupportDirectory.appending(path: homeName)
     try? fm.removeItem(at: tinyHome)
     let store = LibraryStore(offline: true)
     await store.open(tinyHome)
@@ -643,10 +643,18 @@ private func convert() throws {
         let dst = packDest.appending(path: name)
         if !fm.fileExists(atPath: dst.path) { try fm.copyItem(at: packSource.appending(path: name), to: dst) }
     }
+    func fullMatch(_ name: String, _ text: String) -> Bool {
+        let lower = text.lowercased()
+        switch name {
+        case "Japanese": return text.contains("図書館") && text.contains("開きます") && text.contains("本を読みます")
+        case "Chinese": return (text.contains("图书馆") || text.contains("圖書館")) && (text.contains("开门") || text.contains("開門")) && (text.contains("看书") || text.contains("看書"))
+        default: return lower.contains("open") && lower.contains("library") && lower.contains("opens")
+        }
+    }
     // 1. Install only zh pack -> Japanese clip must report missing Japanese pack, then retry succeeds after adding ja pack.
     for f in ["silero_vad.onnx.gz", "tinylid.bin.gz", "zh.tzf.gz"] { try stagePack(f) }
     let jaURL = URL.documentsDirectory.appending(path: "Japanese.wav")
-    if fm.fileExists(atPath: jaURL.path) {
+    if !standaloneRSS && fm.fileExists(atPath: jaURL.path) {
         let id: String = try await library.call("addMedia", ["value": jaURL.path])
         let deadline = Date().addingTimeInterval(120)
         var failedDetail: Detail?
@@ -667,7 +675,7 @@ private func convert() throws {
             try check(d.item.status != "failed", "ja retry failed: " + d.item.error)
             if d.item.status == "ready" {
                 let text = d.lines.map(\.text).joined(separator: " ")
-                try check(text.contains("図書館"), "ja retry text: " + text)
+                try check(fullMatch("Japanese", text), "ja retry text: " + text)
                 pass("TinyASR missing-pack error then retry succeeded: " + text)
                 break
             }
@@ -700,7 +708,6 @@ private func convert() throws {
             memPeak = max(memPeak, memory())
             try await Task.sleep(for: .milliseconds(200))
         }
-        let liveText = recorder.preview?.turns.map(\.text).joined(separator: " ") ?? ""
         guard let id = await recorder.stop() else { throw Library.Failure(message: "tiny save " + name) }
         let deadline = Date().addingTimeInterval(180)
         repeat {
@@ -708,22 +715,96 @@ private func convert() throws {
             let d: Detail = try await library.call("detail", ["id": id])
             try check(d.item.status != "failed", d.item.error)
             if d.item.status == "ready" {
+                let liveText = d.preview?.map(\.text).joined(separator: " ") ?? ""
                 let fileText = d.lines.map(\.text).joined(separator: " ")
-                let ok: Bool = switch name {
-                case "Japanese": fileText.contains("図書館")
-                case "Chinese": fileText.contains("图书馆") || fileText.contains("圖書館")
-                default: fileText.lowercased().contains("library")
-                }
-                try check(ok, "tiny mismatch " + name + ": " + fileText)
+                try check(fullMatch(name, liveText), "tiny live incomplete " + name + ": " + liveText)
+                try check(fullMatch(name, fileText), "tiny file mismatch " + name + ": " + fileText)
                 pass("TinyASR " + name + " live=[" + liveText + "] file=[" + fileText + "]")
                 break
             }
             try await Task.sleep(for: .milliseconds(200))
         } while Date() < deadline
     }
+    if !standaloneRSS {
+        // 2. Stopping without trailing 450 ms silence must flush the remaining voiced clause.
+        if fm.fileExists(atPath: jaURL.path) {
+            let file = try OfflineHost.file(jaURL)
+            let pcm = try OfflineHost.read(file, limit: Int(file.length)).map { Int16(clamping: Int($0 * 32768)) }
+            let input = Synthetic()
+            let recorder = Recorder(input: input, feedback: Feedback(), transcriber: TinyLiveReader(route))
+            await recorder.start()
+            guard let track = input.track else { throw Library.Failure(message: "no flush input") }
+            pcm.withUnsafeBufferPointer(track.append)
+            guard let id = await recorder.stop() else { throw Library.Failure(message: "tiny flush save") }
+            let d: Detail = try await library.call("detail", ["id": id])
+            let flushed = d.preview?.map(\.text).joined(separator: " ") ?? ""
+            try check(fullMatch("Japanese", flushed), "tiny stop flush incomplete: " + flushed)
+            pass("TinyASR stop-flush without trailing silence: [" + flushed + "]")
+        }
+        // 3. Interrupted multi-window transcription writes pending-tiny.json and resumes after reopen.
+        let zhURL = URL.documentsDirectory.appending(path: "Chinese.wav")
+        let enURL = URL.documentsDirectory.appending(path: "sentence.wav")
+        if fm.fileExists(atPath: zhURL.path), fm.fileExists(atPath: enURL.path), fm.fileExists(atPath: jaURL.path) {
+            let zh = try OfflineHost.read(try OfflineHost.file(zhURL), limit: 16000 * 30)
+            let en = try OfflineHost.read(try OfflineHost.file(enURL), limit: 16000 * 30)
+            let ja = try OfflineHost.read(try OfflineHost.file(jaURL), limit: 16000 * 30)
+            let gap = [Float](repeating: 0, count: 16000)
+            var multi: [Float] = []
+            for _ in 0..<5 { multi += zh + gap } // ~30s -> window 1
+            multi += en + gap + ja + gap         // ~11s -> window 2
+            let longURL = URL.temporaryDirectory.appending(path: "tiny-multi-window.wav")
+            let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+            let out = try AVAudioFile(forWriting: longURL, settings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000,
+                AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+            ], commonFormat: .pcmFormatFloat32, interleaved: false)
+            let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(multi.count))!
+            buf.frameLength = buf.frameCapacity
+            multi.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: multi.count) }
+            try out.write(from: buf)
+            let longID: String = try await library.call("addMedia", ["value": longURL.path])
+            let ckpt = tinyHome.appending(path: "recordings").appending(path: longID).appending(path: "pending-tiny.json")
+            let waitCkpt = Date().addingTimeInterval(90)
+            var sawCkpt = false
+            while Date() < waitCkpt {
+                if fm.fileExists(atPath: ckpt.path) {
+                    sawCkpt = true
+                    let _: Bool = try await library.call("memoryWarning", [String: String]())
+                    break
+                }
+                let d: Detail = try await library.call("detail", ["id": longID])
+                if d.item.status == "ready" || d.item.status == "failed" { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            try check(sawCkpt, "pending-tiny.json was not written after window 1")
+            await library.close()
+            try check(fm.fileExists(atPath: ckpt.path), "pending-tiny.json missing before reopen")
+            let reopened = LibraryStore(offline: true)
+            await reopened.open(tinyHome)
+            try check(reopened.opened, reopened.failure ?? "reopen tiny library")
+            let _: Bool = try await library.call("kickQueue", [String: String]())
+            let resumeDeadline = Date().addingTimeInterval(180)
+            var resumedText = ""
+            while Date() < resumeDeadline {
+                let d: Detail = try await library.call("detail", ["id": longID])
+                try check(d.item.status != "failed", "resumed transcribe failed: " + d.item.error)
+                if d.item.status == "ready" {
+                    resumedText = d.lines.map(\.text).joined(separator: " ")
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            try check(!fm.fileExists(atPath: ckpt.path), "pending-tiny.json left behind after completion")
+            try check(resumedText.contains("图书馆") && resumedText.lowercased().contains("library") && resumedText.contains("図書館"),
+                      "resumed transcript incomplete: " + resumedText)
+            pass("TinyASR interrupted multi-window checkpoint resumed after reopen")
+        }
+    }
     let _: Bool = try await library.call("memoryWarning", [String: String]())
     let memAfter = memory()
-    pass("TinyASR simulator RSS KiB before=\(memBefore) peak=\(memPeak) afterWarning=\(memAfter) (simulator only, not physical device)")
+    let label = standaloneRSS ? "TinyASR standalone simulator RSS" : "TinyASR simulator RSS"
+    pass("\(label) KiB before=\(memBefore) peak=\(memPeak) afterWarning=\(memAfter) (simulator only, not physical device)")
     await library.close()
 }
 
@@ -796,6 +877,11 @@ private func compatibility() async throws {
 }
 
 @MainActor private func run() async throws {
+    if CommandLine.arguments.contains("-tiny-rss") {
+        try await tinyASRIntegration(homeName: "TinyRSS", standaloneRSS: true)
+        pass("TINY_RSS_DONE")
+        return
+    }
     let store = LibraryStore()
     await store.open(home)
     try check(store.opened, store.failure ?? "open failed")

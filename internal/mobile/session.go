@@ -309,7 +309,7 @@ func (s *Session) answer(ctx context.Context, id int64, method string, args []by
 	case method == "tinyCaption":
 		return s.captions.read(ctx, r.Value, r.Enabled)
 	case method == "tinyPreview":
-		return s.captions.readTurns(ctx, r.Value, r.Was, r.Index, r.Mic, r.System, r.Enabled)
+		return s.captions.readTurns(ctx, r.Value, r.Was, r.Index, r.Mic, r.System, r.Enabled, r.Model == "flush")
 	case method == "memoryWarning":
 		s.captions.stopAll()
 		core.TinyMemoryWarning()

@@ -105,6 +105,36 @@ func (p *TinyPreview) Feed(ctx context.Context, pcm []byte, caption func(string,
 	return nil
 }
 
+// Flush decodes any remaining voiced audio buffered when recording stops or
+// pauses, without changing clause boundaries during ongoing speech.
+func (p *TinyPreview) Flush(ctx context.Context, caption func(string, int, int), warn func(string)) error {
+	if !p.voiced || len(p.pcm) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var t SpeechTranscript
+	if err := p.recognizer.recognize(ctx, p.pcm, p.base, &t, nil); err != nil {
+		return err
+	}
+	if len(t.Gaps) > 0 && !p.warned {
+		p.warned = true
+		if warn != nil {
+			warn((&tinyMissing{t.Gaps[0].Language}).Error())
+		}
+	}
+	for _, s := range t.Segments {
+		if caption != nil {
+			caption(s.Text, int(math.Round(s.Start*tinyRate)), int(math.Round(s.End*tinyRate)))
+		}
+	}
+	p.discard(len(p.pcm))
+	p.voiced = false
+	p.quiet = 0
+	return nil
+}
+
 func (p *TinyPreview) discard(n int) {
 	p.base += int64(n)
 	p.pcm = p.pcm[:copy(p.pcm, p.pcm[n:])]

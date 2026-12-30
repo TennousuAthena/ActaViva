@@ -266,7 +266,6 @@ struct LanguagePacksView: View {
                             }
                         }
                         .padding(.vertical, 2)
-                        .accessibilityIdentifier("pack-" + pack.file)
                     }
                 }
             }

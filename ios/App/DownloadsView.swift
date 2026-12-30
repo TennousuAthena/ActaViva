@@ -115,7 +115,11 @@ struct DownloadsView: View {
             } footer: {
                 if models.route?.usesSystemLanguage == true { Text(systemLanguageNotice) }
                 else if tinySelected && config?.tinyReady != true {
-                    Text(tr("未下载语言包时，系统转写可离线备用。"))
+                    if models.systemReady {
+                        Text(tr("未下载语言包时，系统转写可离线备用。"))
+                    } else {
+                        Text(tr("系统转写不可用，请下载语言包。"))
+                    }
                 } else if LocalRoute.automatic(config?.language ?? "") {
                     if !models.downloaded.contains(.recognition) && config?.tinyReady != true {
                         Text(tr("自动检测语言需要下载转写模型。"))
@@ -129,7 +133,7 @@ struct DownloadsView: View {
             }
             if config?.tinyAvailable == true {
                 Section {
-                    LabeledContent(tr("轻量 · TinyASR"), value: tr("约 31–40 MB"))
+                    LabeledContent(tr("轻量 · TinyASR"), value: tr("约 37–46 MB"))
                     if tinySelected {
                         LabeledContent(tr("状态"), value: tr("已启用"))
                     } else {

@@ -74,5 +74,9 @@ grep -q 'Audio PASS Keychain saved, SIGKILL' "$out/kill.log"
 # every input. Exercise real weights on the CPU, without changing the app.
 SIMCTL_CHILD_SPEECH_COREML_COMPUTE_UNITS=cpuOnly xcrun simctl launch --console-pty "$device" "$id" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN | tee "$out/reopen.log"
 grep -q 'Audio PASS DONE' "$out/reopen.log"
+if [[ -n "${ACTAVIVA_TINY_PACKS:-}" ]]; then
+  xcrun simctl launch --console-pty "$device" "$id" -tiny-rss -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN | tee "$out/tiny-rss.log"
+  grep -q 'Audio PASS TINY_RSS_DONE' "$out/tiny-rss.log"
+fi
 if LC_ALL=C grep -arl 'synthetic-test-' "$data"; then echo 'Key in container' >&2; exit 1; fi
 echo 'Audio PASS no key in container'
