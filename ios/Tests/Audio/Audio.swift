@@ -741,6 +741,28 @@ private func convert() throws {
             try check(fullMatch("Japanese", flushed), "tiny stop flush incomplete: " + flushed)
             pass("TinyASR stop-flush without trailing silence: [" + flushed + "]")
         }
+        // 2b. Pausing without trailing silence flushes the buffered clause before stop.
+        if fm.fileExists(atPath: jaURL.path) {
+            let file = try OfflineHost.file(jaURL)
+            let pcm = try OfflineHost.read(file, limit: Int(file.length)).map { Int16(clamping: Int($0 * 32768)) }
+            let input = Synthetic()
+            let recorder = Recorder(input: input, feedback: Feedback(), transcriber: TinyLiveReader(route))
+            await recorder.start()
+            guard let track = input.track else { throw Library.Failure(message: "no pause-flush input") }
+            pcm.withUnsafeBufferPointer(track.append)
+            recorder.pause()
+            let pauseDeadline = Date().addingTimeInterval(30)
+            var pausedText = ""
+            while Date() < pauseDeadline {
+                pausedText = recorder.preview?.turns.map(\.text).joined(separator: " ") ?? ""
+                if fullMatch("Japanese", pausedText) { break }
+                try check(recorder.preview?.failed == false, "tiny pause flush failed")
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try check(fullMatch("Japanese", pausedText), "tiny pause flush incomplete: " + pausedText)
+            _ = await recorder.stop()
+            pass("TinyASR pause-flush without trailing silence: [" + pausedText + "]")
+        }
         // 3. Interrupted multi-window transcription writes pending-tiny.json and resumes after reopen.
         let zhURL = URL.documentsDirectory.appending(path: "Chinese.wav")
         let enURL = URL.documentsDirectory.appending(path: "sentence.wav")

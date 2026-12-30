@@ -905,8 +905,10 @@ extension Screens {
         locate("model-settings").tap()
         if args.contains("UICTContentSizeCategoryAccessibilityXXXL") {
             // At XXXL dynamic type the lazy Form only creates rows down to the
-            // first few transcription items until scrolled.
-            let form = app.collectionViews.firstMatch
+            // first few transcription items until scrolled. Target the Models
+            // Form itself (not the iPad split-view list behind the sheet).
+            let modelsForm = app.collectionViews.containing(.button, identifier: "offline-models").firstMatch
+            let form = modelsForm.waitForExistence(timeout: 3) ? modelsForm : app.collectionViews.element(boundBy: max(0, app.collectionViews.count - 1))
             XCTAssertTrue(form.waitForExistence(timeout: 5))
             for _ in 0..<2 where !locate("recognition-language").exists {
                 form.swipeUp(velocity: .slow)
@@ -1043,7 +1045,10 @@ extension Screens {
             if large { args += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
             models(args, language: lang, appearance: dark ? .dark : .light)
             let offline = locate("offline-models")
-            if !offline.exists || !offline.isHittable { app.collectionViews.firstMatch.swipeDown(velocity: .slow) }
+            if !offline.exists || !offline.isHittable {
+                let form = app.collectionViews.containing(.button, identifier: "recognition-language").firstMatch
+                if form.exists { form.swipeDown(velocity: .slow) } else { app.collectionViews.firstMatch.swipeDown(velocity: .slow) }
+            }
             XCTAssertTrue(offline.waitForExistence(timeout: 5))
             offline.tap()
             let packsLink = locate("tiny-packs")
@@ -1051,11 +1056,12 @@ extension Screens {
             XCTAssertTrue(packsLink.waitForExistence(timeout: 5))
             if !large {
                 let sizeText = lang == "en" ? "About 37–46 MB" : lang == "zh-Hant" ? "約 37–46 MB" : "约 37–46 MB"
-                XCTAssertTrue(app.staticTexts[sizeText].exists, "missing size text: " + sizeText)
+                let sizePred = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", sizeText, sizeText)
+                XCTAssertTrue(app.staticTexts.matching(sizePred).firstMatch.waitForExistence(timeout: 3), "missing size text: " + sizeText)
                 let unavailable = lang == "en" ? "System transcription is unavailable. Download a language pack."
                     : lang == "zh-Hant" ? "系統轉寫無法使用，請下載語言套件。"
                     : "系统转写不可用，请下载语言包。"
-                XCTAssertTrue(app.staticTexts[unavailable].exists, "missing unavailable footer: " + unavailable)
+                XCTAssertTrue(app.staticTexts[unavailable].waitForExistence(timeout: 3), "missing unavailable footer: " + unavailable)
                 XCTAssertFalse(app.staticTexts["未下载语言包时，系统转写可离线备用。"].exists)
             }
             try await shot("tiny-downloads-" + tag)
