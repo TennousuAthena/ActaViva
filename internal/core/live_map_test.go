@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLiveOutlineHasEvidence(t *testing.T) {
@@ -107,6 +109,77 @@ func TestSummaryUsesOnlyApprovedNotesModel(t *testing.T) {
 	}
 	if _, err = SummarizeLive(t.Context(), target.Selection, lines); err == nil || chosen.asked() != 2 || other.asked() != 0 {
 		t.Fatal("recording followed changed notes service")
+	}
+}
+
+func TestLiveSummaryErrorsDuringNotes(t *testing.T) {
+	library(t)
+	server := newFakeLLM(t, http.StatusRequestTimeout, "")
+	v := LLMService{Provider: "magpie", ID: "relay", BaseURL: server.URL, Model: "selected"}
+	v.Consent = v.Notice().Scope
+	s := services(v)
+	if err := SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	summarize := func() error {
+		_, err := SummarizeLive(t.Context(), s.LiveSummary().Selection, []LiveLine{{Text: "Open Friday"}})
+		return err
+	}
+	if err := summarize(); !IsLLMError(err) {
+		t.Fatalf("timeout without notes hidden: %v", err)
+	}
+	// Keep a note in flight on the same endpoint but a different model.
+	other := s.With(v)
+	other.Model = "other"
+	key := addressOf(other)
+	chats.Lock()
+	chats.notes[key]++
+	chats.Unlock()
+	defer func() {
+		chats.Lock()
+		delete(chats.notes, key)
+		notifyChatWaiters()
+		chats.Unlock()
+	}()
+	if err := summarize(); !IsLLMError(err) {
+		t.Fatalf("another model hid a timeout: %v", err)
+	}
+	v.Model = other.Model
+	v.Consent = v.Notice().Scope
+	s = services(v)
+	if err := SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := summarize(); err != ErrLiveSummaryQueued {
+		t.Fatalf("expected queue for a concurrent timeout: %v", err)
+	}
+	server.mu.Lock()
+	server.status = http.StatusServiceUnavailable
+	server.mu.Unlock()
+	if err := summarize(); !IsLLMError(err) {
+		t.Fatalf("service failure hidden: %v", err)
+	}
+}
+
+func TestLiveSummaryResponseDeadline(t *testing.T) {
+	for _, backend := range []string{"openai", "anthropic"} {
+		t.Run(backend, func(t *testing.T) {
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if backend == "anthropic" {
+					w.(http.Flusher).Flush() // deadline after headers
+				}
+				<-release
+			}))
+			defer server.Close()
+			defer close(release)
+			m := LLMSettings{BaseURL: server.URL, Model: "selected", Backend: backend}
+			_, err := chatWith(once(t.Context()), m, "summary", "test", ChatOptions{Live: true, Timeout: 100 * time.Millisecond})
+			var timeout *llmTimeout
+			if !errors.As(err, &timeout) || !IsLLMError(err) {
+				t.Fatalf("lost timeout or service error: %v", err)
+			}
+		})
 	}
 }
 

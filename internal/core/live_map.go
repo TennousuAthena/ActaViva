@@ -336,12 +336,22 @@ func (s Settings) liveSummary() (LiveSummary, LLMSettings) {
 	return LiveSummary{Selection: v.ID + ":" + notice.Scope, Label: LLMLabel(m), Reach: notice.Reach}, m
 }
 
+// ErrLiveSummaryQueued tells the desktop to retry the same recipient
+// after its concurrent note finishes, even if there is no more speech.
+var ErrLiveSummaryQueued = errors.New("live summary waiting for notes")
+
 func SummarizeLive(ctx context.Context, selection string, lines []LiveLine) ([]LiveBranch, error) {
 	target, m := LoadSettings().liveSummary()
 	if selection == "" || selection != target.Selection {
 		return nil, ErrNoLLM
 	}
-	return refineLiveMap(ctx, m, lines)
+	busy := writingNotes(m)
+	topics, err := refineLiveMap(ctx, m, lines)
+	var timeout *llmTimeout
+	if ctx.Err() == nil && (errors.As(err, &timeout) || errors.Is(err, context.DeadlineExceeded)) && (busy || writingNotes(m)) {
+		return nil, ErrLiveSummaryQueued
+	}
+	return topics, err
 }
 
 // The ArkUI client still offers its per-recording, local-only action. It

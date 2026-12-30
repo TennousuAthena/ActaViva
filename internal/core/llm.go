@@ -19,12 +19,22 @@ type LLMError struct{ Msg string }
 
 func (e *LLMError) Error() string { return tr(e.Msg) }
 
+// Preserve timeout information without changing the message or losing
+// the service error used by ordinary chat routes.
+type llmTimeout struct{ *LLMError }
+
+func (e *llmTimeout) Unwrap() error { return e.LLMError }
+
 // refused says in a few words why the AI service turned a request down; what it
 // said goes to the log.
-func refused(status int, body []byte) *LLMError {
+func refused(status int, body []byte) error {
 	logf("llm: %d %s", status, truncate(string(body), 400))
 	low := strings.ToLower(string(body))
 	switch {
+	case status == http.StatusGatewayTimeout:
+		return &llmTimeout{&LLMError{tr("大模型暂时不可用")}}
+	case status == http.StatusRequestTimeout:
+		return &llmTimeout{&LLMError{tr("大模型拒绝了请求（%d）", status)}}
 	case status == 401 || status == 403:
 		return &LLMError{tr("大模型的 API Key 无效")}
 	case status == 402 || strings.Contains(low, "quota") || strings.Contains(low, "balance") || strings.Contains(low, "余额"): // i18n:off
@@ -43,12 +53,27 @@ func refused(status int, body []byte) *LLMError {
 
 // unreachable says the AI service can't be reached; a service on this Mac is
 // probably not running.
-func unreachable(url string, err error) *LLMError {
+func unreachable(url string, err error) error {
 	logf("llm: %s: %v", url, err)
+	msg := tr("无法连接大模型，请检查网络")
 	if IsLocalURL(url) {
-		return &LLMError{tr("无法连接本机大模型，请确认已运行")}
+		msg = tr("无法连接本机大模型，请确认已运行")
 	}
-	return &LLMError{tr("无法连接大模型，请检查网络")}
+	if os.IsTimeout(err) || errors.Is(err, context.DeadlineExceeded) {
+		return &llmTimeout{&LLMError{msg}}
+	}
+	return &LLMError{msg}
+}
+
+// A proxy may send headers before its model has started answering. A
+// deadline while reading a live reply is not a malformed JSON response.
+func readChatBody(resp *http.Response, live bool) ([]byte, error) {
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if live && resp.StatusCode < 400 && (os.IsTimeout(err) || errors.Is(err, context.DeadlineExceeded)) {
+		return nil, err
+	}
+	return data, nil
 }
 
 // ErrNoLLM means no AI service is set up.
@@ -224,9 +249,11 @@ func chatOpenAI(ctx context.Context, s LLMSettings, system, user string, o ChatO
 			waitRetry(ctx, attempt, 2*time.Second)
 			continue
 		}
-		data, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		data, err := readChatBody(resp, o.Live)
 		cancel()
+		if err != nil {
+			return "", unreachable(url, err)
+		}
 		switch {
 		case resp.StatusCode == 429 || resp.StatusCode >= 500:
 			last = refused(resp.StatusCode, data)
@@ -318,9 +345,11 @@ func chatAnthropic(ctx context.Context, s LLMSettings, system, user string, o Ch
 			waitRetry(ctx, attempt, 2*time.Second)
 			continue
 		}
-		data, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		data, err := readChatBody(resp, o.Live)
 		cancel()
+		if err != nil {
+			return "", unreachable(url, err)
+		}
 		switch {
 		case resp.StatusCode == 429 || resp.StatusCode >= 500:
 			last = refused(resp.StatusCode, data)
@@ -375,8 +404,11 @@ func chatClaude(ctx context.Context, s LLMSettings, system, user string, o ChatO
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		if cctx.Err() != nil {
-			return "", &LLMError{tr("Claude Code 超时")}
+		if cctx.Err() == context.DeadlineExceeded {
+			return "", &llmTimeout{&LLMError{tr("Claude Code 超时")}}
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
 		msg := stderr.String()
 		if msg == "" {

@@ -407,16 +407,25 @@ func chatRequest(ctx context.Context, l LLMSettings, system, user string, o Chat
 // Caller holds chats.Mutex.
 func notifyChatWaiters() { close(chats.changed); chats.changed = make(chan struct{}) }
 
+func writingNotes(m LLMSettings) bool {
+	chats.Lock()
+	defer chats.Unlock()
+	return chats.notes[addressOf(m)] > 0
+}
+
 // LiveSummaryWait returns nil when a batch can start. After a wake-up the
 // caller rechecks the recipient and snapshots the latest confirmed turns.
-func LiveSummaryWait(selection string) <-chan struct{} {
+// Only local models wait up front. A relay or cloud model may run both
+// requests in parallel, so wait for notes only on a retry after a timeout.
+func LiveSummaryWait(selection string, retry bool) <-chan struct{} {
 	target, m := LoadSettings().liveSummary()
 	if selection == "" || selection != target.Selection {
 		return nil
 	}
 	chats.Lock()
 	defer chats.Unlock()
-	if chats.notes[addressOf(m)] > 0 || len(llmGate) == cap(llmGate) {
+	waitForNotes := target.Reach.Where == "here" || retry
+	if len(llmGate) == cap(llmGate) || waitForNotes && chats.notes[addressOf(m)] > 0 {
 		return chats.changed
 	}
 	return nil

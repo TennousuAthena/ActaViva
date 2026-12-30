@@ -316,17 +316,35 @@ func TestAutomaticLiveSummary(t *testing.T) {
 	}
 }
 
-func TestLiveSummaryWaitsForNotes(t *testing.T) {
+func TestLiveSummaryDuringNotes(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testSummaryDuringNotes(t, "custom", false) })
+	t.Run("parallel relay", func(t *testing.T) { testSummaryDuringNotes(t, "magpie", false) })
+	t.Run("serial relay", func(t *testing.T) { testSummaryDuringNotes(t, "magpie", true) })
+}
+
+func testSummaryDuringNotes(t *testing.T, provider string, timeout bool) {
 	isolatedHome(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
+		switch calls.Add(1) {
+		case 1:
 			close(started)
 			select {
 			case <-release:
 			case <-r.Context().Done():
 				return
+			}
+		case 2:
+			if timeout {
+				w.WriteHeader(http.StatusGatewayTimeout)
+				return
+			}
+		case 3:
+			select {
+			case <-release:
+			default:
+				t.Error("retried before the serial model finished its note")
 			}
 		}
 		const raw = `{"topics":[{"title":"Library","points":[{"index":0,"text":"Friday"}]}]}`
@@ -335,7 +353,7 @@ func TestLiveSummaryWaitsForNotes(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	v := core.LLMService{ID: "book", Provider: "magpie", BaseURL: server.URL + "/v1", Model: "test"}
+	v := core.LLMService{ID: "book", Provider: provider, BaseURL: server.URL + "/v1", Model: "test"}
 	v.Consent = v.Notice().Scope
 	s, err := core.UpdateSettings(func(s *core.Settings) { s.PutService(v) })
 	if err != nil {
@@ -376,13 +394,29 @@ func TestLiveSummaryWaitsForNotes(t *testing.T) {
 			}
 		}
 	}
-	wait(true)
-	if calls.Load() != 1 {
-		t.Fatal("live request raced note generation")
+	wait(provider == "custom" || timeout)
+	if provider == "custom" && calls.Load() != 1 {
+		t.Fatal("local summary raced note generation")
+	}
+	if provider == "magpie" && calls.Load() != 2 {
+		t.Fatal("relay did not try concurrent requests")
+	}
+	if timeout {
+		// Keep the model busy past the one-second retry delay.
+		time.Sleep(1100 * time.Millisecond)
+		wait(true)
 	}
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+	// No new speech is needed to resume a queued summary.
 	wait(false)
+	want := int32(2)
+	if timeout {
+		want++
+	}
+	if calls.Load() != want {
+		t.Fatalf("got %d requests, want %d", calls.Load(), want)
+	}
 }

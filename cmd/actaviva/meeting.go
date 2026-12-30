@@ -188,6 +188,7 @@ func (m *meeting) schedule() {
 	m.aiCancel = cancel
 	m.scheduled = true
 	selection := m.selection
+	retry := m.Waiting
 	if m.next.IsZero() {
 		// Group the first few fragments instead of sending just the greeting.
 		m.next = time.Now().Add(3 * time.Second)
@@ -200,7 +201,7 @@ func (m *meeting) schedule() {
 		case <-time.After(after):
 		}
 		for {
-			wake := core.LiveSummaryWait(selection)
+			wake := core.LiveSummaryWait(selection, retry)
 			if wake == nil {
 				break
 			}
@@ -251,8 +252,14 @@ func (m *meeting) schedule() {
 		}
 		m.Updating = false
 		m.scheduled = false
-		m.Failed = err != nil
 		m.Revision++
+		if err == core.ErrLiveSummaryQueued {
+			m.Waiting = true
+			m.next = time.Now().Add(time.Second)
+			m.schedule()
+			return
+		}
+		m.Failed = err != nil
 		if err == nil {
 			m.Topics, m.settled = topics, settled
 			m.Summarized = count

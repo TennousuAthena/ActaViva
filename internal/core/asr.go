@@ -1087,8 +1087,10 @@ func chunkSegments(chunks [][2]float64, answers []asrAnswer) []Segment {
 		timed := len(a.segments) > 0
 		// Some engines wrap the entire response in one segment timed to
 		// the uploaded file. It has no sentence boundaries for diarization.
-		// Allow for millisecond rounding of the WAV duration only.
-		if len(a.segments) == 1 && a.segments[0].Start <= 0.001 && a.segments[0].End >= c[1]-c[0]-0.001 && len(splitSentences(a.text)) > 1 {
+		// Rounding to tenths can shorten the end by 50 ms. Allow one
+		// additional millisecond for the chunk boundaries themselves.
+		const endTolerance = 0.051
+		if len(a.segments) == 1 && a.segments[0].Start <= 0.001 && a.segments[0].End >= c[1]-c[0]-endTolerance && len(splitSentences(a.text)) > 1 {
 			timed = false
 		}
 		for _, part := range a.segments {
