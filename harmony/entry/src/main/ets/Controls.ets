@@ -13,8 +13,8 @@ export function splitMobilePage(area: Area): boolean {
 
 @Builder
 export function action(label: ResourceStr | (() => ResourceStr), click: () => void, primary: boolean | (() => boolean) = false, enabled: () => boolean = () => true) {
-  Button(typeof label === 'function' ? label() : label, { type: ButtonType.Normal }).height(40).borderRadius(12).fontSize(14).fontFamily('Geist')
-    .padding({ left: 16, right: 16 }).fontWeight(FontWeight.Medium)
+  Button(typeof label === 'function' ? label() : label, { type: ButtonType.Normal }).constraintSize({ minHeight: 40 }).borderRadius(12).fontSize(14).maxFontScale(1.5).fontFamily('Geist')
+    .padding({ left: 16, right: 16, top: 8, bottom: 8 }).fontWeight(FontWeight.Medium)
     .backgroundColor((typeof primary === 'function' ? primary() : primary) ? '#0071E3' : $r('app.color.fill'))
     .fontColor((typeof primary === 'function' ? primary() : primary) ? Color.White : $r('app.color.ink')).enabled(enabled()).onClick(click)
 }
@@ -120,7 +120,7 @@ export function touchIcon(name: Resource, label: Resource, click: () => void) {
 @Builder
 export function pageTitle(label: Resource) {
   Text(label).fontSize(28).minFontSize(16).maxFontSize(28).maxFontScale(1.5).maxLines(1)
-    .fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).layoutWeight(1).height(44)
+    .fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).layoutWeight(1).constraintSize({ minHeight: 44 })
 }
 
 @Builder

@@ -145,16 +145,16 @@ struct Mobile {
           Column({ space: 20 }) {
             Image($r('app.media.ic_playlist')).width(44).height(44).supportSvg2(true).colorFilter($r('app.color.accent'))
             Text($r('app.string.sample_question')).fontWeight(FontWeight.Bold).fontSize(22).textAlign(TextAlign.Center).fontColor($r('app.color.ink'))
-            Button($r('app.string.sample_import')).width('100%').height(52).fontSize(18).maxFontScale(1.5).backgroundColor('#0071E3')
+            Button($r('app.string.sample_import')).width('100%').constraintSize({ minHeight: 52 }).padding({ top: 10, bottom: 10 }).fontSize(18).maxFontScale(1.5).backgroundColor('#0071E3')
               .onClick(() => this.chooseSample(true))
-            Button($r('app.string.sample_decline')).height(48).fontSize(16).maxFontScale(1.5).fontColor($r('app.color.accent'))
+            Button($r('app.string.sample_decline')).constraintSize({ minHeight: 48 }).padding({ top: 8, bottom: 8 }).fontSize(16).maxFontScale(1.5).fontColor($r('app.color.accent'))
               .backgroundColor(Color.Transparent).onClick(() => this.chooseSample(false))
           }.width('100%').constraintSize({ maxWidth: 360 }).padding(16)
         }.width('100%').layoutWeight(1).align(Alignment.Center)
       } else {
         Row() {
           pageTitle($r('app.string.mobile_guide'))
-          Button($r('app.string.guide_end')).height(44).fontSize(16).backgroundColor(Color.Transparent)
+          Button($r('app.string.guide_end')).constraintSize({ minHeight: 44 }).fontSize(16).maxFontScale(1.4).backgroundColor(Color.Transparent)
             .fontColor($r('app.color.accent')).onClick(() => this.finishGuide())
         }.width('100%')
         Scroll() {
@@ -358,7 +358,7 @@ struct Mobile {
           Column({ space: 8 }) {
             if (this.parentFolder || this.renaming) { caption(() => this.parentFolder || this.renaming) }
             Row({ space: 8 }) {
-              TextInput({ text: this.folderName, placeholder: $r('app.string.folder_name') }).height(44).layoutWeight(1).onChange(v => { this.folderName = v })
+              TextInput({ text: this.folderName, placeholder: $r('app.string.folder_name') }).constraintSize({ minHeight: 44 }).layoutWeight(1).onChange(v => { this.folderName = v })
               action(() => this.renaming ? $r('app.string.rename') : $r('app.string.new_folder'), () => this.folderChange(
                 this.renaming ? 'renameFolder' : 'newFolder', this.renaming || this.parentFolder), true, () => !!this.folderName.trim())
             }.width('100%')
@@ -549,7 +549,7 @@ struct Mobile {
           Image($r('app.media.ic_microphone_inverse')).width(18).height(18)
           Text($r('app.string.record')).fontSize(16).maxFontScale(1.5).fontWeight(FontWeight.Medium).maxLines(1).fontColor(Color.White).flexShrink(1)
         }
-      }.height(48).width('100%').padding({ left: 8, right: 8 }).backgroundColor('#0071E3')
+      }.constraintSize({ minHeight: 48 }).width('100%').padding({ left: 8, right: 8, top: 8, bottom: 8 }).backgroundColor('#0071E3')
         .enabled(this.ready && !this.busy && !this.session.busy).onClick(() => this.start())
     }
   }
@@ -561,7 +561,7 @@ struct Mobile {
         Text(label).fontSize(16).maxFontScale(1.5).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.ink')).layoutWeight(1)
         if (index === 1 && this.shelf.mine) { caption(() => String(this.shelf.mine)) }
       }.width('100%')
-    }.height(48).borderRadius(12).width('100%').backgroundColor(this.tab === index ? $r('app.color.hover') : Color.Transparent)
+    }.constraintSize({ minHeight: 48 }).padding({ top: 8, bottom: 8 }).borderRadius(12).width('100%').backgroundColor(this.tab === index ? $r('app.color.hover') : Color.Transparent)
       .onClick(() => this.select(index))
   }
   private select(index: number): void {

@@ -13,7 +13,11 @@ import { fileIo as fs, fileUri } from '@kit.CoreFileKit'
 import { MobileSession, DeviceKeys } from '../Session'
 import { LocalSpeech, transcribeWithFallback } from '../Speech'
 import { PackDownloads, Transcriptions } from '../Transfers'
-import { Detail, Shelf, Taxonomy, Store, FolderGone, Models, Model, LanguageSupport, Answer, Insight, Results, Reach, TinyPack, Line } from '../Store'
+import { LanguagePacks } from '../LanguagePacks'
+import { Recording } from '../Recording'
+import { Meeting } from '../Meeting'
+import { GuideTargets } from '../Guide'
+import { Detail, Shelf, Taxonomy, Store, FolderGone, Models, Model, LanguageSupport, Answer, Insight, Results, Reach, TinyPack, Line, Portrait } from '../Store'
 import { Notebook } from '../Notebook'
 import { Player, Track } from '../Audio'
 
@@ -28,7 +32,16 @@ interface PacksReady { ready: boolean }
 @Entry
 @Component
 struct MobileTest {
+  @Provide people: Portrait[] = []
+  @Provide targets: GuideTargets = new GuideTargets()
   @State steps: string[] = []
+  @State visual: string = ''
+  @State visualConfig: Models = { asr: { url: '', model: '' }, llm: { url: '', model: '' } }
+  @State visualRecID: string = ''
+  private visualClient: MobileSession = new MobileSession(new DeviceKeys('ActaViva.test.visual'))
+  @State visualDownloads: PackDownloads = new PackDownloads(this.visualClient.store)
+  @State visualTranscriptions: Transcriptions = new Transcriptions(this.visualClient.store)
+  @State visualSession: RecordingSession = new RecordingSession(this.visualClient.store)
   private report(stage: string): void {
     this.steps = this.steps.concat([stage])
     console.info('ActaViva TEST ' + stage)
@@ -52,7 +65,18 @@ struct MobileTest {
     this.check(bytes > 1500 && !fs.readTextSync(home + '/settings.json').includes('synthetic-'), 'device-only keys')
   }
   private async test(): Promise<void> {
-    const ctx = this.getUIContext().getHostContext()!
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext
+    const visualMarker = ctx.cacheDir + '/test-visual'
+    if (fs.accessSync(visualMarker)) {
+      await this.runVisual(ctx, fs.readTextSync(visualMarker).trim())
+      return
+    }
+    const fontScale = ctx.config?.fontSizeScale ?? 1
+    this.check(fontScale >= 1 && fontScale <= 2.01, 'fontScale range: ' + fontScale)
+    if (fs.accessSync(ctx.cacheDir + '/test-large-font')) {
+      this.check(fontScale > 1.2, 'expected large system fontScale, got ' + fontScale)
+    }
+    this.report('PASS system font scale (' + fontScale + ')')
     const home = ctx.filesDir + '/ActaViva-mobile-test'
     const keys = new DeviceKeys('ActaViva.test.services')
     const restart = ctx.cacheDir + '/test-restart'
@@ -477,12 +501,88 @@ struct MobileTest {
       this.check(playing, 'play')
     } finally { await player.close() }
   }
+  private async runVisual(ctx: common.UIAbilityContext, mode: string): Promise<void> {
+    const home = ctx.filesDir + '/ActaViva-mobile-visual'
+    if (fs.accessSync(home)) { fs.rmdirSync(home) }
+    await this.visualClient.open(home, ctx.cacheDir, ['loopbackOnly'])
+    const store = this.visualClient.store
+    this.visualConfig = await store.call<Models>('config')
+    if (mode === 'checksum' || mode === 'offline') {
+      await this.setPacksMode(mode === 'checksum' ? 'corrupt' : 'offline')
+      this.visual = 'packs'
+      await new Promise<void>(ok => setTimeout(ok, 300))
+      await this.visualDownloads.download('zh.tzf.gz')
+      this.report('VISUAL_READY ' + mode)
+      return
+    }
+    await this.setPacksMode('normal')
+    await this.visualDownloads.download('zh.tzf.gz')
+    this.visualConfig = await store.call<Models>('config')
+    const samples = await ctx.resourceManager.getRawFileContent('test.pcm')
+    if (mode === 'transcribing') {
+      const dir = await store.call<string>('start', { mic: true })
+      const track = new Track(dir, false, () => {}, () => {})
+      for (let i = 0; i < 16; i++) { track.append(samples.slice().buffer as ArrayBuffer) }
+      await track.close()
+      const recId = await store.call<string>('finish', { value: dir })
+      this.visualRecID = recId
+      this.visual = 'recording'
+      await new Promise<void>(ok => setTimeout(ok, 400))
+      const run = this.visualTranscriptions.startService(recId, 'auto', false)
+      this.report('VISUAL_READY transcribing')
+      await run
+      this.report('VISUAL_DONE transcribing')
+      return
+    }
+    if (mode === 'live') {
+      const dir = await store.call<string>('start', { mic: true })
+      const liveTrack = new Track(dir, false, () => {}, () => {})
+      liveTrack.append(samples.slice().buffer as ArrayBuffer)
+      liveTrack.append(new ArrayBuffer(32000))
+      this.visualSession.syncConfig(this.visualConfig)
+      this.visualSession.active = true
+      this.visualSession.mic = true
+      this.visualSession.preview = true
+      this.visualSession.previewMode = 'tiny'
+      this.visualSession.elapsed = 12
+      this.visualSession.book = new Notebook(store, dir)
+      this.visual = 'live'
+      const lines: Line[] = []
+      const stopPrev = store.streamPreview(dir, true, false, (turns: Line[]) => {
+        for (const l of turns) { lines.push(l); this.visualSession.book.append(l, 0) }
+      }, () => {})
+      for (let i = 0; i < 120 && !lines.length; i++) { await new Promise<void>(ok => setTimeout(ok, 100)) }
+      stopPrev()
+      await liveTrack.close()
+      this.visualSession.book.draft = '正在确认下周发布时间……'
+      this.visualSession.book.revision++
+      this.report('VISUAL_READY live lines=' + lines.length)
+    }
+  }
   build() {
-    Column({ space: 8 }) {
-      Text('ActaViva').fontSize(24).fontColor($r('app.color.ink'))
-      ForEach(this.steps, (step: string) => {
-        Text(step).fontSize(16).fontColor(step.startsWith('FAIL') ? $r('app.color.error') : $r('app.color.good'))
-      })
-    }.padding(24).alignItems(HorizontalAlign.Start).width('100%').height('100%').backgroundColor($r('app.color.page'))
+    if (this.visual === 'packs') {
+      Scroll() {
+        Column() {
+          LanguagePacks({ store: this.visualClient.store, downloads: this.visualDownloads, config: this.visualConfig, mobile: true,
+            back: () => {}, changed: (next: Models) => { this.visualConfig = next } })
+        }.width('100%').padding(20)
+      }.width('100%').height('100%').backgroundColor($r('app.color.page'))
+    } else if (this.visual === 'recording') {
+      Column() {
+        Recording({ mobile: true, store: this.visualClient.store, transcriptions: this.visualTranscriptions, recID: this.visualRecID,
+          config: this.visualConfig, tags: [], kinds: [], folders: [], initialTime: -1, back: () => {}, settings: () => {}, openPacks: () => {} })
+      }.width('100%').height('100%').backgroundColor($r('app.color.page'))
+    } else if (this.visual === 'live') {
+      Column() {
+        Meeting({ mobile: true, session: this.visualSession, book: this.visualSession.book, model: '', back: () => {}, settings: () => {} })
+      }.width('100%').height('100%').backgroundColor($r('app.color.page'))
+    } else {
+      Column({ space: 8 }) {
+        Text('ActaViva').fontSize(24).fontColor($r('app.color.ink'))
+        ForEach(this.steps, (step: string) => {
+          Text(step).fontSize(16).fontColor(step.startsWith('FAIL') ? $r('app.color.error') : $r('app.color.good'))
+        })
+      }.padding(24).alignItems(HorizontalAlign.Start).width('100%').height('100%').backgroundColor($r('app.color.page'))
+    }
   }
 }

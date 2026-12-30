@@ -121,13 +121,15 @@ export struct Voices {
     Row({ space: 4 }) {
       Image($r('app.media.ic_arrowleft')).width(16).height(16).supportSvg2(true).colorFilter($r('app.color.dim'))
       caption($r('app.string.voices'))
-    }.height(this.mobile ? 44 : 32).onClick(() => this.leave())
-    Row({ space: 16 }) {
-      Avatar({ name: this.person!.name, diameter: 80 })
-      this.info(this.person!, true)
+    }.constraintSize({ minHeight: this.mobile ? 44 : 32 }).onClick(() => this.leave())
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(12) } }) {
+      Row({ space: 16 }) {
+        Avatar({ name: this.person!.name, diameter: 80 })
+        this.info(this.person!, true)
+      }.constraintSize({ minWidth: 200 }).flexGrow(1)
       if (!this.person!.me && !this.data.names.includes(this.person!.name) && this.data.people.length > 1) {
         Select(this.mergeTargets().map((p: Person): SelectOption => ({ value: p.name })))
-          .value($r('app.string.merge_to')).height(40).borderRadius(12).fontColor($r('app.color.ink'))
+          .value($r('app.string.merge_to')).constraintSize({ minHeight: 40 }).borderRadius(12).fontColor($r('app.color.ink'))
           .backgroundColor($r('app.color.fill')).onSelect(i => this.confirmMerge(this.person!.name, this.mergeTargets()[i].name))
       }
     }.width('100%')
@@ -180,14 +182,14 @@ export struct Voices {
     if (this.error) { caption(() => this.error) }
     if (this.adding) {
       caption($r('app.string.voice_hint'))
-      TextInput({ text: this.name, placeholder: $r('app.string.owner') }).height(40).fontSize(14).borderRadius(8)
+      TextInput({ text: this.name, placeholder: $r('app.string.owner') }).constraintSize({ minHeight: 40 }).fontSize(14).borderRadius(8)
         .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => { this.name = v })
       if (this.records.some(r => r.pcm)) {
         Row({ space: 12 }) {
           Text(this.records.find(r => r.id === this.chosen)?.title || $r('app.string.choose_record')).layoutWeight(1)
             .fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.ink'))
           Image($r('app.media.ic_chevrondown')).width(16).height(16)
-        }.width('100%').height(40).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.fill')).borderRadius(8).bindMenu(this.sources)
+        }.width('100%').constraintSize({ minHeight: 40 }).padding({ left: 12, right: 12, top: 8, bottom: 8 }).backgroundColor($r('app.color.fill')).borderRadius(8).bindMenu(this.sources)
       } else { caption($r('app.string.voice_need_audio')) }
       Row({ space: 8 }) {
         action($r('app.string.cancel'), () => this.leave())

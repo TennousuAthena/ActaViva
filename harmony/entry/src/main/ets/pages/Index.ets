@@ -200,8 +200,8 @@ struct Index {
   }
   @Builder
   guideButton(label: Resource | (() => Resource), primary: boolean, click: () => void) {
-    Button(typeof label === 'function' ? label() : label, { type: ButtonType.Normal }).height(32).borderRadius(8).fontSize(14)
-      .padding({ left: 12, right: 12 }).fontColor(primary ? Color.White : $r('app.color.ink'))
+    Button(typeof label === 'function' ? label() : label, { type: ButtonType.Normal }).constraintSize({ minHeight: 32 }).borderRadius(8).fontSize(14).maxFontScale(1.4)
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 }).fontColor(primary ? Color.White : $r('app.color.ink'))
       .backgroundColor(primary ? '#0071E3' : $r('app.color.fill')).onClick(click)
   }
   @Builder

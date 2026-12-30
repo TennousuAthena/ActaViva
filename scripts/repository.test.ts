@@ -83,3 +83,17 @@ test("TinyASR ships a pinned local Rust runtime and the model credits", () => {
   }
   expect(read("resources/licenses.txt")).toContain(read("licenses/silero-vad/LICENSE").trim());
 });
+
+test("HarmonyOS app configuration follows system font size", () => {
+  const app = JSON.parse(read("harmony/AppScope/app.json5")).app;
+  expect(app.configuration).toBe("$profile:configuration");
+  const cfg = JSON.parse(read("harmony/AppScope/resources/base/profile/configuration.json")).configuration;
+  expect(cfg.fontSizeScale).toBe("followSystem");
+  expect(["1.15", "1.3", "1.45", "1.75", "2", "3.2"]).toContain(cfg.fontSizeMaxScale);
+  expect(cfg.fontSizeMaxScale).toBe("2");
+  for (const file of files) {
+    if (file.startsWith("harmony/entry/src/main/ets/") && file.endsWith(".ets")) {
+      expect(read(file), file + " should not keep simulated 3.2 maxFontScale fallback").not.toMatch(/maxFontScale\([^)]*3\.2/);
+    }
+  }
+});

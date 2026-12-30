@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI'
 import { Models, Store, TinyPack } from './Store'
 import { PackDownloads } from './Transfers'
 import { action, caption, heading, icon, signal } from './Controls'
@@ -87,14 +88,14 @@ export struct LanguagePacks {
         if (!this.mobile) { icon($r('app.media.ic_chevronleft'), $r('app.string.back'), this.back) }
         heading($r('app.string.language_packs'))
       }.width('100%')
-      Row({ space: 12 }) {
-        Text($r('app.string.download_source')).fontSize(14).maxFontScale(this.mobile ? 1.5 : 3.2)
-          .fontColor($r('app.color.ink')).layoutWeight(1)
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(8) } }) {
+        Text($r('app.string.download_source')).fontSize(14)
+          .fontColor($r('app.color.ink'))
         Select([{ value: $r('app.string.auto_source') }, { value: 'Hugging Face' }, { value: 'hf-mirror.com' }])
           .selected(['', 'huggingface', 'mirror'].indexOf(this.hub))
           .value(this.hub === 'huggingface' ? 'Hugging Face' : this.hub === 'mirror' ? 'hf-mirror.com' : $r('app.string.auto_source'))
           .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).borderRadius(8)
-          .height(this.mobile ? 44 : 36).constraintSize({ maxWidth: '60%' })
+          .constraintSize({ minHeight: this.mobile ? 44 : 36, maxWidth: '100%' })
           .enabled(!this.downloads.activeFile)
           .onSelect(i => this.selectHub(['', 'huggingface', 'mirror'][i]))
       }.width('100%')
@@ -108,8 +109,8 @@ export struct LanguagePacks {
               Row({ space: 12 }) {
                 Column({ space: 4 }) {
                   Text(pack.Recommended ? $r('app.string.pack_recommended', pack.Label) : pack.Label)
-                    .fontSize(16).maxFontScale(this.mobile ? 1.5 : 3.2).fontColor($r('app.color.ink'))
-                    .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .fontSize(16).fontColor($r('app.color.ink'))
+                    .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
                   caption(this.formatSize(pack.Size))
                 }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                 if (this.downloads.activeFile === pack.File && !this.downloads.deleting) {
@@ -125,7 +126,7 @@ export struct LanguagePacks {
                   Progress({ value: Math.round(this.downloads.progress * 100), total: 100, type: ProgressType.Linear })
                     .color($r('app.color.accent')).backgroundColor($r('app.color.selected')).layoutWeight(1)
                   Text(String(Math.round(this.downloads.progress * 100)) + '%')
-                    .fontSize(14).fontFeature('"tnum" 1').fontColor($r('app.color.dim'))
+                    .fontSize(14).maxFontScale(1.5).fontFeature('"tnum" 1').fontColor($r('app.color.dim'))
                 }.width('100%')
               }
             }.width('100%').padding({ left: 16, right: 12, top: 8, bottom: 8 })

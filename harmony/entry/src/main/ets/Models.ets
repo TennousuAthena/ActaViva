@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI'
 import { GuideTargets } from './Guide'
 import { Model, Models, Payload, Reach, Store, LanguageSupport, RecognitionLanguage } from './Store'
 import { LocalSpeech } from './Speech'
@@ -317,28 +318,28 @@ export struct ModelSettings {
         }
       }.width('100%')
       if (this.editable()) {
-        TextInput({ text: this.draft.url, placeholder: $r('app.string.address') }).fontSize(14).height(40).borderRadius(8)
+        TextInput({ text: this.draft.url, placeholder: $r('app.string.address') }).fontSize(14).constraintSize({ minHeight: 40 }).borderRadius(8)
           .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => this.update('url', v))
         if (this.draftMode !== 'asr') {
           Row({ space: 8 }) {
-            TextInput({ text: this.draft.name || '', placeholder: $r('app.string.name') }).fontSize(14).height(40).borderRadius(8)
+            TextInput({ text: this.draft.name || '', placeholder: $r('app.string.name') }).fontSize(14).constraintSize({ minHeight: 40 }).borderRadius(8)
               .layoutWeight(1).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => this.update('name', v))
             Select([{ value: 'OpenAI' }, { value: 'Anthropic' }]).selected(this.draft.api === 'anthropic' ? 1 : 0)
-              .value(this.draft.api === 'anthropic' ? 'Anthropic' : 'OpenAI').onSelect(i => this.update('api', i === 1 ? 'anthropic' : ''))
+              .value(this.draft.api === 'anthropic' ? 'Anthropic' : 'OpenAI').constraintSize({ minHeight: 40 }).onSelect(i => this.update('api', i === 1 ? 'anthropic' : ''))
           }.width('100%')
         }
       } else { caption(() => this.draft.url) }
       Row({ space: 8 }) {
         TextInput({ text: this.draft.key || '', placeholder: this.draft.saved ? $r('app.string.key_saved') :
           this.needsKey() ? $r('app.string.key_required') : $r('app.string.key') })
-          .fontSize(14).height(40).layoutWeight(1).borderRadius(8).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
+          .fontSize(14).constraintSize({ minHeight: 40 }).layoutWeight(1).borderRadius(8).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
           .type(InputType.Password).onChange(v => this.update('key', v))
         if (!this.hints?.manualASR) {
           action(() => this.listFailed ? $r('app.string.retry') : $r('app.string.model_list'), () => this.send('List'), false, () => this.valid() && !this.hint)
         }
       }.width('100%')
       Row({ space: 8 }) {
-        TextInput({ text: this.draft.model, placeholder: $r('app.string.model') }).fontSize(14).height(40).layoutWeight(1)
+        TextInput({ text: this.draft.model, placeholder: $r('app.string.model') }).fontSize(14).constraintSize({ minHeight: 40 }).layoutWeight(1)
           .borderRadius(8).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => this.update('model', v))
         if (this.choices.length) {
           Button({ type: ButtonType.Normal }) { Image($r('app.media.ic_chevrondown')).width(18).height(18) }
@@ -354,14 +355,14 @@ export struct ModelSettings {
       if (this.draftMode === 'llm' && this.destination?.where === 'relay') { signal($r('app.string.text_relay'), 'info') }
       if (this.hint) { signal($r('app.string.wrong_key', this.hint), 'error') }
       if (this.draftMode === 'llm' && this.draft.api !== 'anthropic' && this.draft.provider !== 'anthropic') {
-        Row({ space: 12 }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(8) } }) {
           caption($r('app.string.effort'))
           Select([{ value: $r('app.string.default_model') }, { value: $r('app.string.low') },
             { value: $r('app.string.high') }, { value: $r('app.string.maximum') }])
             .selected(['', 'low', 'high', 'max'].indexOf(this.draft.effort || ''))
             .value(this.draft.effort === 'low' ? $r('app.string.low') : this.draft.effort === 'high' ? $r('app.string.high') :
               this.draft.effort === 'max' ? $r('app.string.maximum') : $r('app.string.default_model'))
-            .onSelect(i => this.update('effort', ['', 'low', 'high', 'max'][i]))
+            .constraintSize({ minHeight: 40 }).onSelect(i => this.update('effort', ['', 'low', 'high', 'max'][i]))
         }.width('100%')
       }
       if (this.draft.url.trim()) {
@@ -377,7 +378,7 @@ export struct ModelSettings {
             Row({ space: 4 }) {
               signal($r('app.string.model_scope'), this.kind(this.destination))
               Image($r('app.media.ic_chevrondown')).width(18).height(18).rotate({ angle: this.expanded ? 180 : 0 })
-            }.height(36).onClick(() => { this.expanded = !this.expanded })
+            }.constraintSize({ minHeight: 36 }).padding({ top: 4, bottom: 4 }).onClick(() => { this.expanded = !this.expanded })
           }
           if (!this.accepted() || this.expanded) { this.disclosure(this.destination, this.draftMode === 'asr') }
           else if (this.destination.plain) { signal($r('app.string.warn_http'), 'error') }
@@ -390,16 +391,17 @@ export struct ModelSettings {
         signal($r('app.string.process_invalid'), 'error')
       }
       if (!this.listFailed && this.message) { signal(this.message, this.tone) }
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         action($r('app.string.cancel'), () => this.edit({ url: '', model: '' }, ''))
-        Blank()
-        if (this.draft.url) { action($r('app.string.model_test'), () => this.send('Test'), false, () => this.valid() && this.canSave()) }
-        if (!this.draft.url.trim() || this.accepted()) {
-          action($r('app.string.save'), () => this.send('Save'), true, () => this.canSave())
-        } else if (this.draft.id || this.draftMode === 'asr') {
-          action($r('app.string.process_confirm'), () => this.send('Save'), true, () => this.canSave())
-        } else {
-          action($r('app.string.process_add'), () => this.send('Save'), true, () => this.canSave())
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          if (this.draft.url) { action($r('app.string.model_test'), () => this.send('Test'), false, () => this.valid() && this.canSave()) }
+          if (!this.draft.url.trim() || this.accepted()) {
+            action($r('app.string.save'), () => this.send('Save'), true, () => this.canSave())
+          } else if (this.draft.id || this.draftMode === 'asr') {
+            action($r('app.string.process_confirm'), () => this.send('Save'), true, () => this.canSave())
+          } else {
+            action($r('app.string.process_add'), () => this.send('Save'), true, () => this.canSave())
+          }
         }
       }.width('100%')
     }.alignItems(HorizontalAlign.Start).width('100%')
@@ -436,12 +438,12 @@ export struct ModelSettings {
       Column({ space: 4 }) {
         Row({ space: 8 }) {
           Text(asr ? (this.config.tinySelected ? $r('app.string.tiny_asr') : m.title || m.model || (m.url ? m.reach?.host || m.url : LocalSpeech.supported() ? $r('app.string.system_speech') : $r('app.string.model_unset'))) : m.title || m.url).flexShrink(1)
-            .fontSize(16).fontColor($r('app.color.ink')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(16).fontColor($r('app.color.ink')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           if (!asr && index === 0 && (this.config.services || []).length > 1) { caption($r('app.string.default_model')) }
         }
         if (index >= 0 && ((m.url && (!asr || m.title)) || (asr && this.config.tinySelected) || (asr && !m.url && LocalSpeech.supported()))) {
           Text(asr && this.config.tinySelected ? $r('app.string.tiny_asr_desc') : asr && !m.url ? $r('app.string.mandarin') : m.model).fontSize(14).fontColor($r('app.color.dim'))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         if (this.compact) { this.status(m, asr, index) }
       }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(() => this.openService(m, asr))
@@ -532,7 +534,7 @@ export struct ModelSettings {
                 caption($r('app.string.model_cloud'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               if (this.config.asr.provider === m.provider) { Image($r('app.media.ic_checkcircle')).width(18).height(18) }
-            }.width('100%').height(60).padding({ left: 16, right: 16 }).borderRadius(12)
+            }.width('100%').constraintSize({ minHeight: 60 }).padding({ left: 16, right: 16, top: 10, bottom: 10 }).borderRadius(12)
               .backgroundColor($r('app.color.fill')).onClick(() => this.edit(this.config.asr.provider === m.provider ? this.config.asr : m, 'asr'))
           }
         })
@@ -560,7 +562,7 @@ export struct ModelSettings {
               if (this.config.services?.some(saved => saved.provider === m.provider)) {
                 Image($r('app.media.ic_checkcircle')).width(18).height(18)
               }
-            }.width('100%').height(60).padding({ left: 16, right: 16 }).borderRadius(12)
+            }.width('100%').constraintSize({ minHeight: 60 }).padding({ left: 16, right: 16, top: 10, bottom: 10 }).borderRadius(12)
               .backgroundColor($r('app.color.fill')).onClick(() => this.edit(m, 'llm'))
           }
         })
@@ -603,18 +605,18 @@ export struct ModelSettings {
     Row({ space: 12 }) {
       caption(label)
       Blank()
-      Text(this.routeName(use)).fontSize(14).fontColor($r('app.color.ink')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(this.routeName(use)).fontSize(14).fontColor($r('app.color.ink')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
       Image($r('app.media.ic_chevrondown')).width(16).height(16)
-    }.height(36).width('100%').bindMenu(this.useMenu(use))
+    }.constraintSize({ minHeight: 40 }).padding({ top: 6, bottom: 6 }).width('100%').bindMenu(this.useMenu(use))
   }
   @Builder
   recognition() {
-    Row({ space: 12 }) {
-      Text($r('app.string.recognition_language')).fontSize(14).fontColor($r('app.color.ink')).layoutWeight(1)
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(8) } }) {
+      Text($r('app.string.recognition_language')).fontSize(14).fontColor($r('app.color.ink'))
       Select((this.config.languages || []).map((l: RecognitionLanguage): SelectOption => ({ value: l.name })))
         .selected((this.config.languages || []).findIndex(l => l.id === this.config.language))
         .value(this.config.languages?.find(l => l.id === this.config.language)?.name || '')
-        .constraintSize({ maxWidth: '60%' }).height(44).onSelect(i => {
+        .constraintSize({ minHeight: 44, maxWidth: '100%' }).onSelect(i => {
           const lang = this.config.languages?.[i]
           if (lang && lang.id !== this.config.language) { this.change('recordingLanguage', { value: lang.id }) }
         })
@@ -684,7 +686,7 @@ export struct ModelSettings {
               Image($r('app.media.ic_add')).width(18).height(18)
               Text($r('app.string.add_llm')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).layoutWeight(1)
               Image($r('app.media.ic_chevronright')).width(18).height(18).margin({ right: 8 })
-            }.width('100%').height(48).padding({ left: 16, right: 12 }).borderRadius(12)
+            }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 12, top: 8, bottom: 8 }).borderRadius(12)
               .backgroundColor($r('app.color.fill')).onClick(() => this.add())
           } else {
             ForEach(this.config.services || [], (m: Model, index: number) => { this.serviceRow(m, false, index) })

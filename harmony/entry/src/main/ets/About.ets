@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI'
 import { GuideTargets } from './Guide'
 import { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
@@ -86,8 +87,8 @@ export struct About {
         Text(label).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
         if (page === 'LICENSE') { caption('MIT') }
         Image(page === 'releases' ? $r('app.media.ic_arrowupright') : $r('app.media.ic_chevronright')).width(18).height(18)
-      }.width('100%').padding({ left: 12, right: 12 })
-    }.width('100%').height(48).borderRadius(12).backgroundColor(Color.Transparent).padding(0)
+      }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    }.width('100%').constraintSize({ minHeight: 48 }).borderRadius(12).backgroundColor(Color.Transparent).padding(0)
       .onClick(() => { if (page === 'releases') { this.open(page) } else { this.read(page, label) } })
   }
   @Builder
@@ -98,12 +99,12 @@ export struct About {
           Image(symbol).width(18).height(18)
           Text(label).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
           Image($r('app.media.ic_arrowupright')).width(18).height(18)
-        }.width('100%').padding({ left: 12, right: 12 })
-      }.width('100%').height(48).backgroundColor(Color.Transparent).padding(0).borderRadius(12)
+        }.width('100%').padding({ left: 12, right: 48, top: 10, bottom: 10 })
+      }.width('100%').constraintSize({ minHeight: 48 }).backgroundColor(Color.Transparent).padding(0).borderRadius(12)
         .accessibilityDescription(this.address(page)).onClick(() => this.open(page))
       Row() {
         icon($r('app.media.ic_copy'), $r('app.string.copy_url'), () => this.copy(this.address(page)))
-      }.margin({ right: 40 })
+      }.margin({ right: 4 })
     }.width('100%')
   }
   @Builder
@@ -113,12 +114,12 @@ export struct About {
         Row({ space: 16 }) {
           Image($r('app.media.app_icon')).width(64).height(64).borderRadius(14)
           Column({ space: 4 }) {
-            Row({ space: 8 }) {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
               heading($r('app.string.app_name'))
               if (this.project.development) {
-                Text($r('app.string.dev_build')).fontSize(14).fontWeight(FontWeight.Medium).lineHeight(24)
+                Text($r('app.string.dev_build')).fontSize(14).maxFontScale(1.35).fontWeight(FontWeight.Medium)
                   .fontColor($r('app.color.development')).backgroundColor($r('app.color.development_soft'))
-                  .padding({ left: 8, right: 8 }).borderRadius(8)
+                  .padding({ left: 8, right: 8, top: 2, bottom: 2 }).borderRadius(8)
               }
             }
             if (this.project.version) {
@@ -138,7 +139,7 @@ export struct About {
                 icon($r('app.media.ic_restart'), $r('app.string.check_updates'), () => this.check())
               }
               Button(this.updates.busy ? $r('app.string.checking') : this.canDownload() ? $r('app.string.download_update') : $r('app.string.check_updates'),
-                { type: ButtonType.Normal }).height(40).borderRadius(12).fontSize(14).padding({ left: 16, right: 16 })
+                { type: ButtonType.Normal }).constraintSize({ minHeight: 40 }).borderRadius(12).fontSize(14).maxFontScale(1.4).padding({ left: 16, right: 16, top: 8, bottom: 8 })
                 .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).enabled(!this.updates.busy).onClick(() => {
                   if (this.canDownload()) { this.open('download') }
                   else { this.check() }
@@ -162,7 +163,7 @@ export struct About {
           Toggle({ type: ToggleType.Switch, isOn: this.updates.enabled }).selectedColor($r('app.color.accent'))
             .accessibilityText($r('app.string.auto_updates')).enabled(this.updates.ready && !this.updates.saving)
             .onChange(v => this.updates.save(v))
-        }.width('100%').height(48).padding({ left: 12, right: 12 }).margin({ top: 20 })
+        }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 }).margin({ top: 20 })
           .onAreaChange((_, area: Area) => this.targets.set(8, area))
         }
         this.site($r('app.media.ic_globe'), $r('app.string.project_site'), 'website')

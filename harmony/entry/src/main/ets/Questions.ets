@@ -91,7 +91,7 @@ export struct Questions {
         destination(this.model.privacy)
         Row({ space: 12 }) {
           TextInput({ text: this.chat.draft, placeholder: this.recording ? $r('app.string.question') : $r('app.string.library_question') })
-            .layoutWeight(1).height(this.mobile ? 48 : 40).fontSize(this.mobile ? 16 : 14).borderRadius(12).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
+            .layoutWeight(1).constraintSize({ minHeight: this.mobile ? 48 : 40 }).fontSize(this.mobile ? 16 : 14).borderRadius(12).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
             .onChange(s => { this.chat.draft = s }).onSubmit(() => this.confirm())
           if (this.chat.busy) { LoadingProgress().width(28).height(28).color($r('app.color.accent')) }
           else { action($r('app.string.send'), () => this.confirm(), true, () => !!this.chat.draft.trim()) }
