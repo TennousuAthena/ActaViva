@@ -3,6 +3,8 @@ import { image } from '@kit.ImageKit'
 import { common } from '@kit.AbilityKit'
 import { unifiedDataChannel, uniformDataStruct, uniformTypeDescriptor } from '@kit.ArkData'
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit'
+import { Settings } from '../Settings'
+import { Updates } from '../Updates'
 import { fragments } from '../Controls'
 import { SilenceWatch } from '../Recorder'
 import { Mixer, Notebook } from '../Notebook'
@@ -23,6 +25,22 @@ struct Index {
   @State state: string = 'ActaViva'
   @State completed: string[] = []
   private store: Store = new Store()
+  @State private narrow?: Models = undefined
+  @State private updates: Updates = new Updates(this.store)
+  private async checkSections(config: Models): Promise<void> {
+    this.narrow = config
+    try {
+      await new Promise<void>(ok => setTimeout(ok, 350))
+      const ui = this.getUIContext().getComponentUtils()
+      const bar = ui.getRectangleById('settings-sections')
+      for (const id of ['general', 'models', 'words', 'kinds', 'agent', 'about']) {
+        const item = ui.getRectangleById('settings-' + id)
+        this.check(item.size.width > 0 && item.size.height > 0 &&
+          item.windowOffset.x + item.size.width <= bar.windowOffset.x + bar.size.width + 1 &&
+          item.windowOffset.y + item.size.height <= bar.windowOffset.y + bar.size.height + 1, 'narrow settings ' + id)
+      }
+    } finally { this.narrow = undefined }
+  }
   private report(stage: string): void {
     this.state = stage
     if (stage.startsWith('PASS ')) { this.completed = this.completed.concat([stage]) }
@@ -68,6 +86,8 @@ struct Index {
       fs.rmdirSync(db.home)
       shelf = await db.call<Shelf>('open')
     }
+    await this.checkSections(shelf.config)
+    this.report('PASS narrow settings navigation')
     const policy = shelf.silence!
     const watch = new SilenceWatch()
     const quiet = new Int16Array(320).buffer as ArrayBuffer
@@ -321,12 +341,18 @@ struct Index {
     this.report('PASS recording through Markdown')
   }
   build() {
-    Column({ space: 10 }) {
-      Text('ActaViva').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
-      ForEach(this.completed, (stage: string) => {
-        Text(stage).fontSize(16).fontColor($r('app.color.good'))
-      })
-      if (!this.state.startsWith('PASS ')) { Text(this.state).fontSize(16).fontColor($r('app.color.ink')) }
-    }.id('suite').padding(24).alignItems(HorizontalAlign.Start).backgroundColor($r('app.color.page'))
+    if (this.narrow) {
+      Column() {
+        Settings({ store: this.store, updates: this.updates, config: this.narrow })
+      }.width(380).height(480)
+    } else {
+      Column({ space: 10 }) {
+        Text('ActaViva').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        ForEach(this.completed, (stage: string) => {
+          Text(stage).fontSize(16).fontColor($r('app.color.good'))
+        })
+        if (!this.state.startsWith('PASS ')) { Text(this.state).fontSize(16).fontColor($r('app.color.ink')) }
+      }.id('suite').padding(24).alignItems(HorizontalAlign.Start).backgroundColor($r('app.color.page'))
+    }
   }
 }
