@@ -58,14 +58,12 @@ const (
 	vadMaxChunk   = 60.0
 	vadMinSpeech  = 0.6
 
-	// Shorter pause boundaries for automatic language detection only: keeps
-	// consecutive sentences in different languages in separate chunks so a
-	// single chunk's language detector does not drop or translate the other
-	// language. Explicit language selection keeps the constants above unchanged.
-	autoVadMinSilence = 0.35
-	autoVadMergeGap   = 0.1
-	autoVadPad        = 0.1
-	autoVadMaxChunk   = 30.0
+	// oMLX automatic detection only: subdivide long baseline chunks at
+	// pauses of at least 0.55 s when both sides are at least 4.2 s long,
+	// so consecutive sentences in different languages stay in separate
+	// chunks without ever isolating or dropping short replies.
+	omlxAutoPause   = 0.55
+	omlxAutoMinSide = 4.2
 )
 
 // loopPads are the silences (before, after) a chunk is sent with, tried in
@@ -149,20 +147,30 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 	if duration <= 0 {
 		return Transcript{}, fmt.Errorf("%s: could not read duration", filepath.Base(src))
 	}
-	minSilence, mergeGap, pad, limit := vadMinSilence, vadMergeGap, vadPad, vadMaxChunk
-	if j.language == "" {
-		minSilence, mergeGap, pad, limit = autoVadMinSilence, autoVadMergeGap, autoVadPad, autoVadMaxChunk
-	}
-	runs, err := w.silences(vadQuiet, int64(math.Round(minSilence*float64(w.rate))))
+	runs, err := w.silences(vadQuiet, int64(math.Round(vadMinSilence*float64(w.rate))))
 	if err != nil {
 		return Transcript{}, err
 	}
+	limit := vadMaxChunk
 	if j.provider == "ling" || j.provider == "zhipu" {
 		// Both reject files longer than 30 seconds. Reserve space for the
 		// silence added on a repetition retry and for sample rounding.
-		limit = min(limit, 29)
+		limit = 29
 	}
-	chunks := buildChunks(duration, silenceSeconds(runs, w.rate, duration), pad, mergeGap, limit, vadMinSpeech)
+	var chunks [][2]float64
+	if j.provider == "omlx" && j.language == "" {
+		pauses, err := w.silences(vadQuiet, int64(math.Round(omlxAutoPause*float64(w.rate))))
+		if err != nil {
+			return Transcript{}, err
+		}
+		chunks = splitAutoChunks(
+			buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, math.Inf(1), vadMinSpeech),
+			silenceSeconds(pauses, w.rate, duration),
+			omlxAutoMinSide, vadPad, limit,
+		)
+	} else {
+		chunks = buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, limit, vadMinSpeech)
+	}
 	lengths := make([]float64, len(chunks))
 	for i, c := range chunks {
 		lengths[i] = c[1] - c[0]
@@ -813,6 +821,48 @@ func buildChunks(duration float64, silences [][2]float64, pad, mergeGap, maxChun
 	}
 	for i := range chunks {
 		chunks[i] = [2]float64{pyRound(chunks[i][0], 3), pyRound(chunks[i][1], 3)}
+	}
+	return chunks
+}
+
+// splitAutoChunks subdivides baseline speech spans at internal pauses only
+// when both sides remain at least minSide seconds long, then enforces maxChunk.
+// Because it starts from baseline spans and never discards a span or gap
+// shorter than minSide, short replies always stay attached to a neighbor.
+func splitAutoChunks(spans, pauses [][2]float64, minSide, pad, maxChunk float64) [][2]float64 {
+	var chunks [][2]float64
+	for _, s := range spans {
+		cur := s[0]
+		var parts [][2]float64
+		for _, p := range pauses {
+			if p[0] <= cur {
+				continue
+			}
+			if p[1] >= s[1] {
+				break
+			}
+			if p[0]-cur >= minSide && s[1]-p[1] >= minSide {
+				half := min(pad, (p[1]-p[0])/2)
+				parts = append(parts, [2]float64{cur, p[0] + half})
+				cur = p[1] - half
+			}
+		}
+		parts = append(parts, [2]float64{cur, s[1]})
+		for _, part := range parts {
+			length := part[1] - part[0]
+			if length <= maxChunk {
+				chunks = append(chunks, [2]float64{pyRound(part[0], 3), pyRound(part[1], 3)})
+				continue
+			}
+			pieces := max(1, int(math.Ceil(length/maxChunk)))
+			step := length / float64(pieces)
+			for i := 0; i < pieces; i++ {
+				chunks = append(chunks, [2]float64{
+					pyRound(part[0]+float64(float64(i)*step), 3),
+					pyRound(part[0]+float64(float64(i+1)*step), 3),
+				})
+			}
+		}
 	}
 	return chunks
 }

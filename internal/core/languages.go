@@ -278,7 +278,7 @@ func ASRLanguageSupport(a ASRSettings, lang string) LanguageSupport {
 		if _, ok := langByID[canon]; ok {
 			return LanguageSupport{Supported: true}
 		}
-		return LanguageSupport{Supported: false, Note: tr("此服务不支持%s", LanguageName(canon))}
+		return LanguageSupport{Supported: false, Note: tr("此服务不能指定%s，将自动检测", LanguageName(canon))}
 	default:
 		if canon == "" {
 			return LanguageSupport{Supported: true}
@@ -286,7 +286,7 @@ func ASRLanguageSupport(a ASRSettings, lang string) LanguageSupport {
 		if field, _ := ASRLanguageParam(a, canon); field != "" {
 			return LanguageSupport{Supported: true}
 		}
-		return LanguageSupport{Supported: false, Note: tr("此服务不支持%s", LanguageName(canon))}
+		return LanguageSupport{Supported: false, Note: tr("此服务不能指定%s，将自动检测", LanguageName(canon))}
 	}
 }
 

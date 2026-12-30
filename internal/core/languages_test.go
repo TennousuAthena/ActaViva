@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -110,17 +111,17 @@ func TestASRLanguageSupportMatrix(t *testing.T) {
 		{"mistral", "voxtral-mini-latest", "Cantonese", true, false, ""},
 		{"elevenlabs", "scribe_v3", "Filipino", true, false, ""},
 		{"openai", "gpt-4o-transcribe", "Japanese", true, false, ""},
-		{"openai", "gpt-4o-transcribe", "Cantonese", false, false, "粤语"},
-		{"openai", "whisper-1", "Cantonese", false, false, "粤语"},
+		{"openai", "gpt-4o-transcribe", "Cantonese", false, false, "不能指定粤语，将自动检测"},
+		{"openai", "whisper-1", "Cantonese", false, false, "不能指定粤语，将自动检测"},
 		{"openai", "gpt-transcribe", "Cantonese", true, false, ""},
 		{"qwen", "qwen3-asr-flash", "Cantonese", true, false, ""},
 		{"qwen", "qwen3-asr-flash", "Thai", true, false, ""},
-		{"qwen", "qwen3-asr-flash", "Dutch", false, false, "荷兰语"},
-		{"qwen", "qwen3-asr-flash", "Macedonian", false, false, "马其顿语"},
+		{"qwen", "qwen3-asr-flash", "Dutch", false, false, "不能指定荷兰语，将自动检测"},
+		{"qwen", "qwen3-asr-flash", "Macedonian", false, false, "不能指定马其顿语，将自动检测"},
 		{"ling", "Ming-3.0-asr-tiny", "Chinese", true, false, ""},
 		{"ling", "Ming-3.0-asr-tiny", "English", true, false, ""},
-		{"ling", "Ming-3.0-asr-tiny", "Japanese", false, false, "日语"},
-		{"ling", "Ming-3.0-asr-tiny", "Cantonese", false, false, "粤语"},
+		{"ling", "Ming-3.0-asr-tiny", "Japanese", false, false, "不能指定日语，将自动检测"},
+		{"ling", "Ming-3.0-asr-tiny", "Cantonese", false, false, "不能指定粤语，将自动检测"},
 		{"zhipu", "glm-asr-2512", "auto", true, true, ""},
 		{"zhipu", "glm-asr-2512", "Japanese", false, true, "仅支持自动检测"},
 		{"siliconflow", "FunAudioLLM/SenseVoiceSmall", "auto", true, true, ""},
@@ -135,12 +136,46 @@ func TestASRLanguageSupportMatrix(t *testing.T) {
 		}
 	}
 
+	i18n.Set(i18n.Hant)
+	if got := ASRLanguageSupport(ASRSettings{Provider: "qwen"}, "Dutch"); got.Supported || got.Note != "此服務無法指定荷蘭語，將自動偵測" {
+		t.Errorf("zh-Hant qwen note: %+v", got)
+	}
 	i18n.Set(i18n.En)
 	if got := ASRLanguageSupport(ASRSettings{Provider: "zhipu"}, "Thai"); got.Supported || got.Note != "This service only supports auto-detect" {
 		t.Errorf("en zhipu note: %+v", got)
 	}
-	if got := ASRLanguageSupport(ASRSettings{Provider: "qwen"}, "Dutch"); got.Supported || got.Note != "This service does not support Dutch" {
+	if got := ASRLanguageSupport(ASRSettings{Provider: "qwen"}, "Dutch"); got.Supported || got.Note != "This service can’t set Dutch; auto-detect will be used" {
 		t.Errorf("en qwen note: %+v", got)
+	}
+}
+
+func TestASRLanguageSupportUnseenModels(t *testing.T) {
+	// Models discovered dynamically from /models must behave sensibly even
+	// when their exact ID is not hard-coded.
+	for _, tc := range []struct {
+		provider, model, lang string
+		wantField, wantVal    string
+		wantSupported         bool
+	}{
+		{"openai", "gpt-transcribe-2027-01", "Cantonese", "languages[]", "yue", true},
+		{"openai", "gpt-5-transcribe", "Japanese", "language", "ja", true},
+		{"openai", "gpt-5-transcribe", "Cantonese", "", "", false},
+		{"qwen", "qwen4-asr-flash", "Japanese", "language", "ja", true},
+		{"qwen", "qwen4-asr-flash", "Dutch", "", "", false},
+		{"groq", "whisper-large-v4", "Cantonese", "language", "yue", true},
+		{"mistral", "voxtral-small-transcribe-3-0", "Cantonese", "language", "yue", true},
+		{"elevenlabs", "scribe_v4", "Filipino", "language_code", "fil", true},
+		{"zhipu", "glm-asr-next", "Chinese", "", "", false},
+		{"siliconflow", "Vendor/FutureASR", "English", "", "", false},
+		{"custom", "future-asr-v2", "Thai", "language", "th", true},
+	} {
+		a := ASRSettings{Provider: tc.provider, Model: tc.model}
+		f, v := ASRLanguageParam(a, tc.lang)
+		sup := ASRLanguageSupport(a, tc.lang)
+		if f != tc.wantField || v != tc.wantVal || sup.Supported != tc.wantSupported {
+			t.Errorf("%s/%s (%s): param=(%q,%q) sup=%+v, want param=(%q,%q) supported=%v",
+				tc.provider, tc.model, tc.lang, f, v, sup, tc.wantField, tc.wantVal, tc.wantSupported)
+		}
 	}
 }
 
@@ -276,23 +311,101 @@ func TestASRProviderRequestParameters(t *testing.T) {
 	}
 }
 
-func TestAutoDetectChunkingSplitsShortPauses(t *testing.T) {
+func TestAutoDetectChunkingPreservesShortRepliesAndCloudParity(t *testing.T) {
 	asrTestSetup(t, "")
-	// Two 3 s utterances separated by 0.4 s of silence: stays 1 chunk when language is
-	// pinned, splits into 2 chunks under auto-detect so bilingual turns stay separate.
-	wav := writeWAV(t, pcmOf([2]float64{1, 3.0}, [2]float64{0, 0.4}, [2]float64{1, 3.0}))
+
+	// 1. Short replies (0.2 s, 0.3 s, 0.4 s) with silence before and after must
+	// never be dropped in either auto-detect or pinned mode (both with long
+	// 1.5 s pauses and with conversational 0.8 s pauses).
+	for _, dur := range []float64{0.2, 0.3, 0.4} {
+		// Isolated short reply flanked by 1.5 s silence on both sides.
+		isolated := writeWAV(t, pcmOf([2]float64{0, 1.5}, [2]float64{1, dur}, [2]float64{0, 1.5}))
+		// Multi-turn dialogue: 2.0 s question, 0.8 s pause, short reply, 0.8 s pause, 2.0 s follow-up.
+		dialogue := writeWAV(t, pcmOf(
+			[2]float64{1, 2.0}, [2]float64{0, 0.8}, [2]float64{1, dur}, [2]float64{0, 0.8}, [2]float64{1, 2.0},
+		))
+		replyStart, replyEnd := 2.8, 2.8+dur
+		for _, tc := range []struct {
+			name, path string
+			wantLo     float64
+			wantHi     float64
+		}{
+			{fmt.Sprintf("isolated_%.1fs", dur), isolated, 1.5, 1.5 + dur},
+			{fmt.Sprintf("dialogue_%.1fs", dur), dialogue, replyStart, replyEnd},
+		} {
+			for _, lang := range []string{"auto", "Chinese"} {
+				w, err := openWAV(tc.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := w.duration()
+				runs, err := w.silences(vadQuiet, int64(math.Round(vadMinSilence*float64(w.rate))))
+				if err != nil {
+					w.f.Close()
+					t.Fatal(err)
+				}
+				var chunks [][2]float64
+				if lang == "auto" {
+					pauses, err := w.silences(vadQuiet, int64(math.Round(omlxAutoPause*float64(w.rate))))
+					w.f.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+					chunks = splitAutoChunks(
+						buildChunks(d, silenceSeconds(runs, w.rate, d), vadPad, vadMergeGap, math.Inf(1), vadMinSpeech),
+						silenceSeconds(pauses, w.rate, d), omlxAutoMinSide, vadPad, vadMaxChunk,
+					)
+				} else {
+					w.f.Close()
+					chunks = buildChunks(d, silenceSeconds(runs, w.rate, d), vadPad, vadMergeGap, vadMaxChunk, vadMinSpeech)
+				}
+				covered := false
+				for _, c := range chunks {
+					if c[0] <= tc.wantLo+0.002 && c[1] >= tc.wantHi-0.002 {
+						covered = true
+						break
+					}
+				}
+				if !covered {
+					t.Fatalf("%s (%s): short utterance [%.2f, %.2f] was dropped; chunks=%v", tc.name, lang, tc.wantLo, tc.wantHi, chunks)
+				}
+			}
+		}
+	}
+
+	// 2. Bilingual turns separated by 0.6 s pauses with >= 4.2 s on each side:
+	// oMLX auto-detect splits into 3 chunks; pinned oMLX stays 1 chunk; cloud
+	// providers keep the exact same 1 chunk for auto-detect as for pinned.
+	bilingual := writeWAV(t, pcmOf(
+		[2]float64{1, 5.0}, [2]float64{0, 0.6}, [2]float64{1, 5.0}, [2]float64{0, 0.6}, [2]float64{1, 4.5},
+	))
 	urlAuto, capAuto := startCaptureASR(t)
-	aAuto := ASRSettings{Provider: "omlx", BaseURL: urlAuto + "/v1", APIKey: "k"}
-	trAuto, err := RecognizeService(t.Context(), aAuto, wav, "auto", false, nil)
-	if err != nil || trAuto.Chunks != 2 || len(capAuto.requests) != 2 {
-		t.Fatalf("auto chunks = %d (reqs=%d), err=%v; want 2", trAuto.Chunks, len(capAuto.requests), err)
+	trAuto, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlAuto + "/v1", APIKey: "k"}, bilingual, "auto", false, nil)
+	if err != nil || trAuto.Chunks != 3 || len(capAuto.requests) != 3 {
+		t.Fatalf("oMLX auto bilingual chunks = %d (reqs=%d), err=%v; want 3", trAuto.Chunks, len(capAuto.requests), err)
 	}
 
 	urlPinned, capPinned := startCaptureASR(t)
-	aPinned := ASRSettings{Provider: "omlx", BaseURL: urlPinned + "/v1", APIKey: "k"}
-	trPinned, err := RecognizeService(t.Context(), aPinned, wav, "Chinese", false, nil)
+	trPinned, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlPinned + "/v1", APIKey: "k"}, bilingual, "Chinese", false, nil)
 	if err != nil || trPinned.Chunks != 1 || len(capPinned.requests) != 1 {
-		t.Fatalf("pinned chunks = %d (reqs=%d), err=%v; want 1", trPinned.Chunks, len(capPinned.requests), err)
+		t.Fatalf("oMLX pinned bilingual chunks = %d (reqs=%d), err=%v; want 1", trPinned.Chunks, len(capPinned.requests), err)
+	}
+
+	// Cloud providers must produce identical chunks under auto and pinned.
+	for _, provider := range []string{"openai", "groq", "mistral", "elevenlabs", "ling", "zhipu", "siliconflow", "custom"} {
+		u1, c1 := startCaptureASR(t)
+		tr1, err := RecognizeService(t.Context(), ASRSettings{Provider: provider, BaseURL: u1 + "/v1", APIKey: "k"}, bilingual, "auto", false, nil)
+		if err != nil {
+			t.Fatalf("%s auto: %v", provider, err)
+		}
+		u2, c2 := startCaptureASR(t)
+		tr2, err := RecognizeService(t.Context(), ASRSettings{Provider: provider, BaseURL: u2 + "/v1", APIKey: "k"}, bilingual, "Chinese", false, nil)
+		if err != nil {
+			t.Fatalf("%s pinned: %v", provider, err)
+		}
+		if tr1.Chunks != tr2.Chunks || len(c1.requests) != len(c2.requests) || tr1.Chunks != 1 {
+			t.Fatalf("%s chunk mismatch: auto=%d pinned=%d, want 1", provider, tr1.Chunks, tr2.Chunks)
+		}
 	}
 }
 

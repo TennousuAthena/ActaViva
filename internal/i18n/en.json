@@ -1001,7 +1001,7 @@
  "识别语言": "Recognition language",
  "自动检测": "Auto-detect",
  "此服务仅支持自动检测": "This service only supports auto-detect",
- "此服务不支持%s": "This service does not support %s",
+ "此服务不能指定%s，将自动检测": "This service can’t set %s; auto-detect will be used",
  "中文": "Chinese",
  "英文": "English",
  "粤语": "Cantonese",
