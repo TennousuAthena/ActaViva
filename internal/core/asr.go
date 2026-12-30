@@ -57,6 +57,17 @@ const (
 	vadPad        = 0.3
 	vadMaxChunk   = 60.0
 	vadMinSpeech  = 0.6
+
+	// oMLX automatic detection only: pass 1 splits at sentence pauses to probe
+	// each sentence's language (filtering raw bursts shorter than omlxAutoMinRaw
+	// before padding), then adjacent same-language sentences merge back into
+	// baseline-style contextual chunks for pass 2.
+	omlxAutoSilence    = 0.38
+	omlxAutoPad        = 0.15
+	omlxAutoMergeGap   = 0.04
+	omlxAutoMinRaw     = 0.10
+	omlxProbeMaxTokens = 6
+	omlxGroundedMin    = 1.5
 )
 
 // loopPads are the silences (before, after) a chunk is sent with, tried in
@@ -150,7 +161,39 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 		// silence added on a repetition retry and for sample rounding.
 		limit = 29
 	}
-	chunks := buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, limit, vadMinSpeech)
+	baseSilences := silenceSeconds(runs, w.rate, duration)
+	var chunks [][2]float64
+	var chunkLangs []string
+	twoPass := j.provider == "omlx" && j.language == ""
+	if twoPass {
+		pauses, err := w.silences(vadQuiet, int64(math.Round(omlxAutoSilence*float64(w.rate))))
+		if err != nil {
+			return Transcript{}, err
+		}
+		sents := buildAutoChunks(duration, silenceSeconds(pauses, w.rate, duration), omlxAutoPad, omlxAutoMergeGap, limit, omlxAutoMinRaw)
+		langs := make([]string, len(sents))
+		for i, s := range sents {
+			frames, err := w.cut(s[0], s[1])
+			if err != nil {
+				return Transcript{}, err
+			}
+			detected, err := j.probeLanguage(ctx, frames, w.rate)
+			if err != nil {
+				if ctx.Err() != nil {
+					return Transcript{}, ctx.Err()
+				}
+				logf("transcribe: %s probe %d: %v", filepath.Base(src), i, err)
+			} else {
+				langs[i] = detected
+			}
+			if progress != nil && len(sents) > 0 {
+				progress(200*(i+1)/len(sents), 1000)
+			}
+		}
+		chunks, chunkLangs = mergeProbedChunks(duration, baseSilences, sents, langs, limit)
+	} else {
+		chunks = buildChunks(duration, baseSilences, vadPad, vadMergeGap, limit, vadMinSpeech)
+	}
 	lengths := make([]float64, len(chunks))
 	for i, c := range chunks {
 		lengths[i] = c[1] - c[0]
@@ -163,7 +206,11 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 		if err != nil {
 			return Transcript{}, err
 		}
-		text, err := j.transcribe(ctx, frames, w.rate, estimateMaxTokens(c[1]-c[0]))
+		langOverride := j.language
+		if twoPass {
+			langOverride = chunkLangs[i]
+		}
+		text, err := j.transcribeWith(ctx, frames, w.rate, estimateMaxTokens(c[1]-c[0]), langOverride)
 		if err != nil {
 			if ctx.Err() != nil {
 				return Transcript{}, ctx.Err()
@@ -176,7 +223,11 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 		}
 		answers[i] = text
 		if progress != nil {
-			progress(i+1, len(chunks))
+			if twoPass {
+				progress(200+800*(i+1)/len(chunks), 1000)
+			} else {
+				progress(i+1, len(chunks))
+			}
 		}
 	}
 
@@ -196,6 +247,7 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 // asrJob is where a transcription's requests go and what they say.
 type asrJob struct {
 	provider                       string
+	settings                       ASRSettings
 	endpoint, key, model, language string
 	// External APIs have their own credentials and return JSON.
 	api, verbose bool
@@ -204,13 +256,15 @@ type asrJob struct {
 func newASRJob(ctx context.Context, a ASRSettings) (*asrJob, error) {
 	if a.Provider != "" && a.Provider != "omlx" {
 		model := ASRModel(a)
-		// Whisper can return timed segments. GPT transcription models only
-		// accept plain JSON. A custom gateway may support either.
-		verbose := a.Provider != "elevenlabs" && (strings.Contains(strings.ToLower(model), "whisper") || (a.Provider == "custom" && !strings.HasPrefix(model, "gpt-")))
-		return &asrJob{provider: a.Provider, endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: model, api: true, verbose: verbose}, nil
+		// Whisper can return timed segments. GPT transcription models and
+		// providers with custom multipart schemas only accept plain JSON.
+		// A custom gateway may support either.
+		verbose := a.Provider != "elevenlabs" && a.Provider != "zhipu" && a.Provider != "siliconflow" && a.Provider != "qwen" && a.Provider != "ling" &&
+			(strings.Contains(strings.ToLower(model), "whisper") || (a.Provider == "custom" && !strings.HasPrefix(model, "gpt-")))
+		return &asrJob{provider: a.Provider, settings: a, endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: model, api: true, verbose: verbose}, nil
 	}
 	a.Provider = "omlx"
-	j := &asrJob{endpoint: ASREndpoint(a), model: a.Model}
+	j := &asrJob{provider: "omlx", settings: a, endpoint: ASREndpoint(a), model: a.Model}
 	if j.model == "" {
 		j.model = omlxASRModel
 	}
@@ -304,17 +358,18 @@ func endpointBase(endpoint string) string {
 
 type asrAnswer struct {
 	text     string
+	language string
 	segments []Segment
 }
 
-// transcribe sends one chunk, again with silence around it while the answer
-// is a loop (100 characters or more, over half of them repeats the cleanup
-// takes out), and returns the cleaned text of the best answer: one that
-// isn't a loop, else the longest.
-func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens int) (asrAnswer, error) {
+// transcribeWith sends one chunk with an explicit language ("" for auto),
+// again with silence around it while the answer is a loop (100 characters or
+// more, over half of them repeats the cleanup takes out), and returns the
+// cleaned text of the best answer: one that isn't a loop, else the longest.
+func (j *asrJob) transcribeWith(ctx context.Context, frames []byte, rate, maxTokens int, lang string) (asrAnswer, error) {
 	best, bestClean, bestLen := asrAnswer{}, -1, -1
 	for _, p := range loopPads {
-		raw, err := j.request(ctx, wavBytes(frames, rate, p[0], p[1]), maxTokens)
+		raw, err := j.requestWith(ctx, wavBytes(frames, rate, p[0], p[1]), maxTokens, lang)
 		if err != nil {
 			return asrAnswer{}, err
 		}
@@ -343,20 +398,34 @@ func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens 
 	return best, nil
 }
 
-// request posts a chunk, three tries in all, or one for a test.
+// probeLanguage asks oMLX for just enough tokens to identify a sentence's
+// spoken language without decoding its full text.
+func (j *asrJob) probeLanguage(ctx context.Context, frames []byte, rate int) (string, error) {
+	ans, err := j.requestWith(ctx, wavBytes(frames, rate, 0, 0), omlxProbeMaxTokens, "")
+	if err != nil {
+		return "", err
+	}
+	return ans.language, nil
+}
+
+// request posts a chunk using j.language.
 func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrAnswer, error) {
+	return j.requestWith(ctx, audio, maxTokens, j.language)
+}
+
+// requestWith posts a chunk, three tries in all, or one for a test.
+func (j *asrJob) requestWith(ctx context.Context, audio []byte, maxTokens int, lang string) (asrAnswer, error) {
 	fields := [][2]string{{"model", j.model}}
 	switch {
 	case j.provider == "elevenlabs":
 		fields = [][2]string{{"model_id", j.model}, {"timestamps_granularity", "word"}, {"tag_audio_events", "false"}}
-		if code := langCodes[j.language]; code != "" {
-			if j.language == "Cantonese" {
-				code = "yue"
-			}
-			fields = append(fields, [2]string{"language_code", code})
+		if field, val := ASRLanguageParam(j.settings, lang); field != "" {
+			fields = append(fields, [2]string{field, val})
 		}
 	case j.provider == "zhipu":
 		fields = append(fields, [2]string{"stream", "false"})
+	case j.provider == "siliconflow":
+		// SiliconFlow /v1/audio/transcriptions accepts only file and model.
 	case j.provider == "qwen": // input_audio is sent as JSON in post.
 	case j.api:
 		format := "json"
@@ -364,22 +433,26 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrA
 			format = "verbose_json"
 		}
 		fields = append(fields, [2]string{"response_format", format})
-		if code := langCodes[j.language]; code != "" {
-			fields = append(fields, [2]string{"language", code})
+		if field, val := ASRLanguageParam(j.settings, lang); field != "" {
+			fields = append(fields, [2]string{field, val})
 		}
 	default:
-		fields = append(fields, [2]string{"max_tokens", strconv.Itoa(max(64, maxTokens))})
-		if j.language != "" {
-			fields = append(fields, [2]string{"language", j.language})
+		tokens := max(64, maxTokens)
+		if maxTokens > 0 && maxTokens < 64 {
+			tokens = maxTokens
+		}
+		fields = append(fields, [2]string{"max_tokens", strconv.Itoa(tokens)})
+		if field, val := ASRLanguageParam(j.settings, lang); field != "" {
+			fields = append(fields, [2]string{field, val})
 		}
 	}
 	var last error
 	for attempt := 1; attempt <= tries(ctx); attempt++ {
-		text, err := j.post(ctx, fields, audio)
+		text, err := j.post(ctx, fields, audio, lang)
 		if j.verbose && errors.Is(err, errASRFormat) {
 			j.verbose = false
 			fields[1][1] = "json"
-			text, err = j.post(ctx, fields, audio)
+			text, err = j.post(ctx, fields, audio, lang)
 		}
 		if err == nil {
 			return text, nil
@@ -400,17 +473,14 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrA
 
 var errASRFormat = errors.New("unsupported transcription format")
 
-func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte) (asrAnswer, error) {
+func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte, lang string) (asrAnswer, error) {
 	var body []byte
 	var contentType string
 	if j.provider == "qwen" {
 		contentType = "application/json"
 		options := map[string]any{"enable_itn": false}
-		if code := langCodes[j.language]; code != "" {
-			if j.language == "Cantonese" {
-				code = "yue"
-			}
-			options["language"] = code
+		if field, val := ASRLanguageParam(j.settings, lang); field != "" {
+			options[field] = val
 		}
 		// Inline WAV only. No external file host or public recording URL.
 		data := "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(audio)
@@ -529,6 +599,7 @@ func parseScribe(raw []byte) (asrAnswer, error) {
 func parseASRAnswer(raw []byte) (asrAnswer, error) {
 	var payload *struct {
 		Text     string
+		Language string
 		Segments json.RawMessage
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
@@ -537,7 +608,7 @@ func parseASRAnswer(raw []byte) (asrAnswer, error) {
 	if payload == nil {
 		return asrAnswer{}, errors.New("empty transcription response")
 	}
-	out := asrAnswer{text: pyTrim(payload.Text)}
+	out := asrAnswer{text: pyTrim(payload.Text), language: NormalizeLanguage(payload.Language)}
 	var parts []struct {
 		Start, End *float64
 		Text       string
@@ -589,40 +660,6 @@ func asrMultipart(fields [][2]string, audio []byte) ([]byte, string) {
 // on music or noise can't run away: 7.5 a second and 60 more, 160 to 2000.
 func estimateMaxTokens(seconds float64) int {
 	return max(160, min(2000, int(seconds*7.5)+60))
-}
-
-var langAliases = map[string]string{
-	"zh": "Chinese", "cn": "Chinese", "chinese": "Chinese", "中文": "Chinese", // i18n:off
-	"粤语": "Cantonese", "cantonese": "Cantonese", // i18n:off
-	"en": "English", "english": "English",
-	"ja": "Japanese", "japanese": "Japanese", "日语": "Japanese", // i18n:off
-	"ko": "Korean", "korean": "Korean", "韩语": "Korean", // i18n:off
-	"de": "German", "german": "German",
-	"es": "Spanish", "spanish": "Spanish",
-	"fr": "French", "french": "French",
-	"it": "Italian", "italian": "Italian",
-	"pt": "Portuguese", "portuguese": "Portuguese",
-	"ru": "Russian", "russian": "Russian",
-}
-
-// langCodes are the ISO 639-1 codes OpenAI-compatible services take.
-var langCodes = map[string]string{
-	"Chinese": "zh", "Cantonese": "zh", "English": "en", "Japanese": "ja", "Korean": "ko", "German": "de",
-	"Spanish": "es", "French": "fr", "Italian": "it", "Portuguese": "pt", "Russian": "ru",
-}
-
-// normalizeLanguage is the language's name as oMLX takes it, "" for auto.
-func normalizeLanguage(v string) string {
-	key := pyTrim(v)
-	low := strings.ToLower(key)
-	switch low {
-	case "", "auto", "自动", "auto-detect", "autodetect": // i18n:off
-		return ""
-	}
-	if name, ok := langAliases[low]; ok {
-		return name
-	}
-	return key
 }
 
 // MARK: - Audio
@@ -838,6 +875,189 @@ func buildChunks(duration float64, silences [][2]float64, pad, mergeGap, maxChun
 		chunks[i] = [2]float64{pyRound(chunks[i][0], 3), pyRound(chunks[i][1], 3)}
 	}
 	return chunks
+}
+
+// buildAutoChunks splits audio at sentence pauses for oMLX automatic language
+// detection. Unlike buildChunks, it filters impulsive bursts shorter than minRaw
+// before padding and keeps every real short utterance in its own chunk so a
+// short sentence is not absorbed into an adjacent chunk of another language.
+func buildAutoChunks(duration float64, silences [][2]float64, pad, mergeGap, maxChunk, minRaw float64) [][2]float64 {
+	sorted := append([][2]float64(nil), silences...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i][0] != sorted[j][0] {
+			return sorted[i][0] < sorted[j][0]
+		}
+		return sorted[i][1] < sorted[j][1]
+	})
+	var speech [][2]float64
+	cursor := 0.0
+	for _, s := range sorted {
+		if s[0] > cursor {
+			speech = append(speech, [2]float64{cursor, math.Min(s[0], duration)})
+		}
+		cursor = math.Max(cursor, s[1])
+	}
+	if cursor < duration {
+		speech = append(speech, [2]float64{cursor, duration})
+	}
+
+	var merged [][2]float64
+	for _, s := range speech {
+		if s[1]-s[0] <= 0 {
+			continue
+		}
+		if n := len(merged); n > 0 && s[0]-merged[n-1][1] <= mergeGap {
+			merged[n-1][1] = s[1]
+		} else {
+			merged = append(merged, s)
+		}
+	}
+
+	var padded [][2]float64
+	for _, s := range merged {
+		if s[1]-s[0] < minRaw {
+			continue
+		}
+		start, end := math.Max(0, s[0]-pad), math.Min(duration, s[1]+pad)
+		if n := len(padded); n > 0 && start-padded[n-1][1] <= mergeGap {
+			padded[n-1][1] = end
+		} else {
+			padded = append(padded, [2]float64{start, end})
+		}
+	}
+
+	var chunks [][2]float64
+	for _, s := range padded {
+		length := s[1] - s[0]
+		if length <= maxChunk {
+			chunks = append(chunks, s)
+			continue
+		}
+		pieces := max(1, int(math.Ceil(length/maxChunk)))
+		step := length / float64(pieces)
+		for i := 0; i < pieces; i++ {
+			chunks = append(chunks, [2]float64{s[0] + float64(float64(i)*step), s[0] + float64(float64(i+1)*step)})
+		}
+	}
+	for i := range chunks {
+		chunks[i] = [2]float64{pyRound(chunks[i][0], 3), pyRound(chunks[i][1], 3)}
+	}
+	return chunks
+}
+
+// mergeProbedChunks combines adjacent sentences that detected the same
+// non-empty language back into baseline-style contextual chunks. When the
+// entire recording has one language, it returns the exact baseline chunks of
+// buildChunks so requests match manually pinning that language. Sentences with
+// an empty language (probe failed or returned none) stay standalone for
+// individual auto-detection.
+func mergeProbedChunks(duration float64, baseSilences, sents [][2]float64, langs []string, limit float64) ([][2]float64, []string) {
+	if len(sents) == 0 {
+		return nil, nil
+	}
+	langs = resolveGroundedLanguages(sents, langs, omlxGroundedMin)
+	only := langs[0]
+	same := only != ""
+	for _, l := range langs[1:] {
+		if l != only {
+			same = false
+			break
+		}
+	}
+	if same {
+		if base := buildChunks(duration, baseSilences, vadPad, vadMergeGap, limit, vadMinSpeech); len(base) > 0 {
+			outLangs := make([]string, len(base))
+			for i := range outLangs {
+				outLangs[i] = only
+			}
+			return base, outLangs
+		}
+	}
+
+	var chunks [][2]float64
+	var chunkLangs []string
+	extraPad := vadPad - omlxAutoPad
+	for i := 0; i < len(sents); {
+		if langs[i] == "" {
+			chunks = append(chunks, sents[i])
+			chunkLangs = append(chunkLangs, "")
+			i++
+			continue
+		}
+		lang := langs[i]
+		j := i + 1
+		for j < len(sents) && langs[j] == lang {
+			j++
+		}
+		lo, hi := sents[i][0], sents[j-1][1]
+		if i == 0 {
+			lo = math.Max(0, lo-extraPad)
+		} else if gap := lo - sents[i-1][1]; gap > 0 {
+			lo -= math.Min(extraPad, gap/2)
+		}
+		if j == len(sents) {
+			hi = math.Min(duration, hi+extraPad)
+		} else if gap := sents[j][0] - hi; gap > 0 {
+			hi += math.Min(extraPad, gap/2)
+		}
+		var inner [][2]float64
+		for _, s := range baseSilences {
+			if s[0] > lo && s[1] < hi {
+				inner = append(inner, [2]float64{s[0] - lo, s[1] - lo})
+			}
+		}
+		sub := buildChunks(hi-lo, inner, vadPad, vadMergeGap, limit, 0)
+		for _, c := range sub {
+			chunks = append(chunks, [2]float64{pyRound(lo+c[0], 3), pyRound(lo+c[1], 3)})
+			chunkLangs = append(chunkLangs, lang)
+		}
+		i = j
+	}
+	return chunks, chunkLangs
+}
+
+// resolveGroundedLanguages treats a detected language as grounded only if it
+// appears on at least one sentence of minGrounded seconds or longer. When a
+// recording has at least one grounded sentence, an ungrounded short sentence
+// adopts the language of its nearest grounded neighbors if both sides agree;
+// otherwise it falls back to "" (standalone auto-detect) instead of pinning a
+// noisy short-clip guess. Recordings made entirely of short sentences are left
+// unchanged.
+func resolveGroundedLanguages(sents [][2]float64, langs []string, minGrounded float64) []string {
+	grounded := map[string]bool{}
+	for i, s := range sents {
+		if langs[i] != "" && s[1]-s[0] >= minGrounded {
+			grounded[langs[i]] = true
+		}
+	}
+	out := append([]string(nil), langs...)
+	if len(grounded) == 0 {
+		return out
+	}
+	for i := range sents {
+		if out[i] == "" || grounded[out[i]] {
+			continue
+		}
+		var left, right string
+		for j := i - 1; j >= 0; j-- {
+			if langs[j] != "" && grounded[langs[j]] {
+				left = langs[j]
+				break
+			}
+		}
+		for j := i + 1; j < len(sents); j++ {
+			if langs[j] != "" && grounded[langs[j]] {
+				right = langs[j]
+				break
+			}
+		}
+		if left != "" && left == right {
+			out[i] = left
+		} else {
+			out[i] = ""
+		}
+	}
+	return out
 }
 
 // cut is the PCM of a chunk, as the skill's WavCutter takes it: int(start·rate)

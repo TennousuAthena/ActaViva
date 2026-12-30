@@ -262,7 +262,7 @@ func systemReady(language string) bool {
 // explicitly selects Download or Allow. A probe never reads a recording.
 func (Library) SystemASRStatus(ctx context.Context, language string, prepare bool) string {
 	if core.SystemASR == nil {
-		return "unsupported"
+		return "unavailable"
 	}
 	timeout := 12 * time.Second
 	if prepare {
@@ -342,6 +342,15 @@ func cut(s string, n int) string {
 
 // Providers are the services the settings offer.
 func (Library) Providers() []core.Provider { return core.Providers() }
+
+// RecognitionLanguages are the recognition language choices in display order.
+func (Library) RecognitionLanguages() []core.RecognitionLanguage { return core.RecognitionLanguages() }
+
+// ASRLanguageNote previews an unsaved model without querying the service or changing consent.
+func (Library) ASRLanguageNote(provider, model, language string) string {
+	a := core.ASRSettings{Provider: provider, Model: strings.TrimSpace(model)}
+	return core.ASRLanguageSupport(a, language).Note
+}
 
 // DetectServices finds the model services running on this Mac.
 func (Library) DetectServices(ctx context.Context) []core.Found {

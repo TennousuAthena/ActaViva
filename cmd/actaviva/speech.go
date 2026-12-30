@@ -105,7 +105,7 @@ func (s speechEngine) Embed(ctx context.Context, wav, engine string) ([]float64,
 }
 
 func (s speechEngine) Transcribe(ctx context.Context, wav, lang, model, hint string, progress func(float64)) (core.SpeechTranscript, error) {
-	t, err := s.e.Transcribe(ctx, wav, speech.Options{Language: lang, Model: model, Context: hint}, func(p speech.Progress) error {
+	t, err := s.e.Transcribe(ctx, wav, speech.Options{Language: core.NormalizeLanguage(lang), Model: model, Context: hint}, func(p speech.Progress) error {
 		// The model's download, if it has to come first, then the run.
 		if progress != nil && p.Stage != speech.Loading {
 			progress(p.Fraction)

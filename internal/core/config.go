@@ -284,14 +284,10 @@ type WatchSettings struct {
 }
 
 func defaults() Settings {
-	language := "Chinese"
-	if i18n.Lang() == i18n.En {
-		language = "English"
-	}
 	return Settings{
 		OwnerName:    tr("我"),
 		OwnerAliases: []string{},
-		Language:     language,
+		Language:     AutoLanguage,
 		LLM: LLMSettings{
 			// No service until the user picks one.
 			Backend:         "openai",
@@ -347,6 +343,9 @@ func readSettings() (Settings, error) {
 		} else {
 			s.ASR = ASRSettings{Provider: "omlx", BaseURL: defaultASRBase}
 		}
+	}
+	if s.Language == "" {
+		s.Language = AutoLanguage
 	}
 	if s.VoiceNames == nil {
 		s.VoiceNames = map[string]string{}

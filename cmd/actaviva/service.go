@@ -652,6 +652,8 @@ type PublicASR struct {
 	Local bool `json:"local"`
 	// Reach is where the audio goes.
 	Reach core.Reach `json:"reach"`
+	// LanguageSupport reports whether this service honors the selected recognition language.
+	LanguageSupport core.LanguageSupport `json:"language_support"`
 }
 
 // PublicSettings are the settings the page edits.
@@ -722,7 +724,8 @@ func publicSettings() PublicSettings {
 		Privacy: s.ModelPrivacy(),
 		ASR: PublicASR{SystemASR: !s.ASR.DisableSystem, Provider: s.ASR.Provider, BaseURL: s.ASR.BaseURL, Model: s.ASR.Model, HasKey: s.ASR.APIKey != "",
 			KeyHint: core.MaskKey(s.ASR.APIKey), Local: core.ASRLocal(s.ASR),
-			Consent: s.ASR.Notice().Accepted(s.ASR.Consent), Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model)},
+			Consent: s.ASR.Notice().Accepted(s.ASR.Consent), Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model),
+			LanguageSupport: core.ASRLanguageSupport(s.ASR, s.Language)},
 		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),
 		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix(), ModelHub: s.ModelHub, Agent: s.Agent}
 }
@@ -751,7 +754,7 @@ func (Library) SaveSettings(in SettingsInput) (PublicSettings, error) {
 			s.OwnerAliases = trimmed(in.OwnerAliases)
 		}
 		if has("language") && in.Language != "" {
-			s.Language = in.Language
+			s.Language = core.CanonicalLanguage(in.Language)
 		}
 		if has("watch_folders") {
 			s.Watch.Folders = trimmed(in.WatchFolders)

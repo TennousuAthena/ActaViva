@@ -205,3 +205,76 @@ func TestModelListExceptions(t *testing.T) {
 		}
 	}
 }
+
+// Follow a newly discovered ID all the way to a file transcription. The
+// catalog and audio endpoints need not share a path or request format.
+func TestCatalogToTranscription(t *testing.T) {
+	asrTestSetup(t, "")
+	wav := writeWAV(t, pcmOf([2]float64{1, 3}))
+	for _, tc := range []struct{ provider, base, catalog, body, endpoint, model, field string }{
+		{"openai", "/v1", "/v1/models", `{"data":[{"id":"gpt-transcribe"}]}`, "/v1/audio/transcriptions", "gpt-transcribe", "languages[]"},
+		{"siliconflow", "/v1", "/v1/models", `{"data":[{"id":"vendor/new-speech"}]}`, "/v1/audio/transcriptions", "vendor/new-speech", ""},
+		{"elevenlabs", "/v1", "/v1/models", `[{"model_id":"scribe_v9"}]`, "/v1/speech-to-text", "scribe_v9", "language_code"},
+		{"qwen", "/compatible-mode/v1", "/api/v1/models", `{"success":true,"output":{"total":1,"page_no":1,"models":[{"model":"qwen4-asr-flash","capabilities":["ASR"]}]}}`, "/compatible-mode/v1/chat/completions", "qwen4-asr-flash", "language"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.provider == "elevenlabs" {
+					if r.Header.Get("xi-api-key") != "example" || r.Header.Get("Authorization") != "" {
+						t.Error("wrong speech credentials")
+					}
+				} else if r.Header.Get("Authorization") != "Bearer example" {
+					t.Error("missing credentials")
+				}
+				if r.Method == "GET" && r.URL.Path == tc.catalog {
+					io.WriteString(w, tc.body)
+					return
+				}
+				if r.Method != "POST" || r.URL.Path != tc.endpoint {
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(404)
+					return
+				}
+				if tc.provider == "qwen" {
+					var req struct {
+						Model   string
+						Options map[string]any `json:"asr_options"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != tc.model || req.Options[tc.field] != "yue" {
+						t.Errorf("unexpected options: %+v, %v", req, err)
+					}
+					io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
+					return
+				}
+				model := "model"
+				if tc.provider == "elevenlabs" {
+					model = "model_id"
+				}
+				if r.FormValue(model) != tc.model {
+					t.Error("wrong model")
+				}
+				for _, field := range []string{"language", "languages[]", "language_code"} {
+					want := ""
+					if field == tc.field {
+						want = "yue"
+					}
+					if r.FormValue(field) != want {
+						t.Errorf("unexpected %s: %q", field, r.FormValue(field))
+					}
+				}
+				io.WriteString(w, `{"text":"ok"}`)
+			}))
+			defer srv.Close()
+			a := ASRSettings{Provider: tc.provider, BaseURL: srv.URL + tc.base, APIKey: "example"}
+			list, err := ListASRModels(t.Context(), ProviderOf(a.Provider), a.BaseURL, a.APIKey)
+			if err != nil || len(list.ASR) != 1 {
+				t.Fatalf("catalog: %+v, %v", list, err)
+			}
+			a.Model = list.ASR[0].ID
+			transcript, err := RecognizeService(t.Context(), a, wav, "Cantonese", false, nil)
+			if err != nil || transcript.Model != tc.model || len(transcript.Segments) == 0 {
+				t.Fatalf("transcription: %+v, %v", transcript, err)
+			}
+		})
+	}
+}

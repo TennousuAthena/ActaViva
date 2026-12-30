@@ -320,8 +320,11 @@ func TestPythonNumbers(t *testing.T) {
 		t.Error("clock")
 	}
 	if normalizeLanguage(" ZH ") != "Chinese" || normalizeLanguage("Auto") != "" || normalizeLanguage("Thai") != "Thai" ||
-		langCodes[normalizeLanguage("粤语")] != "zh" {
+		normalizeLanguage("粤语") != "Cantonese" {
 		t.Error("languages")
+	}
+	if f, v := ASRLanguageParam(ASRSettings{Provider: "custom"}, "粤语"); f != "language" || v != "yue" {
+		t.Errorf("custom Cantonese: %q=%q", f, v)
 	}
 }
 

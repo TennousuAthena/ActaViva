@@ -768,6 +768,8 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .using > .grow > .dim { display: block; }
 .using > .icon:last-child { color: var(--ink-2); }
 .using-more { margin-top: 16px; }
+.lang-field { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.lang-field > .input { width: 100%; }
 /* The AI services, one row each, with a menu of its own. */
 .llms { display: flex; flex-direction: column; gap: 8px; }
 .llm { display: flex; align-items: center; padding-right: 12px; border-radius: 16px; background: var(--fill); transition: background .12s; }

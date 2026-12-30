@@ -31,22 +31,6 @@ type SystemRecognizer interface {
 
 var SystemASR SystemRecognizer
 
-// SystemLocale translates the recording's language, not the UI language.
-// An empty identifier requests the OS default for automatic recognition.
-func SystemLocale(lang string) string {
-	language := normalizeLanguage(lang)
-	if language == "Chinese" && i18n.Lang() == i18n.Hant {
-		return "zh-TW"
-	}
-	if locale := (map[string]string{
-		"Chinese": "zh-CN", "Cantonese": "zh-HK", "English": "en-US", "Japanese": "ja-JP", "Korean": "ko-KR",
-		"French": "fr-FR", "German": "de-DE", "Spanish": "es-ES", "Italian": "it-IT", "Russian": "ru-RU", "Portuguese": "pt-BR",
-	})[language]; locale != "" {
-		return locale
-	}
-	return strings.ReplaceAll(language, "_", "-")
-}
-
 func primaryTranscript(ctx context.Context, a ASRSettings, wav, lang string, progress func(float64)) (Transcript, error) {
 	var result Transcript
 	switch a.Provider {
@@ -56,14 +40,15 @@ func primaryTranscript(ctx context.Context, a ASRSettings, wav, lang string, pro
 		if Speech == nil {
 			return Transcript{}, i18n.Error("此电脑不支持内置转写，请在「设置 › 模型」中更换")
 		}
-		t, err := Speech.Transcribe(ctx, wav, lang, a.Model, VocabHint(), progress)
+		norm := NormalizeLanguage(lang)
+		t, err := Speech.Transcribe(ctx, wav, norm, a.Model, VocabHint(), progress)
 		if errors.Is(err, context.Canceled) {
 			return Transcript{}, err
 		}
 		if err != nil {
 			return Transcript{}, i18n.Error("转写失败：%s", err)
 		}
-		result = localTranscript(wav, lang, tr("内置 / ")+t.Model, t)
+		result = localTranscript(wav, norm, tr("内置 / ")+t.Model, t)
 	default:
 		if !ASRLocal(a) {
 			logf("transcribing with %s (uploads the audio)", ASRName(a))
@@ -169,7 +154,7 @@ func systemTranscript(ctx context.Context, wav, lang string, progress func(float
 	if len(t.Segments) == 0 {
 		return Transcript{}, i18n.Error("录音中未识别到语音")
 	}
-	return localTranscript(wav, lang, "system", t), nil
+	return localTranscript(wav, NormalizeLanguage(lang), "system", t), nil
 }
 
 // SavedASR reads the actual built-in model or system fallback from the
