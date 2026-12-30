@@ -706,6 +706,23 @@ def small_speech():
         with wave.open('build/mobile/droid/fixtures/' + label + '.wav') as f:
             assert (f.getframerate(),f.getsampwidth(),f.getnchannels()) == (16000,2,1)
             return f.readframes(f.getnframes())
+    def trim_tail(raw):
+        # Trim trailing silence after the last voiced 10 ms frame (RMS > 0.004), rounded up
+        # to a 100 ms (1600-sample / 3200-byte) meter boundary so Recorder publishes the final frame count
+        # while keeping trailing silence well below 450 ms.
+        step = 320 # 160 samples * 2 bytes
+        end = len(raw) - (len(raw) % step)
+        while end > step:
+            chunk = struct.unpack_from('<160h', raw, end - step)
+            rms = (sum(x * x for x in chunk) / 160) ** .5 / 32768
+            if rms > .004:
+                break
+            end -= step
+        block = 3200 # 1600 samples = 100 ms
+        aligned = min(len(raw) - (len(raw) % 2), ((end + block - 1) // block) * block)
+        return raw[:aligned]
+    def norm(text):
+        return ''.join(ch for ch in text if ch.isalnum())
     def prepare(raw): adb('shell','-T','run-as',app,'sh','-c',"'cat > files/speech'", data=raw)
     def timed(label, number, raw, word):
         prepare(raw); start = time.monotonic(); file('command','speech')
@@ -755,7 +772,7 @@ def small_speech():
             time.sleep(.2)
         assert '图书馆' in state()['caption'], state()
         capture('captions'); tap('停止'); wait(detail=True,count=5,status='ready',detailStatus='ready',online=False)
-        # Stopping mid-utterance (before any 450 ms pause) must flush the last caption line without dropping it.
+        # Case 1: Stop mid-sentence (before any 450 ms pause). Compare flushed caption against post-recording transcript.
         tap('返回')
         prepare(pcm('zh')); tap('录音', action=True); wait(phase='Running')
         for _ in range(70):
@@ -764,14 +781,39 @@ def small_speech():
         assert state().get('samples', 0) >= 48000 and not state().get('caption', ''), state()
         tap('停止')
         flushed = wait(detail=True, phase='Idle', count=6, status='ready', detailStatus='ready', online=False)
-        assert '图书馆' in flushed.get('caption', ''), flushed
-        msg('PASS stop flushes final caption without trailing silence: ' + flushed['caption'])
+        saved_mid = round(flushed['duration'] * 16000)
+        cap_mid, tx_mid = flushed.get('caption', ''), flushed.get('transcript', '')
+        msg(f'flush-mid saved_samples={saved_mid} ({flushed["duration"]:.3f}s) caption={cap_mid!r} transcript={tx_mid!r}')
+        assert norm(cap_mid) and norm(tx_mid) and norm(cap_mid) == norm(tx_mid), (saved_mid, cap_mid, tx_mid)
+        msg('PASS stop mid-sentence flush matches post-recording transcript end')
+        # Case 2: Stop immediately after full sentence (< 450 ms trailing silence; simulator holds at exact trimmed EOF).
+        tap('返回')
+        trimmed = trim_tail(pcm('zh'))
+        target_frames = len(trimmed) // 2
+        prepare(trimmed); file('command', 'hold'); time.sleep(.25)
+        try:
+            tap('录音', action=True); wait(phase='Running')
+            for _ in range(120):
+                if state().get('samples', 0) >= target_frames: break
+                time.sleep(.1)
+            assert state().get('samples', 0) >= target_frames and not state().get('caption', ''), (target_frames, state())
+            tap('停止')
+            full = wait(detail=True, phase='Idle', count=7, status='ready', detailStatus='ready', online=False)
+        finally:
+            file('command', 'unhold'); time.sleep(.25)
+        saved_full = round(full['duration'] * 16000)
+        cap_full, tx_full = full.get('caption', ''), full.get('transcript', '')
+        msg(f'flush-full target_frames={target_frames} saved_samples={saved_full} ({full["duration"]:.3f}s) caption={cap_full!r} transcript={tx_full!r}')
+        capture('flush-full')
+        assert '归还所有的图书' in norm(cap_full), (saved_full, cap_full, tx_full)
+        assert norm(cap_full) == norm(tx_full), (saved_full, cap_full, tx_full)
+        msg('PASS stop full-sentence flush keeps complete tail and matches post-recording transcript')
         # Silent sample imported while TinyASR is ready must neither offer retranscribe nor archive to M4A.
         tap('返回'); tap('设置'); choose('新手引导')
         wait(guide=True)
         assert any(n.get('text') == '导入示例录音？' for n in nodes()), 'missing guide title from settings'
         tap('导入示例')
-        sample = wait(guide=False, count=7, detail=True, detailStatus='ready')
+        sample = wait(guide=False, count=8, detail=True, detailStatus='ready')
         assert any(n.get('text') == '示例录音无声' for n in nodes()), 'missing silent sample notice'
         tap('更多')
         assert not any(n.get('text') == '重新转写' for n in nodes()), 'silent sample offered retranscribe with TinyASR ready'
@@ -793,9 +835,19 @@ def remote_tests():
         threading.Thread(target=http.serve_forever, daemon=True).start()
         adb('reverse', 'tcp:18443', 'tcp:' + str(http.server_port))
         try:
-            service()
-            long_transfer()
-            if os.environ.get("ACTAVIVA_TINY_PACKS"): small_speech()
+            if os.environ.get('ACTAVIVA_ANDROID_ONLY') == 'speech':
+                assert shell('getprop', 'ro.kernel.qemu') == '1'
+                shell('pm', 'grant', app, 'android.permission.POST_NOTIFICATIONS')
+                shell('input', 'keyevent', 'KEYCODE_WAKEUP')
+                shell('wm', 'dismiss-keyguard')
+                launch()
+                wait(guide=True, count=0)
+                rotate(False)
+                small_speech()
+            else:
+                service()
+                long_transfer()
+                if os.environ.get("ACTAVIVA_TINY_PACKS"): small_speech()
         finally:
             Fake.hold.clear()
             http.shutdown()
@@ -803,9 +855,12 @@ def remote_tests():
 
 
 try:
-    verify()
-    operations()
-    remote_tests()
+    if os.environ.get('ACTAVIVA_ANDROID_ONLY') == 'speech':
+        remote_tests()
+    else:
+        verify()
+        operations()
+        remote_tests()
 except Exception:
     capture('failure')
     print(state(), flush=True)

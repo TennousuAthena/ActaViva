@@ -18,6 +18,8 @@ object Platform {
     }
     private lateinit var speech: File
     @Volatile private var muted = false
+    @Volatile private var holdEof = false
+    @Volatile private var activeApp: Notebook? = null
     fun source(silence: (Boolean) -> Unit): Input = object : Input {
         init { silence(muted) }
         var sample = 0L
@@ -25,7 +27,24 @@ object Platform {
         override fun read(samples: ByteArray): Int {
             Thread.sleep(100)
             silence(muted)
-            if (clip != null) { samples.fill(0); clip.read(samples); return samples.size }
+            if (clip != null) {
+                val n = clip.read(samples)
+                if (n <= 0) {
+                    if (holdEof) {
+                        while (holdEof && activeApp?.take?.phase == Phase.Running) Thread.sleep(50)
+                        samples[0] = 0; samples[1] = 0
+                        return 2
+                    }
+                    samples.fill(0)
+                    return samples.size
+                }
+                if (holdEof) {
+                    if (n % 2 != 0) samples[n] = 0
+                    return n + (n % 2)
+                }
+                if (n < samples.size) samples.fill(0, n, samples.size)
+                return samples.size
+            }
             val bytes = ByteBuffer.wrap(samples).order(ByteOrder.LITTLE_ENDIAN)
             repeat(samples.size / 2) { bytes.putShort((10000 * sin(sample++ * .09)).toInt().toShort()) }
             return samples.size
@@ -35,6 +54,7 @@ object Platform {
 
     // The test controller uses run-as, with no exported commands or network port.
     suspend fun onOpen(app: Notebook, keys: JSONObject) {
+        activeApp = app
         speech = File(app.filesDir, "speech")
         val signal = File(app.filesDir, "command")
         val state = File(app.filesDir, "state")
@@ -78,6 +98,7 @@ object Platform {
                     File(app.filesDir, "saved").writeText("encrypted")
                 }
                 "mute", "unmute" -> muted = command == "mute"
+                "hold", "unhold" -> holdEof = command == "hold"
             }
             val status = app.take
             val item = app.detail
