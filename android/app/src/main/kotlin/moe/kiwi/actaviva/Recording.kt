@@ -99,7 +99,7 @@ private data class Change(val method: String, val title: String, val index: Int,
         if (detail.optString("gapNotice").isNotBlank()) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
                 Text(detail.getString("gapNotice"), color = muted)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (config.optBoolean("tinyAvailable") && config.optBoolean("tinySelected")) {
                         TextButton({ packs = true }) { Text(tr("下载语言包")) }
                     }

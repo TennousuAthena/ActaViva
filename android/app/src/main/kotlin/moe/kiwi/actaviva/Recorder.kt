@@ -125,20 +125,32 @@ class Recorder : Service() {
         runCatching { notes.notify(NOTIFICATION, notification()) }
     }
     private var captions: Job? = null
+    private val captionState = CaptionState()
+    private var captionToken = 0L
+    private var captionDir: String? = null
     private fun startCaptions(dir: String) {
+        val token = captionState.start()
+        captionToken = token
+        captionDir = null
         app.captions = ""
         if (app.shelf?.optJSONObject("config")?.optBoolean("tinyReady") != true) return
+        captionDir = dir
         captions = scope.launch {
             try {
                 while (isActive) {
                     delay(450)
                     // The native call runs on its own goroutine and reads only committed PCM.
                     val text = call("tinyCaption", "value" to dir) as String
-                    if (text.isNotBlank()) app.captions = (app.captions + "\n" + text).trim().takeLast(600)
+                    captionState.append(token, text)?.let { app.captions = it }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { app.captions = tr("字幕已暂停，录音继续。") }
-            finally { app.scope.launch { runCatching { call("tinyCaption", "value" to dir, "enabled" to true) } } }
+            catch (_: Exception) {
+                val closeDir = if (captionDir == dir) { captionDir = null; dir } else null
+                captionState.notice(token, tr("字幕已暂停，录音继续。"))?.let { app.captions = it }
+                if (closeDir != null) {
+                    app.scope.launch { runCatching { call("tinyCaption", "value" to closeDir, "enabled" to true) } }
+                }
+            }
         }
     }
     private suspend fun begin() {
@@ -223,12 +235,23 @@ class Recorder : Service() {
     private suspend fun finish() {
         if (stopping) return
         stopping = true
-        captions?.cancel()
+        captionState.beginStop(captionToken)
         publish(Phase.Saving)
         try {
             reader?.cancelAndJoin()
             capture.stop()
+            captions?.cancelAndJoin()
             val dir = folder ?: return
+            val flushDir = if (captionDir == dir.path) { captionDir = null; dir.path } else null
+            if (flushDir != null) {
+                val tail = withTimeoutOrNull(2500) {
+                    runCatching { call("tinyCaption", "value" to flushDir, "enabled" to true) as String }.getOrNull()
+                }
+                if (!tail.isNullOrBlank()) {
+                    captionState.append(captionToken, tail)?.let { app.captions = it }
+                }
+            }
+            captionState.finish(captionToken)
             val id = call("finish", "value" to dir.path) as String
             app.refresh("")
             app.select(id)
@@ -237,6 +260,12 @@ class Recorder : Service() {
     }
     private fun clear() {
         stopping = true
+        captionState.finish(captionToken)
+        val pending = captionDir
+        captionDir = null
+        if (pending != null) {
+            app.scope.launch { runCatching { call("tinyCaption", "value" to pending, "enabled" to true) } }
+        }
         events.close()
         if (wake.isHeld) wake.release()
         app.take = Take()
