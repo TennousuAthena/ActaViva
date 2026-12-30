@@ -10,7 +10,7 @@ for name in ('Microphone', 'Playlist', 'Soundwave', 'CheckCircle', 'InfoCircle',
              'Cpu', 'BookOpen', 'Category', 'Plug', 'User', 'Laptop', 'Link', 'Subtitles', 'Sparkles', 'ChevronRight', 'Restart', 'More', 'Tag', 'ArrowLeft', 'Folder', 'Play', 'Pause', 'DocumentDownload', 'Add',
              'Users', 'Teacher', 'Note', 'Call', 'Microphone2', 'Film', 'Podcast', 'Headphones',
              'ChatRound', 'Pen', 'Briefcase', 'Bulb2', 'Code', 'Chart', 'Flag', 'Star', 'Heart', 'ChevronLeft', 'Hierarchy2',
-             'Backward15Seconds', 'Forward15Seconds', 'Search', 'Minus', 'Maximize', 'ExitFullscreen', 'ChevronUp', 'X', 'Undo'):
+             'Backward15Seconds', 'Forward15Seconds', 'Search', 'Filter', 'Minus', 'Maximize', 'ExitFullscreen', 'ChevronUp', 'X', 'Undo'):
     source = pathlib.Path('node_modules/reicon-preact/icons', name + '.js').read_text()
     outline = re.search(r'O: `([^`]+)`', source).group(1)
     for mode, ink, page in [('base', '#181818', '#FFFFFF'), ('dark', '#F3F3F3', '#181818')]:

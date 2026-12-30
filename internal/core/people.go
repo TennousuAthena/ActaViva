@@ -5,10 +5,10 @@ package core
 
 import (
 	"actaviva/internal/i18n"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -236,7 +236,7 @@ func SaveAvatarPhoto(src string) (string, error) {
 		return "", err
 	}
 	name := NewID() + ".jpg"
-	out, err := exec.Command("sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "512", src,
+	out, err := program(context.Background(), "sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "512", src,
 		"--out", filepath.Join(AvatarsDir(), name)).CombinedOutput()
 	if err != nil {
 		return "", i18n.Error("无法读取图片：%s", truncate(string(out), 200))

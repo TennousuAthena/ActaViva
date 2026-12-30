@@ -1,12 +1,13 @@
-import { LengthMetrics } from '@kit.ArkUI'
+import { LengthMetrics, SegmentButtonV2Items } from '@kit.ArkUI'
 import { formatDue } from './portrait'
 import { language } from './Theme'
 import { Avatar, Faces } from './Looks'
 import { Todo, Store, clock, displayDate } from './Store'
-import { action, caption, heading, icon, signal } from './Controls'
+import { action, caption, heading, icon, signal, segments, pageTitle } from './Controls'
 
 @Component
 export struct TaskRow {
+  mobile: boolean = false
   @Prop task: Todo
   @Prop owner: string = ''
   change: (next: string) => void = () => {}
@@ -40,10 +41,10 @@ export struct TaskRow {
           Row({ space: 4 }) {
             Image($r('app.media.ic_play')).width(16).height(16).supportSvg2(true).colorFilter($r('app.color.dim'))
             Text(clock(this.task.t)).fontSize(14).fontFeature('"tnum" 1').fontColor($r('app.color.dim'))
-          }.height(28).onClick(() => this.open(this.task.t!))
+          }.height(this.mobile ? 44 : 28).onClick(() => this.open(this.task.t!))
         }
       }.layoutWeight(1)
-    }.width('100%').bindContextMenu(this.menu, ResponseType.RightClick)
+    }.width('100%').bindContextMenu(this.menu, this.mobile ? ResponseType.LongPress : ResponseType.RightClick)
   }
 }
 
@@ -51,6 +52,10 @@ interface Owner { name: string; count: number }
 
 @Component
 export struct Todos {
+  mobile: boolean = false
+  private statuses: string[] = ['open', 'done', 'all']
+  private choices: SegmentButtonV2Items = new SegmentButtonV2Items([
+    { text: $r('app.string.pending') }, { text: $r('app.string.done') }, { text: $r('app.string.all') }])
   @Prop tasks: Todo[]
   @Prop owner: string
   @Prop mine: number
@@ -105,7 +110,20 @@ export struct Todos {
       .onClick(() => { this.status = status })
   }
   build() {
-    Column({ space: 32 }) {
+    Column({ space: this.mobile ? 16 : 32 }) {
+      if (this.mobile) {
+        Row({ space: 8 }) {
+          pageTitle($r('app.string.todos'))
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 8 }) {
+              if (this.who() && this.who() !== '\u0000') { Avatar({ name: this.who() }) }
+              Text(this.who() === '\u0000' ? $r('app.string.unassigned') : this.who() || $r('app.string.assignee'))
+                .fontSize(14).maxFontScale(1.5).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.ink')).flexShrink(1)
+            }
+          }.height(44).constraintSize({ maxWidth: '48%' }).backgroundColor($r('app.color.fill')).bindMenu(this.ownerMenu)
+        }.width('100%')
+        segments(this.choices, () => this.statuses.indexOf(this.status), i => { this.status = this.statuses[i] })
+      } else {
       heading($r('app.string.todos'))
       Row({ space: 4 }) {
         this.tab('open', $r('app.string.pending'))
@@ -121,6 +139,7 @@ export struct Todos {
           }
         }.height(32).constraintSize({ maxWidth: '40%' }).flexShrink(1).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.fill')).borderRadius(8).bindMenu(this.ownerMenu)
       }.width('100%')
+      }
       if (this.error) { signal(this.error, 'error') }
       if (this.removed) {
         Row({ space: 12 }) {
@@ -144,7 +163,7 @@ export struct Todos {
                   caption(displayDate(t.recorded_at || '', false, true))
                 }.width('100%').margin({ top: i === 0 ? 8 : 32 }).onClick(() => this.open(t.rec_id, -1))
               }
-              TaskRow({ task: t, owner: this.owner, change: (v: string) => this.change(t, v), open: (n: number) => this.open(t.rec_id, n) })
+              TaskRow({ mobile: this.mobile, task: t, owner: this.owner, change: (v: string) => this.change(t, v), open: (n: number) => this.open(t.rec_id, n) })
             }.width('100%')
           }
         }, (t: Todo, i: number) => i + ':' + JSON.stringify(t))

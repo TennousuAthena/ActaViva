@@ -491,3 +491,64 @@ func sortedSpeakerKeys(m map[string]string) []string {
 	})
 	return keys
 }
+
+// EditNote changes text in place, retaining source line numbers and times.
+// Check the visible value inside the same transaction as the search index.
+func EditNote(id, field string, index int, before, after string) error {
+	after = strings.TrimSpace(after)
+	if after == "" {
+		return i18n.Error("内容不能为空")
+	}
+	err := DB.Tx(func(tx *sqlite.Tx) error {
+		rec, err := recordingTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if rec.Status == "queued" || rec.Status == "processing" {
+			return i18n.Error("正在处理，完成后可修改原文")
+		}
+		if rec.Notes == nil {
+			return errStale
+		}
+		n := rec.Notes
+		var dst *string
+		switch field {
+		case "summary":
+			dst = &n.Summary
+		case "topic":
+			if index >= 0 && index < len(n.Topics) {
+				dst = &n.Topics[index].Title
+			}
+		case "description":
+			if index >= 0 && index < len(n.Topics) {
+				dst = &n.Topics[index].Summary
+			}
+		case "point":
+			for i := range n.Topics {
+				if index >= 0 && index < len(n.Topics[i].Points) {
+					dst = &n.Topics[i].Points[index].Text
+					break
+				}
+				index -= len(n.Topics[i].Points)
+			}
+		case "conclusions", "questions":
+			items := n.Conclusions
+			if field == "questions" {
+				items = n.Questions
+			}
+			if index >= 0 && index < len(items) {
+				dst = &items[index].Text
+			}
+		}
+		if dst == nil || *dst != before {
+			return errStale
+		}
+		*dst = after
+		return writeCorrectionNotes(tx, id, notesFields(F{}, n), n)
+	})
+	if err == nil {
+		changed(id)
+		_, _ = WriteFolder(id)
+	}
+	return err
+}

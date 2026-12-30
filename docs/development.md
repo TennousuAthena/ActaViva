@@ -25,6 +25,8 @@ The checks run Go vet, desktop tests, the HarmonyOS backend tests, TypeScript, t
 | [internal/i18n](../internal/i18n/) | Shared Go and desktop messages in three languages |
 | [modules](../modules/) | Swift modules for macOS recording, media conversion and speech recognition |
 | [harmony](../harmony/README.md) and [cmd/harmony](../cmd/harmony/) | ArkUI interface and Go backend communicating through a private socket pair |
+| [internal/mobile](../internal/mobile/) and [cmd/mobile](../cmd/mobile/) | Requests of the native clients. A long-lived session with a C interface runs them in the app’s process on phones and tablets |
+| [ios](../ios/) and [android](../android/) | Swift and Kotlin interfaces to that session, and their load tests |
 | [scripts](../scripts/) | Versioning, translations, notices and repository checks |
 
 ## Product website
@@ -63,6 +65,108 @@ for module in media recorder speech; do
   ./node_modules/.bin/mygo native build -target host "./modules/$module"
 done
 ```
+
+## Phones and tablets
+
+The iPhone, iPad, Android and HarmonyOS phone clients are in development. They share `cmd/mobile`, built with the `mobile` tag. An app opens the library once, sends requests by name and gets replies, progress and changes through one callback. The library asks the app for what only the system can do: sound files, speech models, offline recognition and safekeeping of keys. See `internal/mobile/session.go` for the messages and `host.go` for the questions.
+
+```sh
+bun run test:mobile                  # requests, queue, cancellation and recovery with a stand-in app
+scripts/mobile.sh ios                # needs Xcode
+scripts/mobile.sh android            # needs ANDROID_NDK_HOME
+scripts/mobile.sh harmony            # needs DEVECO_SDK_HOME
+ios/Tests/Load/run.sh "iPhone 18 Pro"
+android/load/run.sh emulator-5554
+ACTAVIVA_SIGNING=… harmony/tests/load/run.sh 127.0.0.1:5555
+```
+
+The load tests open the library in a real app twice, with overlapping and cancelled calls and a synthetic key. The iOS test stays offline. Run the HarmonyOS one after every Go update: HarmonyOS refuses Go’s ordinary shared libraries, so `harmony/native/go/overlay.py` replaces how the runtime finds its thread slot. It stops when the installed Go no longer matches.
+
+The phone and tablet app identifier is `moe.kiwi.actaviva`. The iOS recording extension adds `.recording`. The simulator targets use `.sample`, `.screens`, `.load` and `.audio-tests`. Android uses `moe.kiwi.actaviva.core` and `moe.kiwi.actaviva.load` for the library and load test.
+
+### Android phones and tablets
+
+The Compose app targets Android 10 or later on arm64. After `bun install --frozen-lockfile`, use JDK 21, Gradle 9.9.4, SDK 36, Build Tools 36.0.0, CMake 3.22.1 and NDK 28.2.13676358. Install stable Rust with the `aarch64-linux-android` target. Set `ANDROID_HOME` to the SDK and `ANDROID_NDK_HOME` to the NDK. From the repository root run
+
+```sh
+scripts/mobile.sh android
+gradle -p android :app:assembleDebug :app:assembleRelease
+python3 -I android/tests/apk.py
+```
+
+The first command cross-compiles the pinned offline [TinyASR runtime](../modules/tinyasr/README.md) and Go, then generates Android resources from the shared translations, icons, fonts and licenses. Repeat it after changing those inputs or adding Kotlin text. The APK check reads the debug and unsigned release packages in `build/mobile/gradle/app/outputs/apk` and checks permissions, JNI symbols, signatures and 16 KiB alignment.
+
+The microphone foreground service writes mono 16 kHz PCM16 into the active recording directory. A silenced microphone records a gap and stops the sample clock. The app keeps draining the same AudioRecord until the system lifts the mute. Manual pause closes that input. Other apps can play audio without suspending capture. A restart finishes pending recordings through the same core request as Stop. The first transcription reads the original mono WAV. When all languages are transcribed, the index job encodes AAC, decodes the whole archive to count frames, compares its SHA-256 after renaming and commits the new playback path before removing the WAV. Until then, including when a pack or service is missing, the original remains playable. A later transcription can decode the hash-checked M4A locally. The library and encrypted credentials live under `noBackupFilesDir`. Device builds require a hardware-backed Android Keystore key for AES-GCM.
+
+For the offline UI checks on an arm64 host, install the SDK emulator, platform tools, command-line tools and the API 36 default arm64 image. Run one at a time with ports 5139, 5576 and 5577 free.
+
+```sh
+android/tests/run.sh phone
+android/tests/run.sh tablet
+```
+
+Android sends only user-selected files through the system document picker. MediaExtractor and MediaCodec convert one audio track to PCM16. The Go library checks the original file for duplicates. Without an approved service, existing audio stays playable and requires an explicit action before later transcription. The same Go queue processes saved and imported recordings. Android 14+ uses a [user-initiated transfer](https://developer.android.com/develop/background-work/background-tasks/uidt) only when a visible activity explicitly requests an upload of ten minutes or more. This includes a silent progress notification and a network estimate. Automatic uploads and API 29–33 use ordinary [resumable jobs](https://developer.android.com/develop/background-work/background-tasks/data-transfer-options) with connectivity constraints. Local inference uses ordinary jobs without a network constraint. Android can [defer or stop jobs](https://developer.android.com/topic/performance/power/power-details). The microphone foreground service covers capture only. Neither computation nor deferred uploads justify claiming a real-time recording or [media conversion service](https://developer.android.com/develop/background-work/services/fgs/service-types).
+
+Each JobService grant covers one recording and one stage in the shared SQLite queue. On a stop, finish the current segment if the process can still run, save its answer atomically and wait for another grant. Reopen resumes unfinished stages. An unanswered POST may already have been accepted. Check with the provider before manually retrying. Automatic recovery never sends an uncertain segment again. Changes to the destination require confirmation. A user force-stop may kill the app without a callback.
+
+The manifest blocks cleartext network traffic. Go sockets independently require HTTPS, except for explicitly chosen custom HTTP addresses on loopback or a private network. The transport checks the address of the actual connection, bypasses proxies for this exception and rejects cross-origin redirects. The service editor shows a warning for unencrypted connections. The simulator build restricts service calls to loopback. The tests use an isolated adb reverse tunnel to a temporary fake HTTP server on this Mac.
+
+On a new Android library, Lightweight is recommended and requires an explicit language pack download. Only the app's no-backup directory receives the hash-checked files. Captions follow the growing PCM file on a separate worker. A lag of 15 seconds stops captions. The saved file still receives a full pass, with local checkpoints after each 110–120 second window. Missing languages are shown beside the transcript. Notes retain their own text consent and connectivity requirement.
+
+For the offline speech tests, generate synthetic WAV, M4A and MP3 fixtures on macOS with LAME installed using `bash android/tests/speech.sh`. Set `ACTAVIVA_TINY_PACKS` to a private directory containing the five compressed files for zh, en-ru-uk, ja, Silero VAD and TinyLID from the pinned revision. The test server serves these files over loopback. Without this variable the speech tests are skipped. Never commit these inputs.
+
+Each run creates and removes its own AVD, uses a separate adb server and addresses only `emulator-5576`. The debug-only `-Psimulator` build uses `moe.kiwi.actaviva.simulation`. It has no microphone permission, injects synthetic PCM and microphone mute events, mutes playback and uses a short foreground service. It uses Android Keystore but accepts software backing. Screenshots go to `build/mobile/shots/android`. Real audio routing, notification permissions, microphone service restrictions, secure hardware and prolonged screen-off recording still need physical-device checks.
+
+### iPhone and iPad
+
+On an Apple silicon Mac with Xcode 26.1 or later, build the Swift 6 app for iOS 18 and later from the repository root.
+
+```sh
+bun install --frozen-lockfile
+scripts/mobile.sh ios
+xcodebuild -project ios/ActaViva.xcodeproj -scheme ActaViva -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath build/mobile/DerivedData build
+```
+
+The first script builds the device and simulator slices of ActaVivaCore, generates three localizations from `internal/i18n` and prepares the app icon, Reicon templates, avatars, fonts and version settings under `build/mobile/ios`. It also builds the arm64 ActaVivaSpeech framework for both targets. This reuses the exact Swift packages in the desktop speech lockfile. The initial build needs network access to fetch the packages and the Xcode Metal compiler. It does not fetch weights. Run it again after a Go or version change. For resource or Swift text changes alone, run `bash ios/resources.sh`. Keep the signing team and identities in local build settings outside the project.
+
+First run asks before inserting the silent text sample. Declining leaves the library empty and can be revisited under Settings → General → Getting Started. Both paths lead to recording and optional model setup. Search shows matched timestamps and opens the source. Only tapping Search with AI sends the query and recording catalog to the configured service. A picker selection stays private until copied into the sandbox. The library compares the original content hash before queueing each file. Undoing a vocabulary paste restores only the entries it changed, unless one changed again.
+
+The app uses the same DiceBear renderer and due dates as desktop and ArkUI. At build time `ios/avatars.ts` prepares the finite set of portrait layers and verifies that the selected drawings exist. At runtime JavaScriptCore chooses those local assets by name and saved appearance. Only SwiftUI draws them.
+
+The ActaViva scheme opens the app’s private Application Support directory. Recording data is excluded from system backups by default. Opting in under Settings → General changes the directory attribute immediately. The keychain stays device-only. Only a device build can ask for the microphone. The tap writes 16 kHz mono PCM16 into the live folder and counts written frames. On stop or a subsequent launch the library finishes the mix, verifies the AAC and removes the mix. Without transcription support the title is indexed and the recording can be played or requeued. The app compiles the desktop module’s `Media.swift` directly. Keys stay in a device-only Keychain item accessible after the first unlock. If Keychain is unavailable, opening the library fails without resetting the keys.
+
+When recording starts in the app, the Live Activity runs a system timer anchored to the written sample count. It refreshes at state changes and about once per minute, adjusting the start only for drift over one second. Pauses and interruptions show static sample times. If the system stops accepting updates, the activity asks the user to open the app after ten minutes. This hides the timer and pause button but keeps Stop available until the activity ends. The last timer may continue until then. The stale screenshot injects an eleven-minute-old sample with the system stale flag still pending. The clock test also covers the flag itself. The app removes old activities on relaunch.
+
+The controls use both AudioRecordingIntent and LiveActivityIntent to change an existing recording in the app process. Disabling Live Activities removes the system controls. Starting and controlling a recording in the app still works. Interruption notifications are independent of ActivityKit and require notification permission. The notification prompt follows the first successful start. A failed reactivation stays interrupted until the next opportunity, including a return to the foreground. A manual pause stays paused. Hardware route changes keep the session active. Only a stopped engine or a changed input format needs a new tap and converter.
+
+Each interruption is journaled in `interruptions.json` in the live directory. Each entry stores the frame index and wall-clock timestamps in Unix seconds. An absent end means capture never resumed. The core copies the log into the recording directory before inserting the row, so recovery preserves gaps without adding silence or changing the database schema.
+
+Run `ios/Tests/Audio/run.sh <UDID>` on a disposable simulator after building the core. It injects synthetic PCM, kills the test app while recording, reopens its library, compares media output against the desktop module and checks two hours of accelerated input. The simulator-only Sample scheme uses a separate synthetic source and muted playback. Neither test uses microphone permission. With the local 0.8.4 and 0.9.0 history and cached Go dependencies, run `ios/Tests/Audio/compat.sh <UDID>` instead to also generate and open both older databases. The audio suite always restores the frozen 0.9.0 archive and checks both recordings after reopening. To also exercise installed public Core ML weights, pass `ACTAVIVA_TEST_MODEL_CACHE="$HOME/Library/Caches/qwen3-speech"` to this script. Only catalogued files with matching digests are copied to the disposable simulator. Missing weights and unavailable system recognition are reported as skips. The tests synthesize speech to files without playing it. With the model cache, install the Kyoko, Samantha and Tingting system voices on the build Mac. The integration test runs the simulator app in Simplified Chinese and checks Japanese, English and Mandarin separately through both the live reader and the saved recording queue. The Japanese check requires kana as well as the expected word. The simulator test requests CPU-only inference from the speech package because its emulated Neural Engine can return an all-zero WeSpeaker vector. The app on physical devices does not set this override.
+
+Tap the recording timer to open the live page. Returning to the library keeps the capture running. The app reads only committed microphone frames. For a specified language, live and saved on-device recognition prefer an installed offline SpeechTranscriber or DictationTranscriber on iOS 26 and later. Earlier systems and missing locales can use a downloaded Qwen3-ASR 0.6B model. Automatic detection uses that model without a language hint whenever it is installed. Otherwise an available offline system recognizer listens in the system language. Settings and the live view disclose this limitation. If neither is available the recording remains playable and can be processed later. The Sample target can inject a deterministic source. The interface gives a source the path to `mic.pcm` and an offset in committed frames. It expects drafts, confirmed turns and the final frame count. Only confirmed turns enter the local outline. The core stages them in `live-turns.json` before finishing the mix. The production reader always requests a full file pass with speaker separation after capture. A source that provides a complete final transcript can stage it in the same transaction as the recording. After an interruption, a retry, or a missing final frame acknowledgement the preview stays separate and unindexed. The full audio remains eligible for transcription.
+
+Use `ios/Tests/Sample/run.sh phone` or `ios/Tests/Sample/run.sh pad` to generate screenshots under `build/mobile/shots/ios`. Each run creates and removes one iOS 27.0 simulator. The fixture imports the silent text sample locally, with muted playback. Close other iOS simulators first. The test script writes only to disposable libraries. The script starts a loopback-only chat fixture on a random port and shuts it down with the simulator. The `Features` and `Voices` copies are separate from the home screen fixture. Map tests navigate by saved timestamps. Edit tests check a split and undo. The loopback server returns synthetic insights with citations. Only Sample can inject a deterministic embedding via `-voice-engine`. In the app, enrollment is enabled only after the WeSpeaker model is installed. Existing names remain visible without it. The iPad tests exercise a 430-point compact column and drag the system window handle to check the three pages in a resized window. The latter test reports a skip when the system disallows window resizing.
+
+`bun run test:mobile` exercises an audio-only recording through the processing queue, local test transcription and chat servers, notes, to-dos and citations. A batch of pending recordings requires both the IDs shown to the user and the consent scope of the current transcription service. Saving settings alone never submits that batch. Single-recording questions use `ask` with a required recording ID. Only `askLibrary` searches the whole library.
+
+#### Offline speech
+
+Settings → Models → On device lists all three downloads before any transfer starts. The pinned Core ML ASR files and tokenizer total 945,583,332 bytes. Community-1 needs 33,699,183 bytes and WeSpeaker needs 13,339,594 bytes. The OS manages its own speech assets. The app never requests a system asset installation in the queue. An explicitly configured remote transcription service still takes precedence for saved files. Live audio always stays local. A download uses Wi-Fi by default, saves validated ranges outside the backed-up library and never shares credentials with either host. Cancel keeps the partial download. Delete removes the local copy and partial ranges. Model weights do not go into the app bundle or an archive.
+
+The default Core ML path permits CPU and Neural Engine only, even in the foreground. Model work runs off the recorder thread. File transcription reads bounded windows, and preview drops out when it falls more than one minute behind. Speaker separation needs a whole-file timeline and skips under memory pressure. After a missing model or failed transcription, use Reprocess in the recording menu. The app asks for confirmation before submitting previous recordings. No download requeues a recording by itself.
+
+See the [physical-device speech test](ios-speech-test.md) for the optional Debug entry point, identical synthetic fixtures, thermal and accuracy checks. Results on physical devices are pending.
+
+#### Device checklist for a release build
+
+These checks have not yet been run on physical devices. Use a test library, consented test speech and one device at a time. Record the OS, device, input, elapsed time, battery level and free space before and after each test.
+
+- On a fresh install verify the microphone prompt only appears on Record. Deny it, follow the Settings action, allow access and try again. Check all three permission translations.
+- Record for two hours with the screen locked. Switch apps and return, pause for a measured interval and resume. Compare the sample clock with the saved file, excluding the pause. Listen across each transition and check for gaps, repeated words and clipping. Log battery drain, temperature and memory during the run.
+- Interrupt with a call, alarm and Siri. Test both automatic and denied resumption. Check the interrupted notification and the frozen sample count on the Lock Screen and Dynamic Island. Return to the app and check automatic recovery. Stop during an interruption and inspect the saved gap. Repeat with notification permission denied. Disable Live Activities and verify that in-app recording, controls and authorized interruption alerts still work. Pair, switch and disconnect Bluetooth headsets, then unplug a wired headset. Check the selected input and verify the app either continues or shows an interruption. Reset media services on a development device and repeat.
+- Stop from a recording’s detail view. Verify playback works with the silent switch on, pauses when headphones are unplugged, releases other apps’ audio on pause and cannot play while recording.
+- Force quit in mid-sentence and reopen. Check that only one recording returns and no more than a second is missing. Repeat under low storage and during background task expiration. Verify the old Live Activity is gone after reopening. After processing, check for a playable AAC and no leftover uncompressed mix.
 
 ## Library recovery and desktop regression checks
 

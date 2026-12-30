@@ -14,6 +14,7 @@ import { Settings } from '../Settings'
 import { Todos } from '../Todos'
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { Updates } from '../Updates'
+import { PackDownloads, Transcriptions } from '../Transfers'
 import { marked, destination, signal, action, heading, caption, icon } from '../Controls'
 import { droppedFiles, importDocuments } from '../Documents'
 
@@ -63,6 +64,8 @@ struct Index {
   @State guideBusy: boolean = false
   private store: Store = new Store()
   @State updates: Updates = new Updates(this.store)
+  @State downloads: PackDownloads = new PackDownloads(this.store)
+  @State transcriptions: Transcriptions = new Transcriptions(this.store)
   @State conversation: Conversation = new Conversation()
   @State session: RecordingSession = new RecordingSession(this.store)
   @State kind: string = ''
@@ -70,6 +73,8 @@ struct Index {
   @State tag: string = ''
   @State renaming: boolean = false
   @State modelSettings: boolean = false
+  @State modelSetup: string = ''
+  @State autoTranscribe: boolean = false
   @State compact: boolean = false
   @State narrow: boolean = false
   @State collapsed: string[] = []
@@ -101,10 +106,19 @@ struct Index {
     this.session.restore()
     this.session.notify = (text: ResourceStr) => { this.getUIContext().getPromptAction().showToast({ message: text }) }
     this.updates.notify = this.session.notify
+    this.downloads.onChanged = (next: Models) => this.savedModels(next)
+    this.transcriptions.onNotify = this.session.notify
+    this.transcriptions.onFinished = () => { this.load() }
     try { this.collapsed = JSON.parse(fs.readTextSync(this.store.home + '/collapsed-folders.json')) as string[] } catch (_) {}
     this.session.done = (id: string) => {
       if (this.page === 'live') { this.go('library', this.folder) }
-      if (id) { this.session.notify($r('app.string.record_saved')) }
+      if (id) {
+        this.session.notify($r('app.string.record_saved'))
+        if (this.shelf.config.tinySelected) {
+          this.autoTranscribe = !!this.shelf.config.tinyReady
+          this.open(id)
+        }
+      }
       this.load()
     }
     this.getUIContext().getFont().registerFont({ familyName: 'Geist', familySrc: $rawfile('Geist.ttf') })
@@ -177,6 +191,9 @@ struct Index {
     if (this.step === 8) { this.go('settings') }
   }
   private guideText(): Resource {
+    if (this.step === 6 && this.shelf.config.tinySelected) {
+      return this.shelf.config.tinyHasPacks ? $r('app.string.tiny_asr') : $r('app.string.guide_tiny_packs')
+    }
     return [$r('app.string.sample_question'), $r('app.string.guide_sample'), $r('app.string.guide_play'),
       $r('app.string.guide_name'), $r('app.string.guide_task'), $r('app.string.guide_record'),
       $r('app.string.local_asr'), $r('app.string.guide_ai'), $r('app.string.update_question')][this.step]
@@ -211,6 +228,9 @@ struct Index {
           this.guideButton($r('app.string.updates_off'), false, () => this.endGuide(false))
           this.guideButton($r('app.string.updates_on'), true, () => this.endGuide(true))
         } else {
+          if (this.step === 6 && this.shelf.config.tinySelected && !this.shelf.config.tinyHasPacks) {
+            this.guideButton($r('app.string.download_packs'), false, () => this.openPacks())
+          }
           if (this.step < 8) { this.guideButton($r('app.string.guide_skip'), false, () => this.endGuide()) }
           this.guideButton(() => this.step === 1 ? $r('app.string.open_record') : this.step === 8 ? $r('app.string.guide_end') : $r('app.string.guide_next'), true, () => this.advance())
         }
@@ -223,7 +243,13 @@ struct Index {
       .enabled(!this.guideBusy && !this.busy && !this.locked && (this.step !== 8 || this.updates.ready))
       .keyboardShortcut(FunctionKey.ESC, [], () => this.endGuide())
   }
-  aboutToDisappear(): void { clearTimeout(this.searchTimer); this.updates.close(); this.session.close() }
+  aboutToDisappear(): void {
+    clearTimeout(this.searchTimer)
+    this.downloads.close()
+    this.transcriptions.close()
+    this.updates.close()
+    this.session.close()
+  }
   private async load(): Promise<void> {
     const request = ++this.reading
     try {
@@ -231,7 +257,7 @@ struct Index {
       if (request === this.reading) {
         this.shelf = data
         this.people = data.people || []
-        this.session.language = data.config.language || ''
+        this.session.syncConfig(data.config)
         this.session.silence = data.silence
         this.store.liveNotesModel = data.config.liveNotesModel || ''
       }
@@ -251,6 +277,8 @@ struct Index {
     if (page === 'library') { this.folder = folder }
     this.profile = ''
     this.modelSettings = false
+    this.modelSetup = ''
+    if (page !== 'detail') { this.autoTranscribe = false }
     this.page = page
     if (page === 'library' || page === 'ask' || page === 'todos' || page === 'settings' || page === 'voices') { this.load() }
   }
@@ -272,6 +300,7 @@ struct Index {
     finally { if (request === this.findRequest) { this.finding = false } }
   }
   private models(): void { this.go('settings'); this.modelSettings = true }
+  private openPacks(): void { this.go('settings'); this.modelSettings = true; this.modelSetup = 'packs' }
   private savedModels(next: Models): void {
     const old = this.shelf.config.ask || this.shelf.config.llm
     const current = next.ask || next.llm
@@ -280,7 +309,7 @@ struct Index {
     }
     this.reading++
     this.shelf.config = next
-    this.session.language = next.language || ''
+    this.session.syncConfig(next)
     this.store.liveNotesModel = next.liveNotesModel || ''
     this.load()
   }
@@ -674,6 +703,15 @@ struct Index {
                       }
                     }.width('100%')
                     Facets({ item: item, kinds: this.shelf.kinds || [], tags: this.shelf.tags || [], folder: this.folder })
+                    if (this.transcriptions.revision >= 0 && this.transcriptions.isActive(item.id)) {
+                      Row({ space: 6 }) {
+                        LoadingProgress().width(14).height(14).color($r('app.color.accent'))
+                        Text($r('app.string.transcribing')).fontSize(14).fontColor($r('app.color.accent'))
+                        if (this.transcriptions.progressOf(item.id) >= 0) {
+                          Text(String(this.transcriptions.progressOf(item.id)) + '%').fontSize(14).fontFeature('"tnum" 1').fontColor($r('app.color.dim'))
+                        }
+                      }
+                    }
                     if (item.summary && !this.query) {
                       Text(item.summary).fontSize(14).lineHeight(20).fontColor($r('app.color.dim')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                     }
@@ -734,13 +772,13 @@ struct Index {
               settings: () => this.models(), open: (id: string, t: number) => this.open(id, t) })
           } else if (this.page === 'detail') {
             Recording({ guideStep: this.step, tags: this.shelf.tags || [], previous: this.previousPage, from: this.folder,
-              profile: (name: string) => { this.go('voices'); this.profile = name }, store: this.store, recID: this.selected, config: this.shelf.config, kinds: this.shelf.kinds || [], folders: this.shelf.folders,
-              initialTime: this.seek, back: () => this.go(this.previousPage, this.folder), settings: () => this.models(),
-              lock: (v: boolean) => { this.locked = v } })
+              profile: (name: string) => { this.go('voices'); this.profile = name }, store: this.store, transcriptions: this.transcriptions, recID: this.selected, config: this.shelf.config, kinds: this.shelf.kinds || [], folders: this.shelf.folders,
+              initialTime: this.seek, autoTranscribe: this.autoTranscribe, back: () => this.go(this.previousPage, this.folder), settings: () => this.models(),
+              openPacks: () => this.openPacks(), lock: (v: boolean) => { this.locked = v } })
           } else if (this.page === 'voices') {
             Voices({ initial: this.profile, store: this.store, records: this.shelf.records, open: (id: string) => this.open(id), reload: () => this.load() })
           } else if (this.page === 'settings') {
-            Settings({ guideStep: this.step, restartGuide: () => this.restartGuide(), store: this.store, updates: this.updates, models: this.modelSettings, config: this.shelf.config,
+            Settings({ guideStep: this.step, restartGuide: () => this.restartGuide(), store: this.store, updates: this.updates, downloads: this.downloads, models: this.modelSettings, setup: this.modelSetup, config: this.shelf.config,
               recording: this.session.active || this.session.busy || this.session.saving, pending: this.shelf.pending.length > 0,
               lock: (v: boolean) => { this.locked = v }, saved: (v: Models) => this.savedModels(v) })
           } else if (this.page === 'todos') {

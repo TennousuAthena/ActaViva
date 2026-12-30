@@ -518,6 +518,10 @@ func SaveLiveOutline(id string, topics []LiveBranch) error {
 	if id == "" || filepath.Base(id) != id || id == "." || id == ".." || GetRec(id) == nil {
 		return os.ErrInvalid
 	}
+	return writeLiveOutline(id, topics)
+}
+
+func writeLiveOutline(id string, topics []LiveBranch) error {
 	data, err := json.Marshal(topics)
 	if err != nil {
 		return err

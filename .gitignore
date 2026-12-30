@@ -62,3 +62,15 @@ signing.json
 /.agent/
 /.agents/
 /.claude/
+
+# Android Studio and Gradle
+/android/**/.gradle/
+/android/**/.kotlin/
+/android/**/.cxx/
+/android/**/build/
+/android/.idea/
+/android/local.properties
+
+# Xcode per-user state
+/ios/**/xcuserdata/
+/ios/**/project.xcworkspace/

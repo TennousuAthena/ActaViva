@@ -1,0 +1,1 @@
+{"libraries":[{"name":"tinyasr","build":{"cargo":"./rust","args":["--locked","--offline"]}}]}

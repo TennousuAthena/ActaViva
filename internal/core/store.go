@@ -57,6 +57,7 @@ var schema = []string{
 	// line), for the open window to show; "" is something else of the library.
 	`CREATE TABLE IF NOT EXISTS ignored_sources(source_key TEXT PRIMARY KEY, stamp TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS transcript_history(id INTEGER PRIMARY KEY, rec_id TEXT NOT NULL, saved_at TEXT NOT NULL, snapshot TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS asr_gaps(rec_id TEXT PRIMARY KEY, ranges TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS touched(rec_id TEXT PRIMARY KEY)`,
 	`CREATE INDEX IF NOT EXISTS idx_samples_voice ON voice_samples(voice)`,
 	`CREATE INDEX IF NOT EXISTS idx_todos_status ON todos(status)`,
@@ -541,12 +542,17 @@ func UpdateRec(id string, f F) error {
 	if len(f) == 0 {
 		return nil
 	}
-	err := DB.Tx(func(tx *sqlite.Tx) error { return updateRec(tx, id, f) })
+	err := writeRec(id, f)
 	if err == nil {
 		changed(id)
 	}
 	return err
 }
+
+func writeRec(id string, f F) error {
+	return DB.Tx(func(tx *sqlite.Tx) error { return updateRec(tx, id, f) })
+}
+
 func updateRec(tx *sqlite.Tx, id string, f F) error {
 	if len(f) == 0 {
 		return nil
@@ -603,7 +609,7 @@ func DeleteRec(id string) error {
 				}
 			}
 		}
-		for _, t := range []string{"lines", "lines_fts", "notes_fts", "todos", "insights", "corrections", "transcript_history"} {
+		for _, t := range []string{"lines", "lines_fts", "notes_fts", "todos", "insights", "corrections", "transcript_history", "asr_gaps"} {
 			if _, err := tx.Execute("DELETE FROM "+t+" WHERE rec_id=?", id); err != nil {
 				return err
 			}

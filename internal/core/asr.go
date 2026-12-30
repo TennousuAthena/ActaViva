@@ -99,6 +99,7 @@ type Transcript struct {
 	// Chunks is how many pieces the speech went in.
 	Chunks   int
 	Segments []Segment
+	Gaps     []ASRGap
 	// Errors are the chunks that failed: "chunk <i>: <reason>".
 	Errors []string
 }
@@ -200,8 +201,24 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 	}
 
 	answers := make([]asrAnswer, len(chunks))
+	run := waveRunOf(ctx)
+	parts, err := run.load(src, a, j.language, len(chunks))
+	if err != nil {
+		return Transcript{}, err
+	}
 	var failed []string
 	for i, c := range chunks {
+		if run != nil {
+			if i < len(parts.Answers) {
+				saved := parts.Answers[i]
+				answers[i] = asrAnswer{text: saved.Text, segments: saved.Segments}
+				continue
+			}
+			if run.paused() {
+				return Transcript{}, errJobPaused
+			}
+			run.part = i + 1
+		}
 		frames, err := w.cut(c[0], c[1])
 		if err != nil {
 			return Transcript{}, err
@@ -220,6 +237,13 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 			}
 			failed = append(failed, fmt.Sprintf("chunk %d: %v", i, err))
 			logf("transcribe: %s chunk %d: %v", filepath.Base(src), i, err)
+		}
+		if run != nil {
+			parts.Answers = append(parts.Answers, savedAnswer{text.text, text.segments})
+			if err := commitPart(wavePartsPath(run.id), parts); err != nil {
+				return Transcript{}, err
+			}
+			_ = os.Remove(markerPath(run.id, run.stage))
 		}
 		answers[i] = text
 		if progress != nil {

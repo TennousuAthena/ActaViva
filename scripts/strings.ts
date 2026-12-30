@@ -5,7 +5,7 @@
 //
 //   bun scripts/strings.ts           what is missing, unused or wrong
 //   bun scripts/strings.ts --todo    the missing ones, as JSON
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSync } from "vite";
 
@@ -65,15 +65,66 @@ function pageTexts(file: string) {
 }
 
 const list = (dir: string, end: string) => readdirSync(join(root, dir)).filter(f => f.endsWith(end) && !/_(test|e2e)\.go$/.test(f)).map(f => join(dir, f));
-for (const f of [...list("cmd/actaviva", ".go"), ...list("cmd/harmony", ".go"), ...list("internal/core", ".go"), ...list("modules/speech", ".go"), ...list("modules/media", ".go"), ...list("modules/recorder", ".go")]) goTexts(f);
+for (const f of [...list("cmd/actaviva", ".go"), ...list("cmd/harmony", ".go"), ...list("internal/core", ".go"), ...list("internal/mobile", ".go"), ...list("modules/speech", ".go"), ...list("modules/media", ".go"), ...list("modules/recorder", ".go")]) goTexts(f);
 for (const f of list("src", ".ts")) if (f !== "src/mygo.ts") pageTexts(f);
+
+// SwiftUI uses tr("…") with the same keys and {0} placeholders as the page.
+// Keep fixtures out of the app's tables and reject untranslated UI literals.
+const microphone = "用于录制你在会议中的发言。";
+const network = "用于连接你在本地网络中选择的转写和大模型服务。";
+add(network, "ios/Info.plist", true);
+add(microphone, "ios/Info.plist", true);
+const ios = new Set(["记得"]);
+const android = new Set(["记得"]);
+const kotlin = list("android/app/src/main/kotlin/moe/kiwi/actaviva", ".kt");
+for (const file of [...kotlin, "ios/ActaViva.swift", ...list("ios/App", ".swift"), ...list("ios/Core", ".swift"), ...list("ios/Live", ".swift"), ...list("ios/Widget", ".swift")]) {
+  const source = readFileSync(join(root, file), "utf8"), off = offLines(source);
+  const tokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/g;
+  for (const match of source.matchAll(tokens)) {
+    const text = match[0].slice(1, -1);
+    if (match[0][0] !== '"' || !HAN.test(text)) continue;
+    const before = source.slice(0, match.index), line = before.split("\n").length;
+    if (off.has(line)) continue;
+    const where = file + ":" + line;
+    if (!/(?:\btr\(|@Parameter\(title:|: LocalizedStringResource \{)\s*$/.test(before) || text.includes("\\(")) loose.push(where + "  " + text);
+    else { add(text, where, true); (file.endsWith(".kt") ? android : ios).add(text); }
+  }
+}
+
+function writeIOS(lang: string, table: Record<string, string>) {
+  const folder = join(root, "build/mobile/ios", lang + ".lproj");
+  mkdirSync(folder, { recursive: true });
+  const entry = (key: string, text: string) => JSON.stringify(key) + " = " + JSON.stringify(text) + ";\n";
+  const value = (key: string) => table[key] ?? key.split("@@")[0]!;
+  const policy = lang === "en" ? "privacy.md" : lang === "zh-Hant" ? "privacy.zh-TW.md" : "privacy.zh-CN.md";
+  const read = (file: string) => readFileSync(join(root, file), "utf8");
+  const documents = entry("privacy-policy", read("docs/" + policy)) + entry("licenses", ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/Apache-2.0.txt"].map(read).join("\n\n"));
+  writeFileSync(join(folder, "Localizable.strings"), [...ios].map(key => entry(key, value(key))).join("") + documents);
+  writeFileSync(join(folder, "InfoPlist.strings"), entry("CFBundleDisplayName", value("记得")) + entry("NSMicrophoneUsageDescription", value(microphone)) + entry("NSLocalNetworkUsageDescription", value(network)));
+}
+
+// Keep one ordered key array and let Android select the translated values.
+function writeAndroid(folder: string, table: Record<string, string>) {
+  const dir = join(root, "build/mobile/android-res", folder);
+  mkdirSync(dir, { recursive: true });
+  const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("'", "\\'").replaceAll('"', '\\"');
+  const translated = (s: string) => table[s] ?? s.split("@@")[0]!;
+  const array = (name: string, values: string[]) => '<string-array name="' + name + '">' + values.map(v => '<item>' + xml(v) + '</item>').join("") + '</string-array>';
+  const keys = [...android].sort();
+  writeFileSync(join(dir, "texts.xml"), '<resources><string name="app_name">' + xml(translated("记得")) + '</string>' +
+    (folder === "values" ? array("keys", keys) : "") + array("texts", keys.map(translated)) + '</resources>');
+}
 
 const holes = (s: string) => [...s.replace(/\{(\d)\|[^|{}]*\|[^|{}]*\}/g, "").matchAll(/%%|%(?:\[\d+\])?[-+0#]*[\d.]*[a-zA-Z]|\{\d\}/g)].map(m => m[0]).filter(h => h !== "%%");
 let wrong = 0;
 const say = (title: string, items: string[]) => { if (items.length) { wrong += items.length; console.log(`${title} (${items.length})\n  ${items.join("\n  ")}`); } };
 const todo: Record<string, string[]> = {};
+if (process.argv.includes("--android")) writeAndroid("values-zh", {});
+if (process.argv.includes("--ios")) writeIOS("zh-Hans", {});
 for (const lang of ["zh-Hant", "en"]) {
   const table: Record<string, string> = JSON.parse(readFileSync(join(root, `internal/i18n/${lang}.json`), "utf8"));
+  if (process.argv.includes("--ios")) writeIOS(lang, table);
+  if (process.argv.includes("--android")) writeAndroid(lang === "en" ? "values" : "values-b+zh+Hant", table);
   todo[lang] = [...texts.keys()].filter(t => !table[t]);
   if (process.argv.includes("--todo")) continue;
   say(`${lang}: not translated`, todo[lang].map(t => `${texts.get(t)}  ${JSON.stringify(t)}`));
@@ -89,7 +140,7 @@ for (const lang of ["zh-Hant", "en"]) {
 }
 if (process.argv.includes("--todo")) console.log(JSON.stringify([...texts].map(([text, where]) => ({ text, where })), null, 1));
 else {
-  say("page: said without tr", loose);
+  say("UI: said without tr", loose);
   console.log(wrong ? `${wrong} to look at, ${texts.size} texts` : `${texts.size} texts in three languages`);
   process.exit(wrong ? 1 : 0);
 }

@@ -1561,6 +1561,66 @@
       "value": "Zoom out"
     },
     {
+      "name": "recordings_tab",
+      "value": "Recordings"
+    },
+    {
+      "name": "search_recordings",
+      "value": "Search recordings"
+    },
+    {
+      "name": "filter_recordings",
+      "value": "Filter"
+    },
+    {
+      "name": "clear_filters",
+      "value": "Clear filters"
+    },
+    {
+      "name": "mobile_categories",
+      "value": "Types and tags"
+    },
+    {
+      "name": "mobile_guide",
+      "value": "Getting started"
+    },
+    {
+      "name": "choose_transcription",
+      "value": "Choose a transcription service"
+    },
+    {
+      "name": "choose_notes",
+      "value": "Choose a model for notes"
+    },
+    {
+      "name": "manage_folders",
+      "value": "Manage folders"
+    },
+    {
+      "name": "ask_recording",
+      "value": "Ask about this recording"
+    },
+    {
+      "name": "stop_find",
+      "value": "Close AI search"
+    },
+    {
+      "name": "mobile_word_file",
+      "value": "Import vocabulary"
+    },
+    {
+      "name": "voice_pairs",
+      "value": "Possible matches"
+    },
+    {
+      "name": "ignore_pair",
+      "value": "Ignore"
+    },
+    {
+      "name": "word_file_limit",
+      "value": "Vocabulary files must be 32 MB or smaller"
+    },
+    {
       "name": "recognition_language",
       "value": "Recognition language"
     },
@@ -1595,6 +1655,110 @@
     {
       "name": "language_unsupported",
       "value": "Language not supported"
+    },
+    {
+      "name": "foreground_only",
+      "value": "Background recording unavailable. Recording will pause in the background."
+    },
+    {
+      "name": "background_stop_failed",
+      "value": "Could not end the background task"
+    },
+    {
+      "name": "capture_interrupted",
+      "value": "Recording interrupted. Resume or stop to save."
+    },
+    {
+      "name": "gap_failed",
+      "value": "Could not save the interruption time"
+    },
+    {
+      "name": "resume_failed",
+      "value": "Could not resume. Try again or stop to save."
+    },
+    {
+      "name": "audio_lost",
+      "value": "Interrupted"
+    },
+    {
+      "name": "gap_count",
+      "value": "Recording interruptions: %1$s"
+    },
+    {
+      "name": "gap_range",
+      "value": "%1$s · %2$s to %3$s"
+    },
+    {
+      "name": "gap_open",
+      "value": "%1$s · %2$s, not resumed"
+    },
+    {
+      "name": "tiny_asr",
+      "value": "Lightweight (TinyASR)"
+    },
+    {
+      "name": "tiny_asr_desc",
+      "value": "On-device · Multilingual"
+    },
+    {
+      "name": "tiny_transcription",
+      "value": "Lightweight transcription"
+    },
+    {
+      "name": "language_packs",
+      "value": "Language packs"
+    },
+    {
+      "name": "download_packs",
+      "value": "Download language packs"
+    },
+    {
+      "name": "download",
+      "value": "Download"
+    },
+    {
+      "name": "download_source",
+      "value": "Download source"
+    },
+    {
+      "name": "download_failed",
+      "value": "Download failed"
+    },
+    {
+      "name": "pack_recommended",
+      "value": "%1$s (Recommended)"
+    },
+    {
+      "name": "pack_delete_confirm",
+      "value": "Delete the %1$s language pack?"
+    },
+    {
+      "name": "tiny_need_pack",
+      "value": "Download a language pack"
+    },
+    {
+      "name": "tiny_pack_missing",
+      "value": "Selected language pack missing"
+    },
+    {
+      "name": "tiny_no_packs_prompt",
+      "value": "No language packs downloaded. Download one for offline transcription, or use System Mandarin."
+    },
+    {
+      "name": "guide_tiny_packs",
+      "value": "Lightweight transcription is recommended. Download a language pack for offline recognition."
+    },
+    {
+      "name": "retranscribe",
+      "value": "Transcribe again"
+    },
+    {
+      "name": "retranscribe_confirm",
+      "value": "Transcribe again?"
+    },
+    {
+      "name": "replace_transcript",
+      "value": "This replaces the current transcript and clears existing notes and to-dos."
     }
   ]
 }

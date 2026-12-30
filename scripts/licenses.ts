@@ -28,20 +28,33 @@ const add = (name: string, dir: string) => {
   found.push({ name, text });
 };
 
-// The optional model files are downloaded separately on supported Macs.
+// The optional model files are downloaded separately on supported devices.
 // Put their credit and full license first, sharing the text with dependencies.
 const models = ["0.6B", "1.7B"];
 const modelNotice = [
+  `TinyASR and TinyLID · Apache-2.0
+Runtime by dkaraush and contributors, vendored from https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+Optional weights from TelegramMessenger: https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
+ActaViva changes: desktop cdylib and macOS linking, Units::Char timestamps for ja and yue, Silero frame probabilities for external segmentation.
+Silero VAD · Silero Team · MIT · https://github.com/snakers4/silero-vad
+Primary training data credited by the model card: YODAS v3 by ESPnet (CC BY 3.0, https://creativecommons.org/licenses/by/3.0/). See https://huggingface.co/datasets/espnet/yodas3 for per-source attribution. ActaViva does not distribute the dataset.
+`,
   "Qwen3-ASR · Apache-2.0",
-  "ActaViva for macOS · Optional transcription models downloaded on demand",
+  "ActaViva for macOS and iOS · Optional transcription models downloaded on demand",
   "",
   "Original models by the Qwen team, Alibaba Cloud",
   ...models.map(size => "https://huggingface.co/Qwen/Qwen3-ASR-" + size),
   "",
+  "iOS Core ML conversion by aufklarer (0.6B, tokenizer from the 4-bit repository)",
+  "https://huggingface.co/aufklarer/Qwen3-ASR-CoreML",
+  "",
   "MLX conversions by aufklarer (4-bit downloads, 8-bit for existing settings)",
   ...[4, 8].flatMap(bits => models.map(size => "https://huggingface.co/aufklarer/Qwen3-ASR-" + size + "-MLX-" + bits + "bit")),
 ].join("\n");
-found.push({ name: "Qwen3-ASR (originals and MLX conversions)", text: [readFileSync("licenses/Apache-2.0.txt", "utf8").trim()] });
+found.push({ name: "Qwen3-ASR (originals, MLX and Core ML conversions)", text: [readFileSync("licenses/Apache-2.0.txt", "utf8").trim()] });
+
+add("TinyASR and TinyLID (runtime and weights)", "modules/tinyasr/rust");
+add("Silero VAD", "licenses/silero-vad");
 
 // The page: package.json's dependencies are what it bundles.
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
@@ -58,12 +71,13 @@ for (const line of [...new Set(mods.trim().split("\n"))].filter(Boolean).sort())
   add(path, dir);
 }
 
-// HarmonyOS links its own SQLite instead of MyGo's desktop plugin.
+// Mobile clients and HarmonyOS link SQLite directly.
+found.push({ name: "AndroidX (Activity, Compose, Material 3), Guava ListenableFuture, Kotlin, kotlinx.coroutines, kotlinx.serialization and JetBrains annotations", text: [readFileSync("licenses/Apache-2.0.txt", "utf8").trim()] });
 const sqlite = "github.com/mattn/go-sqlite3";
 add(sqlite, execSync(`go list -m -f '{{.Dir}}' ${sqlite}`, { encoding: "utf8" }).trim());
 
 // Swift: the packages linked into the speech engine.
-const checkouts = ["modules/speech/swift/.build/checkouts", "modules/speech/swift/.build/mygo-debug/checkouts"].find((d) => existsSync(d));
+const checkouts = ["modules/speech/swift/.build/checkouts", "modules/speech/swift/.build/mygo-debug/checkouts", "build/mobile/Speech/.build/checkouts"].find((d) => existsSync(d));
 if (!checkouts) throw new Error("build the speech module first: ./node_modules/.bin/mygo native check modules/speech");
 for (const name of ["speech-swift", "mlx-swift", "swift-transformers", "swift-huggingface", "swift-jinja", "swift-collections", "swift-numerics", "swift-crypto", "eventsource", "yyjson"])
   add(name, join(checkouts, name));

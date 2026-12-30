@@ -1561,6 +1561,66 @@
       "value": "縮小"
     },
     {
+      "name": "recordings_tab",
+      "value": "錄音"
+    },
+    {
+      "name": "search_recordings",
+      "value": "搜尋錄音"
+    },
+    {
+      "name": "filter_recordings",
+      "value": "篩選"
+    },
+    {
+      "name": "clear_filters",
+      "value": "清除篩選"
+    },
+    {
+      "name": "mobile_categories",
+      "value": "類型和標籤"
+    },
+    {
+      "name": "mobile_guide",
+      "value": "新手導覽"
+    },
+    {
+      "name": "choose_transcription",
+      "value": "選擇轉錄服務"
+    },
+    {
+      "name": "choose_notes",
+      "value": "選擇摘要模型"
+    },
+    {
+      "name": "manage_folders",
+      "value": "管理檔案夾"
+    },
+    {
+      "name": "ask_recording",
+      "value": "只問這筆錄音"
+    },
+    {
+      "name": "stop_find",
+      "value": "關閉搜尋"
+    },
+    {
+      "name": "mobile_word_file",
+      "value": "匯入詞彙表"
+    },
+    {
+      "name": "voice_pairs",
+      "value": "可能是同一人"
+    },
+    {
+      "name": "ignore_pair",
+      "value": "略過"
+    },
+    {
+      "name": "word_file_limit",
+      "value": "詞彙表檔案不能超過 32 MB"
+    },
+    {
       "name": "recognition_language",
       "value": "辨識語言"
     },
@@ -1595,6 +1655,110 @@
     {
       "name": "language_unsupported",
       "value": "不支援此語言"
+    },
+    {
+      "name": "foreground_only",
+      "value": "無法在背景錄音，切到背景時將暫停。"
+    },
+    {
+      "name": "background_stop_failed",
+      "value": "無法結束背景工作"
+    },
+    {
+      "name": "capture_interrupted",
+      "value": "錄音中斷，可繼續或停止並儲存。"
+    },
+    {
+      "name": "gap_failed",
+      "value": "無法儲存中斷時間"
+    },
+    {
+      "name": "resume_failed",
+      "value": "無法繼續錄音，請稍後再試或停止並儲存。"
+    },
+    {
+      "name": "audio_lost",
+      "value": "已中斷"
+    },
+    {
+      "name": "gap_count",
+      "value": "錄音中斷 %1$s 次"
+    },
+    {
+      "name": "gap_range",
+      "value": "%1$s · %2$s 至 %3$s"
+    },
+    {
+      "name": "gap_open",
+      "value": "%1$s · %2$s，未恢復"
+    },
+    {
+      "name": "tiny_asr",
+      "value": "輕量（TinyASR）"
+    },
+    {
+      "name": "tiny_asr_desc",
+      "value": "本機離線 · 多語言"
+    },
+    {
+      "name": "tiny_transcription",
+      "value": "輕量轉寫"
+    },
+    {
+      "name": "language_packs",
+      "value": "語言套件"
+    },
+    {
+      "name": "download_packs",
+      "value": "下載語言套件"
+    },
+    {
+      "name": "download",
+      "value": "下載"
+    },
+    {
+      "name": "download_source",
+      "value": "下載來源"
+    },
+    {
+      "name": "download_failed",
+      "value": "下載失敗"
+    },
+    {
+      "name": "pack_recommended",
+      "value": "%1$s（推薦）"
+    },
+    {
+      "name": "pack_delete_confirm",
+      "value": "刪除「%1$s」語言套件？"
+    },
+    {
+      "name": "tiny_need_pack",
+      "value": "請下載語言套件"
+    },
+    {
+      "name": "tiny_pack_missing",
+      "value": "缺少目前語言套件"
+    },
+    {
+      "name": "tiny_no_packs_prompt",
+      "value": "尚未下載語言套件，可下載後離線轉寫，或先用系統國語辨識。"
+    },
+    {
+      "name": "guide_tiny_packs",
+      "value": "預設推薦輕量轉寫，下載語言套件即可離線辨識多語言。"
+    },
+    {
+      "name": "retranscribe",
+      "value": "重新轉寫"
+    },
+    {
+      "name": "retranscribe_confirm",
+      "value": "重新轉寫？"
+    },
+    {
+      "name": "replace_transcript",
+      "value": "將取代目前原文，並清除已產生的摘要和待辦。"
     }
   ]
 }

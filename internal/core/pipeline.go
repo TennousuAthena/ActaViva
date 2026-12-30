@@ -17,7 +17,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -50,6 +49,10 @@ func finished(state string) bool { return state == "done" || state == "skipped" 
 
 // OnReady, when set, hears about each recording that finished processing.
 var OnReady func(rec *Recording)
+
+// OnProgress updates a meter without reloading the transcript. Other
+// clients still receive the usual OnChange.
+var OnProgress func(id, stage string, progress float64)
 
 type stageError struct{ msg string }
 
@@ -84,7 +87,7 @@ func workDir(id string) string {
 // run starts a command, streams its stderr lines to onLine and returns its
 // stdout. env adds variables, such as a key that mustn't show in the arguments.
 func run(ctx context.Context, name string, argv []string, onLine func(string), stdoutPath string, env ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, argv...)
+	cmd := program(ctx, name, argv...)
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
 	}
@@ -142,7 +145,8 @@ var searchRoots = []string{"Downloads", "Documents", "Desktop", "Movies", "Music
 // Locate requires one literal filename match. It supplies a candidate,
 // never proof of identity. Do not follow directory symlinks during a scan.
 func Locate(name string) string {
-	if !filepath.IsLocal(name) || filepath.Base(name) != name {
+	// An app in a sandbox has nowhere else to look.
+	if !Programs || !filepath.IsLocal(name) || filepath.Base(name) != name {
 		return ""
 	}
 	want := norm.NFC.String(name)
@@ -160,7 +164,7 @@ func Locate(name string) string {
 		}
 	}
 	if runtime.GOOS == "darwin" {
-		if out, e := exec.Command("mdfind", "-name", name).Output(); e == nil {
+		if out, e := program(context.Background(), "mdfind", "-name", name).Output(); e == nil {
 			for _, p := range strings.Split(string(out), "\n") {
 				add(p)
 			}
@@ -213,6 +217,37 @@ func transcriptOnly(rec *Recording) bool {
 }
 
 // MARK: - Stages
+
+// A media-only app can finish a recording without a speech engine. Keep
+// imported transcripts, and leave configured services and desktops alone.
+func audioOnly(ctx context.Context, rec *Recording) bool {
+	if Programs || Media == nil || !needsASR(rec) {
+		return false
+	}
+	s := LoadSettings()
+	if s.ASR.Provider != "builtin" {
+		return false
+	}
+	if TinySelected(s.ASR) {
+		lang := cmp.Or(rec.Language, s.Language, AutoLanguage)
+		if TinyReady(lang) || (tinyPreviewAvailable() && NormalizeLanguage(lang) != "") {
+			return false
+		}
+		if !s.ASR.DisableSystem && SystemASR != nil {
+			check, cancel := context.WithTimeout(ctx, 12*time.Second)
+			state, err := SystemASR.Status(check, SystemLocale(lang), false)
+			cancel()
+			if err == nil && state == "ready" {
+				return false
+			}
+		}
+		return true
+	}
+	if _, ok := Speech.(OfflineSpeech); ok {
+		return !HasOfflineASR(ctx, cmp.Or(rec.Language, s.Language, AutoLanguage))
+	}
+	return Speech == nil && SystemASR == nil
+}
 
 func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
 	if transcriptOnly(rec) {
@@ -270,7 +305,7 @@ func stagePrepare(ctx context.Context, rec *Recording, progress func(float64)) (
 	if rec.Stages["transcribe"] == "imported" {
 		fields["duration"] = max(rec.Duration, duration)
 	}
-	if needsASR(rec) || !finished(rec.Stages["diarize"]) {
+	if (needsASR(rec) || !finished(rec.Stages["diarize"])) && !audioOnly(ctx, rec) {
 		if progress != nil {
 			progress(.6)
 		}
@@ -386,6 +421,12 @@ func prepareWAV(ctx context.Context, id, src string, track int) (string, error) 
 // Reprocessing after index cleanup uses only a verified source or the
 // library's playback track. The latter always has just one stream.
 func wav16k(ctx context.Context, rec *Recording) (string, error) {
+	if WaveQueue && rec.AudioFile == "audio.m4a" {
+		return ArchivedWave(ctx, rec, 0)
+	}
+	if WaveQueue && rec.AudioFile == "audio.wav" {
+		return waveSource(rec)
+	}
 	wav := filepath.Join(workDir(rec.ID), "audio16k.wav")
 	if usableWAV(wav) {
 		return wav, nil
@@ -442,7 +483,7 @@ func ensureOMLX(ctx context.Context) error {
 	}
 	omlxMu.Unlock()
 	if reopen {
-		if err := exec.CommandContext(ctx, "open", "-g", "-a", "oMLX").Run(); err != nil {
+		if err := program(ctx, "open", "-g", "-a", "oMLX").Run(); err != nil {
 			logf("oMLX: open failed: %v", err)
 		} else {
 			logf("oMLX is not answering: reopened the app")
@@ -496,7 +537,7 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 	defer os.RemoveAll(tmp)
 	wav := filepath.Join(tmp, "test.wav")
 	lang := "English"
-	if runtime.GOOS == "darwin" && exec.CommandContext(ctx, "say", "-o", wav, "--data-format=LEI16@16000", "-v", "Tingting", "你好，这是一段转写测试。").Run() == nil { // i18n:off
+	if runtime.GOOS == "darwin" && program(ctx, "say", "-o", wav, "--data-format=LEI16@16000", "-v", "Tingting", "你好，这是一段转写测试。").Run() == nil { // i18n:off
 		lang = "Chinese"
 	} else if err := os.WriteFile(wav, testSpeech, 0o600); err != nil {
 		return 0, "", i18n.Error("无法生成测试录音")
@@ -515,16 +556,36 @@ func TestASR(ctx context.Context, a ASRSettings) (float64, string, error) {
 }
 
 func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
+	if audioOnly(ctx, rec) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		// Index the title and release the mix after checking the AAC. An
+		// explicit Requeue from transcribe will clear these skipped stages.
+		for _, stage := range []string{"diarize", "identify", "merge", "notes"} {
+			if !finished(rec.Stages[stage]) {
+				rec.Stages[stage] = "skipped"
+			}
+		}
+		return "skipped", UpdateRec(rec.ID, F{"stages": rec.Stages})
+	}
 	if rec.Stages["transcribe"] == "imported" {
 		return "imported", nil
 	}
 	a := LoadSettings().ASR
+	if WaveQueue && rec.Stages["waveLocal"] == TinyModel {
+		if !WaveTiny(a) {
+			return "", i18n.Error("设置已变化，请重试")
+		}
+	} else if WaveQueue && (a.Notice().Accepted(a.Consent) == "" || a.Consent != rec.Stages["waveAudio"] || !AllowedWaveURL(a.BaseURL) || (a.Provider != "custom" && !strings.HasPrefix(a.BaseURL, "https://"))) {
+		return "", i18n.Error("请确认录音的发送范围")
+	}
 	wav, err := wav16k(ctx, rec)
 	if err != nil {
 		return "", err
 	}
 	lang := cmp.Or(rec.Language, LoadSettings().Language, AutoLanguage)
-	t, err := recordingTranscript(ctx, a, wav, lang, progress)
+	t, err := recordingTranscript(withTinyRec(ctx, rec.ID), a, wav, lang, progress)
 	if err != nil {
 		return "", err
 	}
@@ -534,10 +595,14 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 	out := filepath.Join(RecDir(rec.ID), "asr")
 	// Storage errors are not recognition failures. Write only the winning
 	// result, so an empty reply cannot overwrite the previous transcript.
-	if err := WriteTranscript(out, asrStem(wav, out), t); err != nil {
+	stem := asrStem(wav, out)
+	if WaveQueue {
+		stem = "audio16k"
+	}
+	if err := WriteTranscript(out, stem, t); err != nil {
 		return "", err
 	}
-	return "done", nil
+	return "done", saveASRGaps(rec.ID, t.Gaps)
 }
 
 func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
@@ -546,6 +611,9 @@ func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (
 	}
 	if Speech == nil {
 		return "skipped", nil
+	}
+	if host, ok := Speech.(OfflineSpeech); ok && !host.Available(ctx, "separation", "") {
+		return "skipped", ctx.Err()
 	}
 	wav, err := wav16k(ctx, rec)
 	if err != nil {
@@ -702,6 +770,9 @@ func applyNotes(id string, n *Notes, version int64) error {
 }
 
 func stageNotes(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
+	if WaveQueue && rec.Stages["waveNotes"] != LoadSettings().waveNotesScope() {
+		return "", i18n.Error("设置已变化，请重试")
+	}
 	if !RouteFor(UseNotes).Ready() {
 		_ = UpdateRec(rec.ID, F{"notes_status": "none"})
 		return "skipped", nil
@@ -710,6 +781,10 @@ func stageNotes(ctx context.Context, rec *Recording, progress func(float64)) (st
 	n, err := GenerateNotes(ctx, rec.ID, progress)
 	if err != nil {
 		if ctx.Err() != nil {
+			return "", err
+		}
+		if WaveQueue {
+			_ = UpdateRec(rec.ID, F{"notes_status": "failed"})
 			return "", err
 		}
 		_ = UpdateRec(rec.ID, F{"notes_status": "failed", "error": tr("纪要生成失败：%s", err)})
@@ -872,6 +947,11 @@ func nonNilInts(xs []int) []int {
 }
 
 func stageIndex(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
+	if archivePending(rec) {
+		if err := archiveWave(ctx, rec); err != nil {
+			return "", err
+		}
+	}
 	if err := IndexNotes(rec.ID); err != nil {
 		return "", err
 	}
@@ -892,16 +972,27 @@ var runners = map[string]runner{"prepare": stagePrepare, "transcribe": stageTran
 
 // MARK: - Queue
 
+type memStall struct {
+	frame int64
+	count int
+}
+
+var (
+	tinyMemoryRetryDelay = 15 * time.Second
+	maxTinyMemoryStalls  = 3
+)
+
 // Pipeline runs the queue in the background.
 type Pipeline struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	wake     chan struct{}
-	mu       sync.Mutex
-	retryAt  map[string]time.Time
-	lockFile *os.File
-	started  bool
-	workers  sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wake      chan struct{}
+	mu        sync.Mutex
+	retryAt   map[string]time.Time
+	memStalls map[string]memStall
+	lockFile  *os.File
+	started   bool
+	workers   sync.WaitGroup
 	// Only for a one-shot CLI run. Record claims before releasing the queue
 	// lock so even a job completed before the first progress update counts.
 	batch   map[string]bool
@@ -913,7 +1004,7 @@ type Pipeline struct {
 var mediaMu sync.Mutex
 
 // Queue is the library's processing queue.
-var Queue = &Pipeline{wake: make(chan struct{}, 8), retryAt: map[string]time.Time{}}
+var Queue = &Pipeline{wake: make(chan struct{}, 8), retryAt: map[string]time.Time{}, memStalls: map[string]memStall{}}
 
 // Start begins processing, unless another program already runs this library's queue.
 func (p *Pipeline) Start() error { return p.start(false) }
@@ -939,6 +1030,12 @@ func (p *Pipeline) start(batch bool) error {
 		f.Close()
 		return i18n.Error("录音库正在使用，请退出桌面应用或等待其他处理完成后重试")
 	}
+	if WaveQueue {
+		if err = recoverWavePosts(); err != nil {
+			f.Close()
+			return err
+		}
+	}
 	if _, err = DB.X("UPDATE recordings SET status='queued' WHERE status='processing'"); err == nil {
 		_, err = DB.X("UPDATE recordings SET notes_status='none' WHERE notes_status='running'")
 	}
@@ -948,6 +1045,7 @@ func (p *Pipeline) start(batch bool) error {
 	}
 	p.batch, p.scanErr = nil, nil
 	p.retryAt = map[string]time.Time{}
+	p.memStalls = map[string]memStall{}
 	if batch {
 		p.batch = map[string]bool{}
 		_, p.scanErr = p.scan(map[string]string{})
@@ -958,7 +1056,7 @@ func (p *Pipeline) start(batch bool) error {
 	p.workers.Go(func() { p.loop(true) })
 	p.workers.Go(func() { p.loop(false) })
 	p.workers.Go(func() { p.loop(false) })
-	if !batch {
+	if !batch && !WaveQueue {
 		p.workers.Go(p.watch)
 	}
 	return nil
@@ -1022,6 +1120,9 @@ func (p *Pipeline) claim(media bool) *Recording {
 			_ = UpdateRec(rec.ID, F{"status": "ready", "stage": "", "progress": 1})
 			continue
 		}
+		if waveBlocked(rec, st) {
+			continue
+		}
 		if mediaStage[st] != media {
 			continue
 		}
@@ -1073,7 +1174,7 @@ func (p *Pipeline) process(id string, media bool) {
 			}
 			return
 		}
-		if mediaStage[st] != media {
+		if mediaStage[st] != media || waveBlocked(rec, st) {
 			_ = UpdateRec(id, F{"status": "queued", "stage": st, "progress": 0})
 			p.Kick()
 			return
@@ -1086,19 +1187,53 @@ func (p *Pipeline) process(id string, media bool) {
 				return
 			}
 			last = time.Now()
-			_ = UpdateRec(id, F{"progress": float64(int(min(1, max(0, x))*1000)) / 1000})
+			value := float64(int(min(1, max(0, x))*1000)) / 1000
+			if OnProgress == nil {
+				_ = UpdateRec(id, F{"progress": value})
+			} else if err := writeRec(id, F{"progress": value}); err == nil {
+				OnProgress(id, st, value)
+			}
 		}
 		if media {
 			mediaMu.Lock()
 		}
-		state, err := runners[st](p.ctx, rec, progress)
+		runCtx := p.ctx
+		remote := WaveQueue && (st == "transcribe" || st == "notes")
+		if remote {
+			// A lost response is not proof that the provider rejected a POST.
+			runCtx = once(context.WithValue(runCtx, postMarker{}, &waveRun{id: id, stage: st, kind: waveWork(rec, st)}))
+		}
+		state, err := runners[st](runCtx, rec, progress)
 		if media {
 			mediaMu.Unlock()
 		}
 		if err != nil {
 			var w *waiting
 			switch {
-			case p.ctx.Err() != nil:
+			case remote && errors.Is(err, errJobPaused) && waveStopped(id):
+				_ = UpdateRec(id, F{"status": "failed"})
+			case errors.Is(err, errTinyMemory):
+				frame := tinyCheckpointFrame(id)
+				p.mu.Lock()
+				prev := p.memStalls[id]
+				count := 1
+				if frame <= prev.frame {
+					count = prev.count + 1
+				}
+				p.memStalls[id] = memStall{frame: frame, count: count}
+				if count >= maxTinyMemoryStalls {
+					delete(p.retryAt, id)
+					p.mu.Unlock()
+					_ = UpdateRec(id, F{"status": "failed", "stage": st, "error": tr("内存不足，转写已暂停，请稍后重试")})
+					logf("%s: %s stopped after %d memory warnings without progress (frame %d)", id, st, count, frame)
+				} else {
+					p.retryAt[id] = time.Now().Add(tinyMemoryRetryDelay)
+					p.mu.Unlock()
+					_ = UpdateRec(id, F{"status": "queued", "stage": st})
+					time.AfterFunc(tinyMemoryRetryDelay, p.Kick)
+					logf("%s: %s paused for memory warning (%d/%d, frame %d), will resume", id, st, count, maxTinyMemoryStalls, frame)
+				}
+			case p.ctx.Err() != nil || errors.Is(err, errJobPaused) || (remote && waveBlocked(rec, st) && !isFile(markerPath(id, st))):
 				_ = UpdateRec(id, F{"status": "queued"})
 			case errors.As(err, &w):
 				p.mu.Lock()
@@ -1112,7 +1247,37 @@ func (p *Pipeline) process(id string, media bool) {
 			}
 			return
 		}
-		MarkStage(id, st, state)
+		if remote {
+			// Don't clear the send marker until the stage is durably complete.
+			latest := GetRec(id)
+			if latest == nil {
+				return
+			}
+			latest.Stages[st] = state
+			if st == "notes" {
+				delete(latest.Stages, "waveAudio")
+				delete(latest.Stages, "waveLocal")
+				delete(latest.Stages, "waveNotes")
+			}
+			if err := UpdateRec(id, F{"stages": latest.Stages}); err != nil {
+				return
+			}
+			_ = os.Remove(markerPath(id, st))
+			if st == "transcribe" {
+				_ = os.Remove(wavePartsPath(id))
+				_ = os.Remove(tinyPositionPath(id))
+			} else if st == "notes" {
+				_ = os.Remove(notePartsPath(id))
+			}
+		} else {
+			MarkStage(id, st, state)
+			if st == "transcribe" {
+				p.mu.Lock()
+				delete(p.memStalls, id)
+				p.mu.Unlock()
+				_ = os.Remove(tinyPositionPath(id))
+			}
+		}
 		logf("%s: %s %s in %.1fs", id, st, state, time.Since(started).Seconds())
 	}
 }
@@ -1133,6 +1298,12 @@ func failureText(st string, err error) string {
 			return tr("%s。%s", failureText(st, failure.primary), detail)
 		}
 		return failureText(st, failure.primary)
+	}
+	// Pack notices contain only catalog names. Keep the download instruction
+	// even when the translated sentence exceeds the generic length limit.
+	var pack *tinyMissing
+	if errors.As(err, &pack) {
+		return pack.Error()
 	}
 	msg := err.Error()
 	var le *LLMError
@@ -1234,6 +1405,45 @@ func Requeue(id, from string) error {
 	}
 	if rec.IsSilentSample() && mediaStage[from] {
 		return ErrSilentSample
+	}
+	Queue.mu.Lock()
+	delete(Queue.memStalls, id)
+	delete(Queue.retryAt, id)
+	Queue.mu.Unlock()
+	// Keep pending-tiny.json when retrying a failed transcribe so a memory-warning
+	// retry resumes from completed windows (pack changes invalidate it automatically).
+	if from == "prepare" || (from == "transcribe" && (rec.Status != "failed" || rec.Stage != "transcribe")) {
+		_ = os.Remove(tinyPositionPath(id))
+	}
+	if WaveQueue {
+		if rec.Status == "processing" || rec.Status == "queued" {
+			return i18n.Error("正在处理，完成后可修改原文")
+		}
+		for _, st := range []string{"transcribe", "notes"} {
+			_ = os.Remove(markerPath(id, st))
+		}
+		waveStops.Delete(id)
+		if rec.Stages == nil {
+			rec.Stages = map[string]string{}
+		}
+		settings := LoadSettings()
+		if from == "transcribe" {
+			_ = os.Remove(tinyPositionPath(id))
+		}
+		if from == "transcribe" && (rec.Status != "failed" || rec.Stage != "transcribe" || rec.Stages["waveAudio"] != settings.ASR.Consent || rec.Language != CanonicalLanguage(settings.Language)) {
+			if err := os.Remove(wavePartsPath(id)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		if from == "transcribe" || (from == "notes" && (rec.Status != "failed" || rec.Stages["waveNotes"] != settings.waveNotesScope())) {
+			if err := os.Remove(notePartsPath(id)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		pinWave(rec.Stages, settings)
+		if rec.AudioFile == "audio.wav" {
+			rec.Stages["prepare"] = "done"
+		}
 	}
 	retranscribe := from == "transcribe" && rec.Stages[from] == "imported"
 	if mediaStage[from] && rec.Stages[from] == "imported" &&

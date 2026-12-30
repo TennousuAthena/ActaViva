@@ -2,7 +2,7 @@ import { fileIo as fs, picker } from '@kit.CoreFileKit'
 import { unifiedDataChannel, uniformDataStruct, uniformTypeDescriptor } from '@kit.ArkData'
 import { common } from '@kit.AbilityKit'
 import library from 'libactaviva.so'
-import { Store } from './Store'
+import { Store, Models } from './Store'
 
 export async function decodeAudio(fd: number, path: string): Promise<boolean> {
   const target = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
@@ -29,13 +29,13 @@ export function droppedFiles(data: unifiedDataChannel.UnifiedData): string[] {
   return files
 }
 
-export async function importDocuments(ctx: common.UIAbilityContext, store: Store, folder: string, files?: string[]): Promise<Imported> {
+export async function importDocuments(ctx: common.UIAbilityContext, store: Store, folder: string, files?: string[], config?: Models): Promise<Imported> {
   const selected = files || await new picker.DocumentViewPicker(ctx).select({ maxSelectNumber: 100, fileSuffixFilters: ['.wav,.m4a,.mp3,.mp4,.aac,.json'] })
   const result: Imported = { ids: [], failed: 0, known: 0 }
   // Decode in order. Each import owns the same temporary sandbox filenames.
   for (const uri of selected) {
     try {
-      const picked = await importOne(ctx, store, folder, uri)
+      const picked = await importOne(ctx, store, folder, uri, config)
       result.ids.push(picked.id)
       if (picked.known) { result.known++ }
     } catch (e) {
@@ -46,21 +46,31 @@ export async function importDocuments(ctx: common.UIAbilityContext, store: Store
   return result
 }
 
-async function importOne(ctx: common.UIAbilityContext, store: Store, folder: string, uri: string): Promise<Picked> {
+async function importOne(ctx: common.UIAbilityContext, store: Store, folder: string, uri: string, config?: Models): Promise<Picked> {
   const name = decodeURIComponent(uri.substring(uri.lastIndexOf('/') + 1))
   const json = name.toLowerCase().endsWith('.json')
   const path = store.home + (json ? '/incoming.json' : '/incoming.wav')
+  const original = store.home + '/incoming.media'
   const input = await fs.open(uri, fs.OpenMode.READ_ONLY)
   try {
     if (json && fs.statSync(input.fd).size > 32 * 1024 * 1024) { throw new Error(ctx.resourceManager.getStringSync($r('app.string.json_limit').id)) }
     if (json) {
       await fs.copyFile(input.fd, path)
+    } else if (config) {
+      await fs.copyFile(input.fd, original)
+      const local = await fs.open(original, fs.OpenMode.READ_ONLY)
+      try {
+        if (!await decodeAudio(local.fd, path)) { throw new Error(ctx.resourceManager.getStringSync($r('app.string.format_error').id)) }
+      } finally { fs.closeSync(local) }
+      return await store.call<Picked>('pickMedia', { value: original, was: name.replace(/\.[^.]+$/, ''), folder: folder,
+        asr: config.asr, llm: config.llm })
     } else if (!await decodeAudio(input.fd, path)) {
       throw new Error(ctx.resourceManager.getStringSync($r('app.string.format_error').id))
     }
     return await store.call<Picked>('importPicked', { value: name, folder: folder })
   } finally {
     fs.closeSync(input)
+    if (config && !json && fs.accessSync(original)) { fs.unlinkSync(original) }
     if (fs.accessSync(path)) { fs.unlinkSync(path) }
   }
 }

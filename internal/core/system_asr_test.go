@@ -137,6 +137,42 @@ func (cancelledSpeech) Transcribe(context.Context, string, string, string, strin
 	return SpeechTranscript{}, context.Canceled
 }
 
+type offlineProbe struct {
+	cancelledSpeech
+	locale string
+}
+
+func (p *offlineProbe) Available(_ context.Context, feature, locale string) bool {
+	p.locale = locale
+	return feature == "transcribe" || feature == "recognition"
+}
+
+func TestOfflineLanguageSelection(t *testing.T) {
+	library(t)
+	useProbe(t)
+	system := testOffline(t)
+	old := Programs
+	t.Cleanup(func() { Programs = old })
+	Programs = false
+	probe := &offlineProbe{}
+	Speech = probe
+	a := ASRSettings{Provider: "builtin"}
+	if _, err := UpdateSettings(func(s *Settings) { s.ASR, s.Language = a, "Japanese" }); err != nil {
+		t.Fatal(err)
+	}
+	// A recording from an older library may not have a stored language.
+	if audioOnly(t.Context(), &Recording{}) || probe.locale != "ja-JP" {
+		t.Fatalf("language from settings: %q", probe.locale)
+	}
+	if audioOnly(t.Context(), &Recording{Language: "auto"}) || probe.locale != "" {
+		t.Fatalf("stored automatic language overridden: %q", probe.locale)
+	}
+	wav := writeWAV(t, pcmOf(threeSpans...))
+	if _, err := recordingTranscript(t.Context(), a, wav, "auto", nil); !errors.Is(err, context.Canceled) || system.checks != 0 {
+		t.Fatalf("cancelled detection fell back to system language: %v, %d checks", err, system.checks)
+	}
+}
+
 func TestSystemASRDoesNotMaskCancellationOrServiceTest(t *testing.T) {
 	library(t)
 	r := testOffline(t)

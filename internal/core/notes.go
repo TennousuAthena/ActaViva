@@ -15,7 +15,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -738,6 +740,9 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 		return nil, i18n.Error("此录音暂无原文")
 	}
 	s := LoadSettings()
+	if WaveQueue && rec.Status == "processing" && rec.Stages["waveNotes"] != s.waveNotesScope() {
+		return nil, i18n.Error("设置已变化，请重试")
+	}
 	route := s.route(UseNotes)
 	ls := route.Settings()
 	owner := s.OwnerName
@@ -772,28 +777,78 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 			err  error
 		}
 		results := make([]result, len(ranges))
-		workers := max(1, ls.ParallelParts)
-		sem := make(chan struct{}, workers)
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		done := 0
-		for k := range ranges {
-			wg.Add(1)
-			go func(k int) {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				n, data, err := noteOne(ctx, route, rec, lines, ranges[k][0], ranges[k][1], [2]int{k + 1, len(ranges)}, owner, terms, times, effort)
-				results[k] = result{n, data, err}
-				mu.Lock()
-				done++
-				if progress != nil {
-					progress(float64(done) / float64(len(ranges)+1))
-				}
-				mu.Unlock()
-			}(k)
+		part := func(k int) result {
+			n, data, err := noteOne(ctx, route, rec, lines, ranges[k][0], ranges[k][1], [2]int{k + 1, len(ranges)}, owner, terms, times, effort)
+			return result{n, data, err}
 		}
-		wg.Wait()
+		if job := waveRunOf(ctx); job != nil {
+			// Android may revoke a grant after any POST. Keep just one uncertain
+			// request and commit each validated answer before the next upload.
+			path := notePartsPath(id)
+			state := noteParts{Scope: rec.Stages["waveNotes"], Version: rec.TranscriptVersion, Ranges: ranges}
+			if data, err := os.ReadFile(path); err == nil {
+				var old noteParts
+				if json.Unmarshal(data, &old) != nil || old.Scope != state.Scope || old.Version != state.Version || !slices.Equal(old.Ranges, ranges) || len(old.Answers) > len(ranges) {
+					return nil, i18n.Error("设置已变化，请重试")
+				}
+				state = old
+			} else if !os.IsNotExist(err) {
+				return nil, err
+			}
+			for k, r := range ranges {
+				if job.paused() {
+					return nil, errJobPaused
+				}
+				if k < len(state.Answers) {
+					data := state.Answers[k]
+					n := ParseNotes(data, times, lines[r[0]].Start)
+					if n == nil {
+						return nil, i18n.Error("大模型未能生成纪要")
+					}
+					results[k] = result{n, data, nil}
+					continue
+				}
+				job.part = k + 1
+				results[k] = part(k)
+				if results[k].err != nil {
+					return nil, results[k].err
+				}
+				state.Answers = append(state.Answers, results[k].data)
+				if err := commitPart(path, state); err != nil {
+					return nil, err
+				}
+				_ = os.Remove(markerPath(id, "notes"))
+				if progress != nil {
+					progress(float64(k+1) / float64(len(ranges)+1))
+				}
+			}
+			if job.paused() {
+				return nil, errJobPaused
+			}
+			job.part = len(ranges) + 1
+		} else {
+			workers := max(1, ls.ParallelParts)
+			sem := make(chan struct{}, workers)
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			done := 0
+			for k := range ranges {
+				wg.Add(1)
+				go func(k int) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					results[k] = part(k)
+					mu.Lock()
+					done++
+					if progress != nil {
+						progress(float64(done) / float64(len(ranges)+1))
+					}
+					mu.Unlock()
+				}(k)
+			}
+			wg.Wait()
+		}
 		topics := []Topic{}
 		raws := []string{}
 		for k, r := range results {

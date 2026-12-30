@@ -13,6 +13,7 @@ import (
 
 	"actaviva/internal/core"
 	"actaviva/modules/speech"
+	"actaviva/modules/tinyasr"
 )
 
 // engine is the speech engine, nil where there is none. 设置 › 模型 lists
@@ -29,6 +30,9 @@ var newEngine = speech.NewEngine
 // once the app is ready, not from init, where making the engine hangs.
 func startSpeech() {
 	core.SystemASR = platformSpeech()
+	if tinyasr.Available() {
+		core.NewTiny = func(vad, lid []byte) (core.TinyRuntime, error) { return tinyasr.New(vad, lid) }
+	}
 	e, err := newEngine()
 	if err != nil {
 		log.Printf("speech: no engine: %v", err)

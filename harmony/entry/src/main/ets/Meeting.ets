@@ -1,3 +1,5 @@
+import { SegmentButtonV2Items } from '@kit.ArkUI'
+import { segments, splitMobilePage, touchIcon } from './Controls'
 import { Avatar } from './Looks'
 import { signal, action, caption, heading, icon } from './Controls'
 import { Branch, clock, LiveLine, LivePoint } from './Store'
@@ -6,6 +8,7 @@ import { RecordingSession } from './Recorder'
 
 @Component
 export struct TopicTree {
+  mobile: boolean = false
   @Prop topics: Branch[] = []
   jump: (p: LivePoint) => void = () => {}
   @State folded: string[] = []
@@ -33,15 +36,15 @@ export struct TopicTree {
             Image($r('app.media.ic_chevrondown')).width(16).height(16)
               .rotate({ angle: this.folded.includes(branch.points[0].index + ':' + branch.title) ? -90 : 0 })
             Text(branch.title).fontSize(16 * this.zoom).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent')).layoutWeight(1)
-          }.width('100%').constraintSize({ minHeight: 36 * this.zoom }).onClick(() => this.fold(branch.points[0].index + ':' + branch.title))
+          }.width('100%').constraintSize({ minHeight: this.mobile ? Math.max(44, 36 * this.zoom) : 36 * this.zoom }).onClick(() => this.fold(branch.points[0].index + ':' + branch.title))
           if (!this.folded.includes(branch.points[0].index + ':' + branch.title)) {
             Column() {
               ForEach(branch.points, (point: LivePoint) => {
                 Row({ space: 8 }) {
                   Divider().width(16).color($r('app.color.selected'))
                   Text(point.text).fontSize(14 * this.zoom).lineHeight(20 * this.zoom).fontColor($r('app.color.ink')).layoutWeight(1)
-                  Text(clock(point.start)).fontFeature('"tnum" 1').fontSize(14 * this.zoom).fontColor($r('app.color.dim'))
-                }.width('100%').constraintSize({ minHeight: 36 * this.zoom }).padding({ top: 4, bottom: 4 }).onClick(() => this.jump(point))
+                  Text(clock(point.start)).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').maxFontScale(this.mobile ? 1.4 : 3.2).fontFeature('"tnum" 1').fontSize(14 * this.zoom).fontColor($r('app.color.dim'))
+                }.width('100%').constraintSize({ minHeight: this.mobile ? Math.max(44, 36 * this.zoom) : 36 * this.zoom }).padding({ top: 4, bottom: 4 }).onClick(() => this.jump(point))
               })
             }.margin({ left: 32 }).borderWidth({ left: 1 }).borderColor($r('app.color.selected'))
           }
@@ -61,11 +64,13 @@ export struct TopicTree {
         .parallelGesture(PinchGesture().onActionStart(() => { this.initialZoom = this.zoom })
           .onActionUpdate((event: GestureEvent) => this.resize(this.initialZoom * event.scale)))
       Row() {
-        icon($r('app.media.ic_minus'), $r('app.string.zoom_out'), () => this.resize(this.zoom - 0.25))
-        Button(Math.round(this.zoom * 100) + '%', { type: ButtonType.Normal }).fontSize(14).fontColor($r('app.color.ink'))
-          .backgroundColor(Color.Transparent).borderRadius(8).height(32).padding({ left: 8, right: 8 })
+        if (this.mobile) { touchIcon($r('app.media.ic_minus'), $r('app.string.zoom_out'), () => this.resize(this.zoom - 0.25)) }
+        else { icon($r('app.media.ic_minus'), $r('app.string.zoom_out'), () => this.resize(this.zoom - 0.25)) }
+        Button(Math.round(this.zoom * 100) + '%', { type: ButtonType.Normal }).fontSize(14).maxFontScale(this.mobile ? 1.4 : 3.2).fontColor($r('app.color.ink'))
+          .backgroundColor(Color.Transparent).borderRadius(8).height(this.mobile ? 44 : 32).padding({ left: 8, right: 8 })
           .accessibilityText($r('app.string.restore_layout')).onClick(() => this.restore())
-        icon($r('app.media.ic_add'), $r('app.string.zoom_in'), () => this.resize(this.zoom + 0.25))
+        if (this.mobile) { touchIcon($r('app.media.ic_add'), $r('app.string.zoom_in'), () => this.resize(this.zoom + 0.25)) }
+        else { icon($r('app.media.ic_add'), $r('app.string.zoom_in'), () => this.resize(this.zoom + 0.25)) }
       }.padding(4).borderRadius(12).backgroundColor($r('app.color.fill')).margin(12)
     }.width('100%').layoutWeight(1).alignItems(HorizontalAlign.End)
   }
@@ -73,6 +78,7 @@ export struct TopicTree {
 
 @Component
 export struct Meeting {
+  mobile: boolean = false
   @ObjectLink session: RecordingSession
   @ObjectLink @Watch('updated') book: Notebook
   @Prop model: string = ''
@@ -90,6 +96,7 @@ export struct Meeting {
   @State editing: boolean = false
   @State follow: boolean = true
   @State selected: number = -1
+  private firstTurn: number = 0
   private scroller: Scroller = new Scroller()
   private timer: number = -1
   private last: number = -1
@@ -200,30 +207,34 @@ export struct Meeting {
   @Builder
   transcript() {
     Column({ space: 8 }) {
-      Row() {
-        if (this.wide) { icon($r('app.media.ic_chevronleft'), $r('app.string.back'), this.back) }
-        TextInput({ text: this.title, placeholder: $r('app.string.new_recording') }).fontSize(18).fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.ink')).placeholderColor($r('app.color.ink')).backgroundColor(Color.Transparent)
-          .height(36).padding(0).maxLength(160).layoutWeight(1)
-          .onChange(v => { this.title = v; this.editing = true }).onSubmit(() => this.rename()).onBlur(() => this.rename())
-      }.width('100%').padding({ left: 8, right: 20 })
-      Row() {
-        if (this.session.message) {
-          Row() { signal(this.session.message, 'error') }.layoutWeight(1)
-          if (!this.session.paused) { action($r('app.string.retry'), () => this.session.retry()) }
-        } else {
-          Row() { signal($r('app.string.system_transcription'), 'good') }.layoutWeight(1)
-        }
-        icon($r('app.media.ic_search'), $r('app.string.find_text'), () => this.showSearch())
-        if (this.book.turns.length) {
-          icon($r('app.media.ic_soundwave'), $r('app.string.speaker_timeline'), () => {
-            this.timeline = !this.timeline; this.speaker = -2
-          })
-        }
-        if (!this.follow) {
-          action($r('app.string.follow'), () => { this.follow = true; this.selected = -1; this.latest() })
-        }
-      }.width('100%').padding({ left: 20, right: 8 }).constraintSize({ minHeight: 36 })
+      if (!this.mobile) {
+        Row() {
+          if (this.wide) { icon($r('app.media.ic_chevronleft'), $r('app.string.back'), this.back) }
+          TextInput({ text: this.title, placeholder: $r('app.string.new_recording') }).fontSize(18).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink')).placeholderColor($r('app.color.ink')).backgroundColor(Color.Transparent)
+            .height(36).padding(0).maxLength(160).layoutWeight(1)
+            .onChange(v => { this.title = v; this.editing = true }).onSubmit(() => this.rename()).onBlur(() => this.rename())
+        }.width('100%').padding({ left: 8, right: 20 })
+        Row() {
+          if (this.session.message) {
+            Row() { signal(this.session.message, 'error') }.layoutWeight(1)
+            if (!this.session.paused) { action($r('app.string.retry'), () => this.session.retry()) }
+          } else {
+            Row() {
+              signal(this.session.previewMode === 'tiny' ? $r('app.string.tiny_transcription') : $r('app.string.system_transcription'), 'good')
+            }.layoutWeight(1)
+          }
+          icon($r('app.media.ic_search'), $r('app.string.find_text'), () => this.showSearch())
+          if (this.book.turns.length) {
+            icon($r('app.media.ic_soundwave'), $r('app.string.speaker_timeline'), () => {
+              this.timeline = !this.timeline; this.speaker = -2
+            })
+          }
+          if (!this.follow) {
+            action($r('app.string.follow'), () => { this.follow = true; this.selected = -1; this.latest() })
+          }
+        }.width('100%').padding({ left: 20, right: 8 }).constraintSize({ minHeight: 36 })
+      }
       if (this.searching) {
         Row() {
           Search({ value: this.query, placeholder: $r('app.string.find_text') }).id('live-find').layoutWeight(1).height(36)
@@ -233,16 +244,17 @@ export struct Meeting {
         if (this.query && !this.visibleTurns().length) { caption(() => $r('app.string.no_result', this.query)) }
       }
       if (this.timeline) { this.speakers() }
-      List({ scroller: this.scroller, space: 12 }) {
+      List({ scroller: this.scroller, space: 12, initialIndex: this.mobile ? this.firstTurn : 0 }) {
         ForEach(this.visibleTurns(), (line: LiveLine) => {
           ListItem() {
             Column({ space: 4 }) {
               Row({ space: 8 }) {
                 if (line.speaker >= 0) { Avatar({ name: line.name || this.getUIContext().getHostContext()!.resourceManager.getStringSync($r('app.string.speaker_label').id, String(line.speaker + 1)), diameter: 24 }) }
-                Text(this.name(line))
+                Text(this.name(line)).maxFontScale(this.mobile ? 1.5 : 3.2)
                   .fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-                Text(clock(line.start)).fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.dim'))
-              }
+                if (this.mobile) { Blank() }
+                Text(clock(line.start)).maxFontScale(this.mobile ? 1.4 : 3.2).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.dim'))
+              }.width(this.mobile ? '100%' : 'auto')
               Text(line.text).fontSize(16).lineHeight(28).fontColor($r('app.color.ink')).copyOption(CopyOptions.LocalDevice)
             }.width('100%').alignItems(HorizontalAlign.Start).padding(8).borderRadius(8)
               .backgroundColor(this.selected === line.index ? $r('app.color.tint') : Color.Transparent)
@@ -261,11 +273,12 @@ export struct Meeting {
             }.alignItems(HorizontalAlign.Start).padding(8)
           }
         }
-      }.layoutWeight(1).width('100%').padding({ left: 12, right: 8 }).onWillScroll((offset: number) => {
+      }.layoutWeight(1).width('100%').padding({ left: this.mobile ? 0 : 12, right: this.mobile ? 0 : 8 })
+        .onScrollIndex((first: number) => { if (this.mobile && first >= 0) { this.firstTurn = first } }).onWillScroll((offset: number) => {
         if (offset < -1) { this.follow = false }
       }).onReachEnd(() => { if (this.selected < 0) { this.follow = true } })
-      if (this.wide) { this.controls() }
-    }.height('100%').width(this.wide ? '35%' : '100%').constraintSize({ minWidth: this.wide ? 360 : 0, maxWidth: this.wide ? 620 : '100%' })
+      if (this.wide && !this.mobile) { this.controls() }
+    }.height('100%').width(this.wide && !this.mobile ? '35%' : '100%').constraintSize({ minWidth: this.wide && !this.mobile ? 360 : 0, maxWidth: this.wide && !this.mobile ? 620 : '100%' })
       .padding({ top: this.wide ? 12 : 0 }).alignItems(HorizontalAlign.Start)
   }
   @Builder
@@ -279,7 +292,7 @@ export struct Meeting {
             Row({ space: 8 }) {
               if (this.book.turns[point.index]) { caption(() => this.name(this.book.turns[point.index])) }
               Text(branch.title).fontSize(14).fontColor($r('app.color.dim')).maxLines(1).layoutWeight(1)
-              Text(clock(point.start)).fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.accent'))
+              Text(clock(point.start)).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').maxFontScale(this.mobile ? 1.4 : 3.2).fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.accent'))
             }.width('100%')
           }.alignItems(HorizontalAlign.Start).width('100%').onClick(() => this.jump(point))
         })
@@ -359,7 +372,115 @@ export struct Meeting {
       }.width('100%').layoutWeight(1)
     }.height('100%').layoutWeight(1).border({ width: 1, color: $r('app.color.hover'), radius: 20 }).clip(true)
   }
+  @State shortWindow: boolean = false
+  private pages: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: $r('app.string.transcript') },
+    { text: $r('app.string.mind_map') }, { text: $r('app.string.points') }])
+  private summaries: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: $r('app.string.mind_map') }, { text: $r('app.string.points') }])
+  @Builder
+  summaryPane() {
+    if (this.book.failed) { signal($r('app.string.ai_failed'), 'error') }
+    if (!this.book.topics.length) {
+      Column() { caption($r('app.string.empty_map')) }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+    } else if (this.points) {
+      Scroll() {
+        Column({ space: 16 }) {
+          this.pointGroup($r('app.string.decision'), 'decision')
+          this.pointGroup($r('app.string.todos'), 'action')
+          this.pointGroup($r('app.string.question_group'), 'question')
+          this.pointGroup($r('app.string.points'), '')
+        }.width('100%').alignItems(HorizontalAlign.Start).padding(8)
+      }.width('100%').layoutWeight(1).align(Alignment.TopStart)
+    } else { TopicTree({ mobile: true, topics: this.book.topics, jump: (p: LivePoint) => this.jump(p) }) }
+  }
+  @Builder
+  level() {
+    Row({ space: 12 }) {
+      Image($r('app.media.ic_microphone')).width(18).height(18).supportSvg2(true).colorFilter($r('app.color.dim'))
+      Progress({ value: this.session.paused ? 0 : this.session.micLevel * 100, total: 100, type: ProgressType.Linear })
+        .color($r('app.color.accent')).backgroundColor($r('app.color.selected')).layoutWeight(1)
+    }.width('100%').constraintSize({ maxWidth: 280 }).height(24).accessibilityText($r('app.string.mic'))
+  }
+  @Builder
+  timerLabel() {
+    Text(clock(this.session.elapsed)).fontFamily('Geist Mono').fontSize(this.shortWindow ? 22 : 34)
+      .fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).maxFontScale(1.35)
+  }
+  @Builder
+  handheld() {
+    Column({ space: this.shortWindow ? 4 : 12 }) {
+      Row() {
+        touchIcon($r('app.media.ic_chevronleft'), $r('app.string.back'), this.back)
+        if (!this.shortWindow && (this.wide || !this.map)) { Blank().width(44) }
+        Blank()
+        if (this.shortWindow) {
+          this.timerLabel()
+          Column() { this.level() }.width('36%').margin({ left: 16 })
+        } else {
+          Text(this.session.interrupted ? $r('app.string.audio_lost') : this.session.paused ? $r('app.string.paused') : $r('app.string.recording')).fontSize(18).fontWeight(FontWeight.Medium).maxFontScale(1.4)
+            .fontColor($r('app.color.ink')).maxLines(1)
+        }
+        Blank()
+        if (this.wide || !this.map) {
+          touchIcon($r('app.media.ic_search'), $r('app.string.find_text'), () => { this.showSearch() })
+          touchIcon($r('app.media.ic_filter'), $r('app.string.speaker_timeline'), () => { this.timeline = !this.timeline; this.speaker = -2 })
+        } else {
+          touchIcon($r('app.media.ic_documenttext'), this.book.ai ? $r('app.string.live_extract') : $r('app.string.ai_action'), () => this.toggle())
+        }
+      }.width('100%')
+      if (!this.shortWindow) { this.timerLabel(); this.level() }
+      if (this.session.live && !this.session.preview) { caption(this.session.previewHint()) }
+      if (this.session.message) {
+        Row() {
+          Row() { signal(this.session.message, 'error') }.layoutWeight(1)
+          if (this.session.preview && !this.session.paused) { action($r('app.string.retry'), () => this.session.retry()) }
+        }.width('100%')
+      }
+      if (this.wide) {
+        Row({ space: 32 }) {
+          Column() { this.transcript() }.layoutWeight(1).height('100%')
+          Column({ space: 16 }) {
+            Row({ space: 8 }) {
+              Column() { segments(this.summaries, () => this.points ? 1 : 0, i => { this.points = i === 1 }) }.layoutWeight(1)
+              touchIcon($r('app.media.ic_documenttext'), this.book.ai ? $r('app.string.live_extract') : $r('app.string.ai_action'), () => this.toggle())
+            }.width('100%')
+            this.summaryPane()
+          }.layoutWeight(1).height('100%')
+        }.layoutWeight(1).width('100%')
+      } else {
+        segments(this.pages, () => !this.map ? 0 : this.points ? 2 : 1, i => {
+          this.map = i !== 0; this.points = i === 2
+          if (!i) { this.latest() }
+        })
+        if (this.map) { this.summaryPane() }
+        else { Column() { this.transcript() }.layoutWeight(1).width('100%') }
+      }
+      Row({ space: 16 }) {
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 8 }) {
+            Image(this.session.paused ? $r('app.media.ic_play_solid') : $r('app.media.ic_pause_solid')).width(18).height(18)
+              .supportSvg2(true).colorFilter($r('app.color.accent'))
+            Text(this.session.paused ? $r('app.string.resume') : $r('app.string.pause')).fontSize(16).fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.accent')).maxLines(1).maxFontScale(1.4)
+          }
+        }.height(48).layoutWeight(1).padding(4).backgroundColor($r('app.color.fill')).onClick(() => this.session.pause())
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 8 }) {
+            Row().width(16).height(16).borderRadius(4).backgroundColor(Color.White)
+            Text($r('app.string.finish')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(Color.White).maxLines(1).maxFontScale(1.4)
+          }
+        }.height(48).layoutWeight(1).padding(4).backgroundColor('#0071E3').onClick(() => this.session.finish())
+      }.width('100%').constraintSize({ maxWidth: 656 }).enabled(!this.session.busy)
+    }.width('100%').height('100%').padding({ left: 16, right: 16, top: 8, bottom: 12 })
+      .onAreaChange((_, area) => {
+        this.wide = splitMobilePage(area)
+        this.shortWindow = Number(area.height) < 540
+      })
+  }
   build() {
+    if (this.mobile) { this.handheld() } else { this.desktop() }
+  }
+  @Builder
+  desktop() {
     Column({ space: 8 }) {
       if (!this.wide) {
         Row({ space: 8 }) {

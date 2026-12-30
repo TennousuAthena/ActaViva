@@ -770,6 +770,11 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .using-more { margin-top: 16px; }
 .lang-field { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 .lang-field > .input { width: 100%; }
+.tiny-packs { display: grid; min-width: 0; gap: 8px; }
+.tiny-packs .row { flex-wrap: wrap; min-width: 0; }
+.tiny-packs select { min-width: 128px; width: 128px; }
+.tiny-packs .bar { width: 52px; }
+.tiny-packs .dim { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The AI services, one row each, with a menu of its own. */
 .llms { display: flex; flex-direction: column; gap: 8px; }
 .llm { display: flex; align-items: center; padding-right: 12px; border-radius: 16px; background: var(--fill); transition: background .12s; }
@@ -808,6 +813,7 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
 .svc-top .back { margin-bottom: 12px; }
 .svc-top h3 { display: flex; align-items: center; gap: 8px; }
 .svc-form { grid-template-columns: 88px minmax(0, 1fr); }
+:lang(en) .svc-form:has(.tiny-packs) { grid-template-columns: 120px minmax(0, 1fr); }
 .svc-more { margin-left: -12px; }
 .svc-off { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 0; }
 .svc-off .btn { margin-top: 12px; }
@@ -840,6 +846,9 @@ button.badge:hover { box-shadow: inset 0 0 0 1px var(--k-fg); }
   .svc-top .back { margin-bottom: 4px; }
   .svc-top h3 { margin-bottom: 12px; }
   .svc-form { row-gap: 8px; }
+  .svc-form:has(.tiny-packs) .mdl-main { padding: 4px 0; }
+  .svc-form:has(.tiny-packs) ~ .privacy-toggle { margin-top: 4px; }
+  .svc-form:has(.tiny-packs) ~ .acts { padding-top: 4px; }
   .svc-form .mdls { max-height: clamp(120px, calc(100vh - 352px), 240px); }
   .svc-top ~ .privacy { margin-top: 12px; padding: 12px; }
   .svc-top ~ .acts { position: sticky; bottom: -20px; margin: 0 0 -20px; padding: 12px 0 20px; background: var(--bg); }

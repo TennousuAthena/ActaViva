@@ -13,6 +13,7 @@ export class Conversation {
 
 @Component
 export struct Questions {
+  mobile: boolean = false
   @ObjectLink chat: Conversation
   store: Store = new Store()
   @Prop model: Model
@@ -80,7 +81,7 @@ export struct Questions {
                   if (typeof ref.t === 'number') { Text(clock(ref.t)).fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.accent')) }
                   Text([ref.title || '', ref.text || ''].filter(s => !!s).join(' · ')).fontSize(14).fontColor($r('app.color.dim'))
                     .lineHeight(20).layoutWeight(1)
-                }.width('100%').onClick(() => this.open(ref.rec_id || this.recording, ref.t ?? -1))
+                }.width('100%').constraintSize({ minHeight: this.mobile ? 44 : 0 }).onClick(() => this.open(ref.rec_id || this.recording, ref.t ?? -1))
               })
             }, (turn: Turn, i: number) => i + ':' + turn.text)
           }.width('100%').alignItems(HorizontalAlign.Start)
@@ -90,7 +91,7 @@ export struct Questions {
         destination(this.model.privacy)
         Row({ space: 12 }) {
           TextInput({ text: this.chat.draft, placeholder: this.recording ? $r('app.string.question') : $r('app.string.library_question') })
-            .layoutWeight(1).height(40).fontSize(14).borderRadius(12).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
+            .layoutWeight(1).height(this.mobile ? 48 : 40).fontSize(this.mobile ? 16 : 14).borderRadius(12).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
             .onChange(s => { this.chat.draft = s }).onSubmit(() => this.confirm())
           if (this.chat.busy) { LoadingProgress().width(28).height(28).color($r('app.color.accent')) }
           else { action($r('app.string.send'), () => this.confirm(), true, () => !!this.chat.draft.trim()) }

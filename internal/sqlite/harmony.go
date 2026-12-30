@@ -1,7 +1,7 @@
-//go:build harmony
+//go:build harmony || mobile
 
-// The MyGo database plugin has no HarmonyOS build. Link SQLite with FTS5
-// into the signed library process, using the same parameter and row conventions.
+// The MyGo database plugin needs a MyGo app. The native phone and HarmonyOS
+// clients have none: link SQLite with FTS5 into the library, using the same parameter and row conventions.
 package sqlite
 
 import (

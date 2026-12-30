@@ -1,0 +1,9 @@
+package cgo
+
+import _ "unsafe"
+
+//go:cgo_import_static x_cgo_tlsdesc_g
+//go:linkname x_cgo_tlsdesc_g x_cgo_tlsdesc_g
+//go:linkname _cgo_tlsdesc_g _cgo_tlsdesc_g
+var x_cgo_tlsdesc_g byte
+var _cgo_tlsdesc_g = &x_cgo_tlsdesc_g

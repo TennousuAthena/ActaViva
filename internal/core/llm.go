@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -392,7 +391,7 @@ func chatClaude(ctx context.Context, s LLMSettings, system, user string, o ChatO
 	if s.ClaudeModel != "" {
 		argv = append(argv, "--model", s.ClaudeModel)
 	}
-	cmd := exec.CommandContext(cctx, "claude", argv...)
+	cmd := program(cctx, "claude", argv...)
 	cmd.Stdin = strings.NewReader(user)
 	env := []string{}
 	for _, kv := range os.Environ() {

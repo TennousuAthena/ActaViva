@@ -80,6 +80,39 @@ func TestFinishPCM(t *testing.T) {
 		t.Fatal("recovered twice")
 	}
 }
+
+func TestPCMInterruptionsSurviveRecovery(t *testing.T) {
+	library(t)
+	dir, err := NewLive(LiveMeta{PCM16: true, Microphone: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{
+		"mic.pcm":        {1, 0, 2, 0, 3, 0, 4, 0},
+		interruptionFile: []byte(`[{"frame":1,"interrupted":100,"resumed":123},{"frame":4,"interrupted":130}]`),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := FinishLive(ctx, dir, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(PendingLive("")) != 1 {
+		t.Fatal("lost pending recording")
+	}
+	id, err := FinishLive(t.Context(), dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gaps := RecordingInterruptions(id)
+	if len(gaps) != 2 || gaps[0].Frame != 1 || gaps[0].Resumed == nil || *gaps[0].Resumed != 123 || gaps[1].Interrupted != 130 || gaps[1].Resumed != nil || GetRec(id).Duration != 4.0/16000 {
+		t.Fatalf("bad gaps or duration: %+v", gaps)
+	}
+}
+
 func TestSilentPCM(t *testing.T) {
 	library(t)
 	dir, err := NewLive(LiveMeta{PCM16: true, Microphone: true})

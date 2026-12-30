@@ -24,14 +24,33 @@ type SpeechEngine interface {
 // SpeechTranscript is what the built-in transcription heard.
 type SpeechTranscript struct {
 	Segments []Segment
+	Gaps     []ASRGap
 	Model    string
 	Seconds  float64
 }
 
 // Speech is the engine, set by package main once it starts. It stays nil
 // where there is none (off macOS 15 on Apple silicon): diarizing is then
-// skipped, and voiceprints and the built-in transcription say so.
+// skipped. Saved-file recognition may still be available through NewTiny.
 var Speech SpeechEngine
+
+// OfflineSpeech describes a host where each model can be installed or
+// removed independently. A check must not request permission or download.
+type OfflineSpeech interface {
+	Available(ctx context.Context, feature, locale string) bool
+}
+
+func CanEmbed(ctx context.Context) bool {
+	if host, ok := Speech.(OfflineSpeech); ok {
+		return host.Available(ctx, "voice", "")
+	}
+	return Speech != nil
+}
+
+func HasOfflineASR(ctx context.Context, lang string) bool {
+	host, ok := Speech.(OfflineSpeech)
+	return ok && host.Available(ctx, "transcribe", SystemLocale(lang))
+}
 
 var errNoSpeech = i18n.Error("此电脑不支持语音引擎")
 
@@ -69,5 +88,5 @@ func localTranscript(wav, lang, engine string, t SpeechTranscript) Transcript {
 		speech += s.End - s.Start
 	}
 	return Transcript{SourceFile: wav, Engine: engine, Model: t.Model, Language: lang,
-		Duration: t.Seconds, Speech: speech, Chunks: len(t.Segments), Segments: t.Segments}
+		Duration: t.Seconds, Speech: speech, Chunks: len(t.Segments), Segments: t.Segments, Gaps: t.Gaps}
 }

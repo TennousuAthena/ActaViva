@@ -211,8 +211,16 @@ func (l Library) SaveASR(in ASRInput) (PublicSettings, error) {
 	if in.Consent != n.Scope {
 		return PublicSettings{}, i18n.Error("请确认录音的发送范围")
 	}
-	if in.Provider == "builtin" && engine == nil && core.LoadSettings().ASR.Provider != "builtin" {
-		return PublicSettings{}, errNoEngine
+	if in.Provider == "builtin" {
+		model := strings.TrimSpace(in.Model)
+		current := core.LoadSettings().ASR
+		available := engine != nil
+		if model == core.TinyModel {
+			available = core.NewTiny != nil
+		}
+		if !available && (current.Provider != "builtin" || current.Model != model) {
+			return PublicSettings{}, errNoEngine
+		}
 	}
 	saved, err := core.UpdateSettings(func(s *core.Settings) { applyASR(s, in) })
 	if err != nil {
@@ -424,8 +432,10 @@ func (Library) OpenKeyPage(provider string) error {
 
 // SpeechModels are the models of the built-in transcription.
 type SpeechModels struct {
-	// Available is false where the app has no speech engine (off macOS 15
-	// on Apple silicon): the built-in transcription can't be chosen there.
+	// Packs lists shared physical downloads once. Suggested is the pack ID for the selected language or system locale.
+	Packs     []SpeechModel `json:"packs"`
+	Suggested string        `json:"suggested"`
+	// Available only describes recognition. Voice features require the separate Apple engine.
 	Available bool `json:"available"`
 	// Default is the model a recording uses when the settings name none.
 	Default string        `json:"default"`
@@ -525,7 +535,12 @@ func fetch(ctx context.Context, id string, stop *context.CancelFunc) error {
 		d = ModelDownload{ID: id, State: "downloading"}
 	}
 	tell(d)
-	err := engine.Download(ctx, id)
+	var err error
+	if core.IsTinyPack(id) {
+		err = core.DownloadTinyPack(ctx, id, core.LoadSettings().ModelHub, func(f float64) { tell(ModelDownload{ID: id, State: "downloading", Fraction: f}) })
+	} else {
+		err = engine.Download(ctx, id)
+	}
 	fetches.Lock()
 	if stop != nil && fetches.stop[id] == stop {
 		delete(fetches.stop, id)
@@ -569,7 +584,36 @@ func (Library) SaveModelHub(hub string) (PublicSettings, error) {
 
 // SpeechModels lists the built-in transcription's models.
 func (Library) SpeechModels() SpeechModels {
-	out := SpeechModels{Available: engine != nil, Default: speech.DefaultModel, Models: []SpeechModel{}}
+	out := SpeechModels{Available: engine != nil || core.NewTiny != nil, Default: speech.DefaultModel, Models: []SpeechModel{}, Packs: []SpeechModel{}}
+	if core.NewTiny != nil {
+		if engine == nil {
+			out.Default = core.TinyModel
+		}
+		locale := i18n.Lang()
+		if tags := mygo.App.PreferredLanguages(); len(tags) > 0 {
+			locale = tags[0]
+		}
+		lang := core.LoadSettings().Language
+		light := SpeechModel{Name: core.TinyModel, ID: core.TinyModel, Label: tr("轻量")}
+		for _, pack := range core.TinyPacks(lang, locale) {
+			fetches.Lock()
+			d := fetches.state[pack.File]
+			d.ID = pack.File
+			_, d.Stoppable = fetches.stop[pack.File]
+			fetches.Unlock()
+			m := SpeechModel{Name: pack.File, ID: pack.File, Label: pack.Label, Size: pack.Size, Present: pack.Present, Download: d}
+			out.Packs = append(out.Packs, m)
+			if pack.Recommended {
+				out.Suggested = m.ID
+				light.Size = m.Size
+				light.Download = d
+			}
+			if pack.Present && (pack.Recommended || core.NormalizeLanguage(lang) == "") {
+				light.Present = true
+			}
+		}
+		out.Models = append(out.Models, light)
+	}
 	if engine == nil {
 		return out
 	}
@@ -602,46 +646,74 @@ func (Library) SpeechModels() SpeechModels {
 // transcription, by its name, unless it is on this Mac or on its way.
 // SpeechDownload tells how it goes; StopSpeechDownload stops it.
 func (Library) DownloadSpeechModel(name string) error {
-	if engine == nil {
+	id := name
+	if !core.IsTinyPack(name) {
+		if engine == nil {
+			return errNoEngine
+		}
+		m, ok := speechModel(name)
+		if !ok {
+			return i18n.Error("模型不存在")
+		}
+		if m.Present {
+			return nil
+		}
+		id = m.ID
+	} else if core.NewTiny == nil {
 		return errNoEngine
-	}
-	m, ok := speechModel(name)
-	if !ok {
-		return i18n.Error("模型不存在")
-	}
-	if m.Present {
-		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	stop := &cancel
 	fetches.Lock()
-	if _, going := fetches.stop[m.ID]; going {
+	if _, going := fetches.stop[id]; going {
 		fetches.Unlock()
 		cancel()
 		return nil
 	}
-	fetches.stop[m.ID] = stop
+	fetches.stop[id] = stop
 	fetches.Unlock()
 	go func() {
 		defer cancel()
-		_ = fetch(ctx, m.ID, stop)
+		_ = fetch(ctx, id, stop)
 	}()
 	return nil
 }
 
 // StopSpeechDownload stops a download DownloadSpeechModel started.
 func (Library) StopSpeechDownload(name string) {
-	if engine == nil {
-		return
-	}
-	m, ok := speechModel(name)
-	if !ok {
-		return
+	id := name
+	if !core.IsTinyPack(name) {
+		if engine == nil {
+			return
+		}
+		m, ok := speechModel(name)
+		if !ok {
+			return
+		}
+		id = m.ID
 	}
 	fetches.Lock()
-	stop := fetches.stop[m.ID]
+	stop := fetches.stop[id]
 	fetches.Unlock()
 	if stop != nil {
 		(*stop)()
 	}
+}
+
+// DeleteTinyPack removes only the named language pack. A recording that
+// already holds its model in memory may finish without a second download.
+func (Library) DeleteTinyPack(file string) error {
+	if core.NewTiny == nil {
+		return errNoEngine
+	}
+	fetches.Lock()
+	defer fetches.Unlock()
+	if fetches.stop[file] != nil {
+		return i18n.Error("正在下载")
+	}
+	if err := core.DeleteTinyPack(file); err != nil {
+		return err
+	}
+	delete(fetches.state, file)
+	return nil
 }

@@ -146,11 +146,25 @@ export class LocalSpeech {
   }
 }
 
-interface ServiceResult { system: boolean }
+interface ServiceResult { system: boolean; gapNotice?: string }
 
 // Called only after the user approves the selected service. LocalSpeech
 // cannot upload, and cancelling it never retries the external service.
-export async function transcribeWithFallback(store: Store, id: string, offline: () => Promise<void>): Promise<void> {
+export async function transcribeWithFallback(
+  store: Store,
+  id: string,
+  offline: () => Promise<void>,
+  retry: boolean = false,
+  onProgress?: (done: number) => void,
+  onCancel?: (cancel: () => void) => void
+): Promise<void> {
+  if (onProgress || onCancel || retry) {
+    const task = store.run<ServiceResult>('transcribe', { id: id, canFallback: LocalSpeech.supported(), enabled: retry }, onProgress)
+    onCancel?.(task.cancel)
+    const result = await task.promise
+    if (result.system) { await offline() }
+    return
+  }
   const result = await store.call<ServiceResult>('transcribe', { id: id, canFallback: LocalSpeech.supported() })
   if (result.system) { await offline() }
 }

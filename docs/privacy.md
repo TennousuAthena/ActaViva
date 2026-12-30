@@ -8,6 +8,8 @@ On supported devices, ActaViva records the microphone or system audio you select
 
 Your library stays on your device. It includes recordings, transcripts, notes, tasks and speaker information. Voiceprints help identify speakers. Samples or voice features are stored locally. Obtain the speaker’s consent before enrolling their voice. ActaViva does not automatically sync your library across devices.
 
+On iPhone and iPad, the library is excluded from iCloud Backup by default. If you opt in under Settings → General, Apple’s iCloud Backup can include the library, including recordings and transcripts. API keys stay in the device-only Keychain and are excluded from backups.
+
 ## Transcription and AI services
 
 Built-in models and offline system transcription process audio on your device. If you select a remote transcription service, it receives audio, potentially the entire recording. Model download sites and mirrors can see your network address and which models you request.
@@ -24,7 +26,7 @@ On HarmonyOS PC, **Export library** saves an unencrypted file at the location yo
 
 The export also records skipped items, including affected recording titles, dates, relative filenames and the reasons for omission. If a read fails partway through a file, the export may contain a fragment that will be ignored on restore. Protect these files as carefully as the original library.
 
-You can check GitHub for stable releases manually. Automatic checks are off by default. If you enable them during setup or in Settings → About, ActaViva checks when you enable the feature, at startup and daily while running. You can turn it off in About. GitHub sees your network address and may see the platform and architecture when ActaViva requests update metadata. ActaViva compares versions locally and downloads the update only when you request it. These requests contain no recordings, transcripts, notes, voiceprints or credentials. External websites have their own privacy policies.
+The iPhone and iPad apps do not check GitHub for updates. On desktop you can check GitHub for stable releases manually. Automatic checks are off by default. If you enable them during setup or in Settings → About, ActaViva checks when you enable the feature, at startup and daily while running. You can turn it off in About. GitHub sees your network address and may see the platform and architecture when ActaViva requests update metadata. ActaViva compares versions locally and downloads the update only when you request it. These requests contain no recordings, transcripts, notes, voiceprints or credentials. External websites have their own privacy policies.
 
 ## Managing your data
 

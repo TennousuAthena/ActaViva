@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -309,6 +308,9 @@ func (s Settings) route(use string) *Route {
 		}
 	}
 	for _, i := range order {
+		if WaveQueue && !approvedWaveText(s.LLMs[i]) {
+			return &Route{}
+		}
 		if l := s.With(s.LLMs[i]); LLMConfigured(l) {
 			r.list = append(r.list, l)
 		}
@@ -472,6 +474,6 @@ func Chat(ctx context.Context, r *Route, system, user string, o ChatOptions) (st
 }
 
 func hasClaude() bool {
-	_, err := exec.LookPath("claude")
+	_, err := lookPath("claude")
 	return err == nil
 }

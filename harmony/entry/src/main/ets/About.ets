@@ -5,7 +5,7 @@ import { pasteboard } from '@kit.BasicServicesKit'
 import { Store } from './Store'
 import { Updates } from './Updates'
 import { language } from './Theme'
-import { heading, caption, icon, signal } from './Controls'
+import { heading, caption, icon, signal, PageBack } from './Controls'
 
 interface ProjectInfo {
   version: string; commit: string; build: string; development: boolean
@@ -15,6 +15,8 @@ interface ProjectInfo {
 @Component
 export struct About {
   @Consume targets: GuideTargets
+  mobile: boolean = false
+  pageBack: PageBack = new PageBack()
   store: Store = new Store()
   @State project: ProjectInfo = { version: '', commit: '', build: '', development: false, website: '', github: '', releases: '' }
   @ObjectLink updates: Updates
@@ -30,11 +32,15 @@ export struct About {
     try { this.getUIContext().getPromptAction().showToast({ message: message }) } catch (_) {}
   }
   aboutToAppear(): void {
+    this.pageBack.handle = () => {
+      if (!this.title) { return false }
+      this.title = ''; this.paragraphs = []; return true
+    }
     this.gone = false
     this.store.call<ProjectInfo>('project').then((v: ProjectInfo) => { if (!this.gone) { this.project = v } })
       .catch(() => this.toast($r('app.string.failed')))
   }
-  aboutToDisappear(): void { this.gone = true }
+  aboutToDisappear(): void { this.gone = true; this.pageBack.handle = () => false }
   private address(page: string): string {
     if (page === 'website') { return this.project.website }
     if (page === 'github') { return this.project.github }
@@ -125,6 +131,7 @@ export struct About {
               }.onClick(() => this.copy(this.project.build)).accessibilityDescription($r('app.string.copy_version'))
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          if (!this.mobile) {
           Column() {
             Row({ space: 8 }) {
               if (!this.updates.busy && this.canDownload()) {
@@ -142,7 +149,9 @@ export struct About {
               caption(() => this.updates.result!.text)
             }
           }.alignItems(HorizontalAlign.End)
+          }
         }.width('100%')
+        if (!this.mobile) {
         if (this.updates.failed) { signal($r('app.string.update_failed'), 'error') }
         if (this.canDownload()) {
           Text($r('app.string.sign_hap')).fontSize(14).fontColor($r('app.color.dim')).width('100%').textAlign(TextAlign.End)
@@ -155,6 +164,7 @@ export struct About {
             .onChange(v => this.updates.save(v))
         }.width('100%').height(48).padding({ left: 12, right: 12 }).margin({ top: 20 })
           .onAreaChange((_, area: Area) => this.targets.set(8, area))
+        }
         this.site($r('app.media.ic_globe'), $r('app.string.project_site'), 'website')
         this.site($r('app.media.ic_github'), 'GitHub', 'github')
         this.link($r('app.media.ic_history'), $r('app.string.releases'), 'releases')

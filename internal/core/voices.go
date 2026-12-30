@@ -501,6 +501,11 @@ func cleanTurns(id string, speaker int) []turn {
 
 // recordingAudio is a recording's audio in the library, or its original.
 func recordingAudio(rec *Recording) string {
+	if rec.AudioFile == "audio.wav" {
+		if p := filepath.Join(RecDir(rec.ID), "audio.wav"); isFile(p) {
+			return p
+		}
+	}
 	if p := filepath.Join(RecDir(rec.ID), "audio.m4a"); isFile(p) {
 		return p
 	}

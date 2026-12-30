@@ -1,7 +1,9 @@
 import { GuideTargets } from './Guide'
 import { Model, Models, Payload, Reach, Store, LanguageSupport, RecognitionLanguage } from './Store'
 import { LocalSpeech } from './Speech'
-import { action, caption, heading, icon, signal } from './Controls'
+import { LanguagePacks } from './LanguagePacks'
+import { PackDownloads } from './Transfers'
+import { action, caption, heading, icon, signal, PageBack } from './Controls'
 
 interface Choice { id: string; reach?: Reach }
 interface ModelHints { languageSupport?: LanguageSupport; needKey: boolean; manualASR?: boolean }
@@ -9,8 +11,28 @@ interface Notice { reach: Reach; scope: string }
 
 @Component
 export struct ModelSettings {
+  mobile: boolean = false
+  pageBack: PageBack = new PageBack()
+  @Prop @Watch('applySetup') setup: string = ''
+  private applySetup(): void {
+    if (this.setup === 'asr') { this.chooseAudio() }
+    else if (this.setup === 'llm') { this.add() }
+    else if (this.setup === 'packs') { this.openPacks() }
+  }
+  aboutToAppear(): void {
+    this.applySetup()
+    this.pageBack.handle = () => {
+      if (this.saving) { return true }
+      if (this.managingPacks) { this.managingPacks = false }
+      else if (this.draftMode) { this.draftMode = ''; this.draft = { url: '', model: '' }; this.revision++ }
+      else if (this.picking || this.pickingAudio) { this.picking = false; this.pickingAudio = false }
+      else { return false }
+      this.message = ''; return true
+    }
+  }
   @Consume targets: GuideTargets
   store: Store = new Store()
+  @ObjectLink downloads: PackDownloads
   @Prop config: Models
   saved: (config: Models) => void = () => {}
   @State draft: Model = { url: '', model: '' }
@@ -24,6 +46,7 @@ export struct ModelSettings {
   @State scope: string = ''
   @State expanded: boolean = false
   @State pickingAudio: boolean = false
+  @State managingPacks: boolean = false
   @State tone: string = 'error'
   @State compact: boolean = false
   @State message: ResourceStr = ''
@@ -245,7 +268,7 @@ export struct ModelSettings {
     } finally { this.saving = false }
     if (revision === this.revision) { this.change(this.draftMode + 'Save', data) }
   }
-  aboutToDisappear(): void { this.lookup++; this.revision++; this.hintVersion++; clearTimeout(this.hintTimer) }
+  aboutToDisappear(): void { this.pageBack.handle = () => false; this.lookup++; this.revision++; this.hintVersion++; clearTimeout(this.hintTimer) }
   private send(suffix: string): void {
     if (this.saving || this.hint) { return }
     if (suffix === 'Save' ? !this.canSave() : !this.valid()) { return }
@@ -399,21 +422,25 @@ export struct ModelSettings {
   }
   @Builder
   status(m: Model, asr: boolean, index: number) {
-    if (asr && !m.url && !LocalSpeech.allows(this.config.language)) { signal($r('app.string.language_unsupported'), 'info') }
+    if (asr && this.config.tinySelected) {
+      if (this.config.languageSupport?.note) { signal(this.config.languageSupport.note, 'info') }
+      else if (this.config.tinyReady) { signal($r('app.string.process_audio'), 'good') }
+      else { signal(this.config.tinyHasPacks ? $r('app.string.tiny_pack_missing') : $r('app.string.tiny_need_pack'), 'info') }
+    } else if (asr && !m.url && !LocalSpeech.allows(this.config.language)) { signal($r('app.string.language_unsupported'), 'info') }
     else if (m.reach && (m.url || LocalSpeech.supported())) { this.destinationLabel(m.reach, asr, index >= 0 && !!m.url && !m.consent) }
   }
   @Builder
   serviceRow(m: Model, asr: boolean, index: number) {
     Row({ space: 12 }) {
-      Image(asr && !m.url ? $r('app.media.ic_laptop') : this.mark(m.provider || '', m.reach)).width(18).height(18)
+      Image(asr && (!m.url || this.config.tinySelected) ? $r('app.media.ic_laptop') : this.mark(m.provider || '', m.reach)).width(18).height(18)
       Column({ space: 4 }) {
         Row({ space: 8 }) {
-          Text(asr ? m.title || m.model || (m.url ? m.reach?.host || m.url : LocalSpeech.supported() ? $r('app.string.system_speech') : $r('app.string.model_unset')) : m.title || m.url).flexShrink(1)
+          Text(asr ? (this.config.tinySelected ? $r('app.string.tiny_asr') : m.title || m.model || (m.url ? m.reach?.host || m.url : LocalSpeech.supported() ? $r('app.string.system_speech') : $r('app.string.model_unset'))) : m.title || m.url).flexShrink(1)
             .fontSize(16).fontColor($r('app.color.ink')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           if (!asr && index === 0 && (this.config.services || []).length > 1) { caption($r('app.string.default_model')) }
         }
-        if (index >= 0 && ((m.url && (!asr || m.title)) || (asr && !m.url && LocalSpeech.supported()))) {
-          Text(asr && !m.url ? $r('app.string.mandarin') : m.model).fontSize(14).fontColor($r('app.color.dim'))
+        if (index >= 0 && ((m.url && (!asr || m.title)) || (asr && this.config.tinySelected) || (asr && !m.url && LocalSpeech.supported()))) {
+          Text(asr && this.config.tinySelected ? (this.config.tinyReady ? $r('app.string.tiny_asr_desc') : this.config.tinyHasPacks ? $r('app.string.tiny_pack_missing') : $r('app.string.tiny_need_pack')) : asr && !m.url ? $r('app.string.mandarin') : m.model).fontSize(14).fontColor($r('app.color.dim'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         if (this.compact) { this.status(m, asr, index) }
@@ -428,12 +455,34 @@ export struct ModelSettings {
       .borderRadius(16).backgroundColor($r('app.color.fill'))
   }
   private openService(m: Model, asr: boolean): void {
-    if (asr && !m.url) { this.chooseAudio(); return }
+    if (asr && (!m.url || this.config.tinySelected)) { this.chooseAudio(); return }
     this.edit(m, asr ? 'asr' : 'llm')
   }
   private chooseAudio(): void {
     this.edit({ url: '', model: '' }, '')
+    this.managingPacks = false
     this.pickingAudio = true
+  }
+  private openPacks(): void {
+    this.edit({ url: '', model: '' }, '')
+    this.pickingAudio = false
+    this.picking = false
+    this.managingPacks = true
+  }
+  private async selectTiny(): Promise<void> {
+    if (this.saving) { return }
+    this.saving = true
+    this.message = ''
+    try {
+      const next = await this.store.call<Models>('tinySelect', { disableSystem: !!this.config.disableSystem })
+      this.config = next
+      this.saved(next)
+      this.pickingAudio = false
+      if (!next.tinyReady) { this.managingPacks = true }
+    } catch (e) {
+      this.tone = 'error'
+      this.message = (e as Error).message || $r('app.string.failed')
+    } finally { this.saving = false }
   }
   @Builder
   audioPicker() {
@@ -443,9 +492,34 @@ export struct ModelSettings {
         Blank()
         action($r('app.string.cancel'), () => { this.pickingAudio = false })
       }.width('100%')
+      if (this.config.tinyAvailable) {
+        Row({ space: 12 }) {
+          Image($r('app.media.ic_laptop')).width(18).height(18)
+          Column({ space: 2 }) {
+            Text($r('app.string.tiny_asr')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+            caption($r('app.string.tiny_asr_desc'))
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          if (this.config.tinySelected) { Image($r('app.media.ic_checkcircle')).width(18).height(18) }
+        }.width('100%').constraintSize({ minHeight: 60 }).padding({ left: 16, right: 16, top: 8, bottom: 8 }).borderRadius(12)
+          .backgroundColor($r('app.color.fill')).onClick(() => this.selectTiny())
+      }
       if (LocalSpeech.supported() || this.config.asr.url) {
-        action(LocalSpeech.supported() ? $r('app.string.system_speech') : $r('app.string.clear'), () => this.edit({ url: '', model: '', clear: true }, 'asr'))
-        if (LocalSpeech.supported()) { caption(LocalSpeech.allows(this.config.language) ? $r('app.string.mandarin_only') : $r('app.string.mandarin_unsupported')) }
+        Row({ space: 12 }) {
+          Image($r('app.media.ic_laptop')).width(18).height(18)
+          Column({ space: 2 }) {
+            Text(LocalSpeech.supported() ? $r('app.string.system_speech') : $r('app.string.clear')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+            if (LocalSpeech.supported()) {
+              caption(LocalSpeech.allows(this.config.language) ? $r('app.string.mandarin') : $r('app.string.language_unsupported'))
+            }
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          if (LocalSpeech.supported() && !this.config.tinySelected && !this.config.asr.url) {
+            Image($r('app.media.ic_checkcircle')).width(18).height(18)
+          }
+        }.width('100%').constraintSize({ minHeight: 60 }).padding({ left: 16, right: 16, top: 8, bottom: 8 }).borderRadius(12)
+          .backgroundColor($r('app.color.fill')).onClick(() => {
+            this.pickingAudio = false
+            this.change('asrSave', { asr: { url: '', model: '', clear: true }, disableSystem: false })
+          })
       }
       signal($r('app.string.model_upload'), 'info')
       GridRow({ columns: { xs: 1, sm: 2, md: 2, lg: 2 }, gutter: 8 }) {
@@ -545,19 +619,28 @@ export struct ModelSettings {
           if (lang && lang.id !== this.config.language) { this.change('recordingLanguage', { value: lang.id }) }
         })
     }.width('100%')
-    if (this.config.asr.url && this.config.languageSupport?.note) { signal(this.config.languageSupport.note, 'info') }
-    if (!LocalSpeech.allows(this.config.language)) {
-      signal(this.config.asr.url ? $r('app.string.no_mandarin_preview') : $r('app.string.mandarin_unsupported'), 'info')
-    } else if (this.config.language !== 'Chinese') { caption($r('app.string.mandarin_only')) }
-    else if (LocalSpeech.supported() && this.config.asr.url) { caption($r('app.string.model_hint')) }
+    if (this.config.tinySelected) {
+      if (this.config.languageSupport?.note) { signal(this.config.languageSupport.note, 'info') }
+      else if (!this.config.tinyReady) { signal(this.config.tinyHasPacks ? $r('app.string.tiny_pack_missing') : $r('app.string.tiny_need_pack'), 'info') }
+    } else {
+      if (this.config.asr.url && this.config.languageSupport?.note) { signal(this.config.languageSupport.note, 'info') }
+      if (!LocalSpeech.allows(this.config.language)) {
+        signal(this.config.asr.url ? $r('app.string.no_mandarin_preview') : $r('app.string.mandarin_unsupported'), 'info')
+      } else if (this.config.language !== 'Chinese') { caption($r('app.string.mandarin_only')) }
+      else if (LocalSpeech.supported() && this.config.asr.url) { caption($r('app.string.model_hint')) }
+    }
   }
   build() {
     Column({ space: 16 }) {
-      if (this.draftMode) { this.editor() }
+      if (this.managingPacks) {
+        LanguagePacks({ store: this.store, downloads: this.downloads, config: this.config, mobile: this.mobile,
+          back: () => { this.managingPacks = false },
+          changed: (next: Models) => { this.config = next; this.saved(next) } })
+      } else if (this.draftMode) { this.editor() }
       else if (this.pickingAudio) { this.audioPicker() }
       else if (this.picking) { this.picker() }
       else {
-        if (this.config.privacy?.text && (this.config.privacy.local || (this.config.backup && (this.config.services || []).length > 1)) && (this.config.asr.url || LocalSpeech.supported())) {
+        if (this.config.privacy?.text && (this.config.privacy.local || (this.config.backup && (this.config.services || []).length > 1)) && (this.config.asr.url || this.config.tinySelected || LocalSpeech.supported())) {
           Row() {
             signal(this.config.privacy.text, this.config.privacy.local ? 'good' : 'info')
           }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(16)
@@ -569,6 +652,28 @@ export struct ModelSettings {
             heading($r('app.string.asr_service'))
           }
           this.serviceRow(this.config.asr, true, 0)
+          if (this.config.tinySelected) {
+            Row({ space: 12 }) {
+              Image($r('app.media.ic_documentdownload')).width(18).height(18)
+              Text($r('app.string.language_packs')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).layoutWeight(1)
+              if (this.downloads.activeFile && !this.downloads.deleting) {
+                caption(String(Math.round(this.downloads.progress * 100)) + '%')
+              } else if (!this.config.tinyReady) {
+                caption(this.config.tinyHasPacks ? $r('app.string.tiny_pack_missing') : $r('app.string.download_packs'))
+              }
+              Image($r('app.media.ic_chevronright')).width(18).height(18).margin({ right: 8 })
+            }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 12, top: 8, bottom: 8 }).borderRadius(12)
+              .backgroundColor($r('app.color.fill')).onClick(() => { this.managingPacks = true })
+            if (LocalSpeech.supported() && LocalSpeech.allows(this.config.language)) {
+              Row({ space: 12 }) {
+                Toggle({ type: ToggleType.Switch, isOn: !this.config.disableSystem }).selectedColor($r('app.color.accent'))
+                  .onChange(v => {
+                    if (v === !!this.config.disableSystem) { this.change('tinySelect', { disableSystem: !v }) }
+                  })
+                Text($r('app.string.system_fallback')).layoutWeight(1).fontSize(14).fontColor($r('app.color.ink'))
+              }.width('100%')
+            }
+          }
           this.recognition()
         }.width('100%').alignItems(HorizontalAlign.Start)
           .onAreaChange((_, area: Area) => this.targets.set(6, area))

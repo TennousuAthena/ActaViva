@@ -1,5 +1,6 @@
 // Test-only entry point. No microphone, real library, service keys or audible playback.
 import { image } from '@kit.ImageKit'
+import { http } from '@kit.NetworkKit'
 import { common } from '@kit.AbilityKit'
 import { unifiedDataChannel, uniformDataStruct, uniformTypeDescriptor } from '@kit.ArkData'
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit'
@@ -10,13 +11,15 @@ import { SilenceWatch } from '../Recorder'
 import { Mixer, Notebook } from '../Notebook'
 import { Track, Player } from '../Audio'
 import { LocalSpeech, transcribeWithFallback } from '../Speech'
+import { PackDownloads, Transcriptions } from '../Transfers'
 import { decodeAudio, droppedFiles, importDocuments } from '../Documents'
-import { Store, Shelf, Detail, Models, Answer, Hit, Reach, FolderGone, Payload } from '../Store'
+import { Store, Shelf, Detail, Models, Answer, Hit, Reach, FolderGone, Payload, TinyPack, Line } from '../Store'
 
 interface Guide { show: boolean; sample: string }
 interface Fixes { corrections: number[]; recordings: number; lines: number }
 interface Archive { status: string }
 interface ListedModel { id: string; reach?: Reach }
+interface PacksReady { ready: boolean }
 
 
 @Entry
@@ -27,6 +30,7 @@ struct Index {
   private store: Store = new Store()
   @State private narrow?: Models = undefined
   @State private updates: Updates = new Updates(this.store)
+  @State private narrowDownloads: PackDownloads = new PackDownloads(this.store)
   private async checkSections(config: Models): Promise<void> {
     this.narrow = config
     try {
@@ -48,6 +52,183 @@ struct Index {
   }
   private check(value: boolean, label: string): void {
     if (!value) { throw new Error(label) }
+  }
+  private async setPacksMode(mode: string): Promise<boolean> {
+    const client = http.createHttp()
+    try {
+      const check = await client.request('http://127.0.0.1:31682/test/packs-ready', { method: http.RequestMethod.GET, connectTimeout: 2000, readTimeout: 2000 })
+      if (check.responseCode !== 200 || !(JSON.parse(String(check.result)) as PacksReady).ready) { return false }
+      const set = await client.request('http://127.0.0.1:31682/test/packs-mode', {
+        method: http.RequestMethod.POST,
+        header: { 'Content-Type': 'application/json' },
+        extraData: JSON.stringify({ mode: mode }),
+        connectTimeout: 2000,
+        readTimeout: 2000
+      })
+      return set.responseCode === 200
+    } catch (_) { return false }
+    finally { client.destroy() }
+  }
+  private async verifyTinyASR(ctx: common.Context, db: Store, samples: Uint8Array): Promise<void> {
+    // 1. Fresh library default & legacy library unchanged.
+    const initial = await db.call<Models>('config')
+    this.check(!!initial.tinyAvailable && !!initial.tinySelected && !initial.tinyReady && !initial.tinyHasPacks &&
+      !initial.disableSystem && initial.asr.model === 'TinyASR', 'fresh tiny default')
+    const legacyStore = new Store()
+    legacyStore.home = ctx.filesDir + '/ActaViva-test-legacy'
+    if (fs.accessSync(legacyStore.home)) { fs.rmdirSync(legacyStore.home) }
+    fs.mkdirSync(legacyStore.home)
+    try {
+      const f = fs.openSync(legacyStore.home + '/settings.json', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
+      try { fs.writeSync(f.fd, '{"asr":{"provider":"builtin"}}') } finally { fs.closeSync(f) }
+      const legacy = await legacyStore.call<Models>('config')
+      this.check(!legacy.tinySelected && !legacy.asr.url && !legacy.asr.model, 'legacy builtin unchanged')
+    } finally { fs.rmdirSync(legacyStore.home) }
+    // Separate storage between System Mandarin and TinyASR + hub + language catalog.
+    const sysCfg = await db.call<Models>('asrSave', { asr: { url: '', model: '', clear: true }, disableSystem: false })
+    this.check(!sysCfg.tinySelected && !sysCfg.asr.url && !sysCfg.asr.model, 'separate system builtin')
+    const tinyOff = await db.call<Models>('tinySelect', { disableSystem: true })
+    this.check(!!tinyOff.tinySelected && !!tinyOff.disableSystem, 'tiny disableSystem=true')
+    const hubCfg = await db.call<Models>('modelHub', { value: 'mirror' })
+    this.check(hubCfg.hub === 'mirror', 'modelHub mirror')
+    await db.call<Models>('modelHub', { value: '' })
+    const fil = await db.call<Models>('recordingLanguage', { value: 'Filipino' })
+    this.check(!fil.languageSupport?.supported && !!fil.languageSupport?.note, 'Filipino unsupported')
+    await db.call<Models>('recordingLanguage', { value: 'auto' })
+    const packs = await db.call<TinyPack[]>('tinyPacks')
+    this.check(packs.length === 20 && packs.some(p => p.File === 'zh.tzf.gz' && !p.Present), 'tiny pack catalog')
+    // No packs: disabled fallback fails, Japanese never falls back, auto falls back to System Mandarin.
+    const dir = await db.call<string>('start', { mic: true })
+    const track = new Track(dir, false, () => {}, () => { throw new Error('write') })
+    track.append(samples.slice().buffer as ArrayBuffer)
+    await track.close()
+    const recId = await db.call<string>('finish', { value: dir })
+    let errMsg = ''
+    let fallbackCalls = 0
+    try { await transcribeWithFallback(db, recId, async () => { fallbackCalls++ }) } catch (e) { errMsg = (e as Error).message }
+    this.check(!!errMsg && fallbackCalls === 0, 'no packs fallback disabled')
+    await db.call<Models>('tinySelect', { disableSystem: false })
+    await db.call<Models>('recordingLanguage', { value: 'Japanese' })
+    errMsg = ''
+    try { await transcribeWithFallback(db, recId, async () => { fallbackCalls++ }) } catch (e) { errMsg = (e as Error).message }
+    this.check(!!errMsg && fallbackCalls === 0, 'no Mandarin fallback for Japanese')
+    await db.call<Models>('recordingLanguage', { value: 'auto' })
+    await transcribeWithFallback(db, recId, async () => { fallbackCalls++ })
+    this.check(fallbackCalls === 1, 'no packs system fallback')
+    this.report('PASS TinyASR defaults, legacy preservation and no-pack fallback')
+
+    if (!(await this.setPacksMode('offline'))) {
+      await db.call<boolean>('delete', { id: recId })
+      return
+    }
+    // 2. Offline, checksum failure, cancel download, real download + progress.
+    let failed = ''
+    try { await db.run<boolean>('tinyDownload', { value: 'zh.tzf.gz' }).promise } catch (e) { failed = (e as Error).message }
+    this.check(!!failed, 'offline download rejected')
+    await this.setPacksMode('corrupt')
+    failed = ''
+    try { await db.run<boolean>('tinyDownload', { value: 'zh.tzf.gz' }).promise } catch (e) { failed = (e as Error).message }
+    this.check(failed.includes('校验') || failed.toLowerCase().includes('verification'), 'checksum mismatch error: ' + failed)
+    await this.setPacksMode('slow')
+    const downloads = new PackDownloads(db)
+    let configChanged = 0
+    downloads.onChanged = () => { configChanged++ }
+    const cancelRun = downloads.download('zh.tzf.gz')
+    const blockedSecond = await downloads.download('ja.tzf.gz')
+    this.check(!blockedSecond && downloads.activeFile === 'zh.tzf.gz', 'single active pack download')
+    setTimeout(() => downloads.cancel(), 450)
+    const cancelOK = await cancelRun
+    const afterCancel = await db.call<TinyPack[]>('tinyPacks')
+    this.check(!cancelOK && !downloads.activeFile && !afterCancel.find(p => p.File === 'zh.tzf.gz')?.Present, 'cancel download')
+    await this.setPacksMode('normal')
+    let maxProg = 0
+    const dlPromise = downloads.download('zh.tzf.gz')
+    while (downloads.activeFile === 'zh.tzf.gz') {
+      maxProg = Math.max(maxProg, downloads.progress)
+      await new Promise<void>(ok => setTimeout(ok, 40))
+    }
+    const dlOK = await dlPromise
+    const readyCfg = await db.call<Models>('config')
+    this.check(dlOK && configChanged === 1 && !!readyCfg.tinyReady && !!readyCfg.tinyHasPacks, 'app-level download zh pack progress=' + maxProg)
+    this.report('PASS TinyASR pack offline, checksum, cancel and background download')
+
+    // 3. App-level transcription: dedup, write once, unconfirmed retranscribe blocked, delete stops transcription.
+    const tx = new Transcriptions(db)
+    let finishCount = 0
+    tx.onFinished = () => { finishCount++ }
+    const firstTx = tx.startService(recId, 'auto', false)
+    const dupTx = tx.startService(recId, 'auto', false)
+    this.check(firstTx === dupTx && tx.isActive(recId), 'dedup concurrent transcription')
+    await firstTx
+    const recDetail = await db.call<Detail>('detail', { id: recId })
+    this.check(finishCount === 1 && !tx.isActive(recId) && recDetail.lines.some(l => l.text.includes('图书馆')), 'tiny full transcribe once')
+    // Unconfirmed retranscribe (enabled=false) must NOT replace existing transcript.
+    let unconfirmedBlocked = false
+    try { await db.call<Object>('transcribe', { id: recId, enabled: false }) } catch (_) { unconfirmedBlocked = true }
+    this.check(unconfirmedBlocked, 'unconfirmed retranscribe blocked')
+    // Delete stops an in-flight transcription cleanly.
+    const delDir = await db.call<string>('start', { mic: true })
+    const delTrack = new Track(delDir, false, () => {}, () => { throw new Error('write') })
+    delTrack.append(samples.slice().buffer as ArrayBuffer)
+    await delTrack.close()
+    const delId = await db.call<string>('finish', { value: delDir })
+    const beforeDelFinish = finishCount
+    tx.startService(delId, 'auto', false)
+    await tx.stop(delId)
+    await db.call<boolean>('delete', { id: delId })
+    this.check(!tx.isActive(delId) && finishCount === beforeDelFinish, 'delete stops transcription')
+    tx.close()
+    downloads.close()
+    const liveDir = await db.call<string>('start', { mic: true })
+    const liveTrack = new Track(liveDir, false, () => {}, () => { throw new Error('write') })
+    liveTrack.append(samples.slice().buffer as ArrayBuffer)
+    liveTrack.append(new ArrayBuffer(32000))
+    const heard: Line[] = []
+    let previewErr = ''
+    const stopPrev = db.streamPreview(liveDir, true, false, (turns: Line[]) => { turns.forEach(t => heard.push(t)) }, (e: string) => { previewErr = e })
+    for (let i = 0; i < 120 && !heard.length && !previewErr; i++) { await new Promise<void>(ok => setTimeout(ok, 100)) }
+    stopPrev()
+    await liveTrack.close()
+    fs.rmdirSync(liveDir)
+    this.check(heard.some(l => l.text.includes('图书馆')) && !previewErr, 'tiny live preview: ' + previewErr)
+    const lagDir = await db.call<string>('start', { mic: true })
+    const lagFile = fs.openSync(lagDir + '/mic.pcm', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
+    try { fs.writeSync(lagFile.fd, new ArrayBuffer(32000 * 16)) } finally { fs.closeSync(lagFile) }
+    let lagErr = ''
+    const stopLag = db.streamPreview(lagDir, true, false, () => {}, (e: string) => { lagErr = e })
+    for (let i = 0; i < 50 && !lagErr; i++) { await new Promise<void>(ok => setTimeout(ok, 100)) }
+    stopLag()
+    fs.rmdirSync(lagDir)
+    this.check(lagErr.includes('暂停') || lagErr.toLowerCase().includes('paused'), 'tiny preview lag stop: ' + lagErr)
+    this.report('PASS TinyASR full transcribe, live preview and lag stop')
+
+    // 4. Partial missing pack preservation & retry after installing ja pack (if mixed fixture provided).
+    try {
+      const mix = await ctx.resourceManager.getRawFileContent('test_mix.pcm')
+      const mixDir = await db.call<string>('start', { mic: true })
+      const mixTrack = new Track(mixDir, false, () => {}, () => { throw new Error('write') })
+      mixTrack.append(mix.slice().buffer as ArrayBuffer)
+      await mixTrack.close()
+      const mixId = await db.call<string>('finish', { value: mixDir })
+      await transcribeWithFallback(db, mixId, async () => { throw new Error('unexpected fallback') })
+      const partial = await db.call<Detail>('detail', { id: mixId })
+      this.check(partial.lines.length > 0 && !!partial.gapNotice, 'partial missing pack gapNotice')
+      await db.run<boolean>('tinyDownload', { value: 'ja.tzf.gz' }).promise
+      await transcribeWithFallback(db, mixId, async () => { throw new Error('unexpected fallback') }, true)
+      const complete = await db.call<Detail>('detail', { id: mixId })
+      this.check(complete.lines.length > partial.lines.length && !complete.gapNotice, 'retry after installing ja pack')
+      await db.call<boolean>('delete', { id: mixId })
+      await db.call<boolean>('tinyDelete', { value: 'ja.tzf.gz' })
+      this.report('PASS TinyASR partial missing pack and retry')
+    } catch (e) {
+      const msg = (e as Error).message || ''
+      if (msg.includes('partial') || msg.includes('retry') || msg.includes('unexpected')) { throw e as Error }
+    }
+    await db.call<boolean>('delete', { id: recId })
+    await db.call<boolean>('tinyDelete', { value: 'zh.tzf.gz' })
+    const cleaned = await db.call<Models>('config')
+    this.check(!cleaned.tinyReady && !cleaned.tinyHasPacks, 'delete zh pack')
+    this.report('PASS TinyASR pack delete')
   }
   aboutToAppear(): void {
     this.test().then(() => this.snapshot()).catch((e: Error) => this.report('FAIL ' + this.state + ' ' + e.message.substring(0, 150)))
@@ -126,6 +307,7 @@ struct Index {
     this.report('PASS optional text sample and silent WAV')
     this.report('caps offline=' + LocalSpeech.supported() + ' playbackCapture=' + canIUse('SystemCapability.Multimedia.Audio.PlaybackCapture'))
     const samples = await ctx.resourceManager.getRawFileContent('test.pcm')
+    await this.verifyTinyASR(ctx, db, samples)
     const dir = await db.call<string>('start', { mic: true })
     await db.call<boolean>('nameLive', { value: dir, was: 'Library' })
     const mix = new Mixer()
@@ -343,7 +525,7 @@ struct Index {
   build() {
     if (this.narrow) {
       Column() {
-        Settings({ store: this.store, updates: this.updates, config: this.narrow })
+        Settings({ store: this.store, updates: this.updates, downloads: this.narrowDownloads, config: this.narrow })
       }.width(380).height(480)
     } else {
       Column({ space: 10 }) {

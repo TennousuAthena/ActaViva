@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"sort"
@@ -426,8 +425,8 @@ func serviceRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-var serviceClient = &http.Client{CheckRedirect: serviceRedirect}
-var probe = &http.Client{Timeout: 8 * time.Second, CheckRedirect: serviceRedirect}
+var serviceClient = &http.Client{Transport: modelTransport{}, CheckRedirect: serviceRedirect}
+var probe = &http.Client{Transport: modelTransport{}, Timeout: 8 * time.Second, CheckRedirect: serviceRedirect}
 
 func authorize(req *http.Request, p Provider, key string) {
 	if key == "" {
@@ -793,7 +792,7 @@ func detectOne(ctx context.Context, p Provider) Found {
 			f.Up, f.Models.ASR = true, suggested(p.ASRModels)
 		}
 	case "claude-cli":
-		if _, err := exec.LookPath("claude"); err == nil {
+		if _, err := lookPath("claude"); err == nil {
 			f.Up, f.Models.Chat = true, suggested(p.Models)
 		}
 	}

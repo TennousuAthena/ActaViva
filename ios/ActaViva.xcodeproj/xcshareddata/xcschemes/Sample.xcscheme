@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme version="1.7">
+    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+        <BuildActionEntries>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="58FABFA70811950FC1A8C6E0" BuildableName="Sample.app" BlueprintName="Sample" ReferencedContainer="container:ActaViva.xcodeproj"/>
+            </BuildActionEntry>
+        </BuildActionEntries>
+    </BuildAction>
+    <TestAction buildConfiguration="Debug">
+        <Testables><TestableReference skipped="NO" parallelizable="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="AC0C7C727E8FF1BF98955BD3" BuildableName="Screens.xctest" BlueprintName="Screens" ReferencedContainer="container:ActaViva.xcodeproj"/></TestableReference></Testables>
+    </TestAction>
+    <LaunchAction buildConfiguration="Debug"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="58FABFA70811950FC1A8C6E0" BuildableName="Sample.app" BlueprintName="Sample" ReferencedContainer="container:ActaViva.xcodeproj"/></BuildableProductRunnable></LaunchAction>
+</Scheme>

@@ -37,6 +37,14 @@ func primaryTranscript(ctx context.Context, a ASRSettings, wav, lang string, pro
 	case "":
 		return Transcript{}, i18n.Error("请在设置的模型页面选择转写服务")
 	case "builtin":
+		if a.Model == TinyModel {
+			t, err := tinyTranscribe(ctx, wav, lang, progress)
+			if err != nil {
+				return Transcript{}, err
+			}
+			result = localTranscript(wav, NormalizeLanguage(lang), tr("内置 / ")+TinyModel, t)
+			break
+		}
 		if Speech == nil {
 			return Transcript{}, i18n.Error("此电脑不支持内置转写，请在「设置 › 模型」中更换")
 		}
@@ -75,6 +83,25 @@ func recordingTranscript(ctx context.Context, a ASRSettings, wav, lang string, p
 	if err := ctx.Err(); err != nil {
 		return Transcript{}, err
 	}
+	// System speech with no locale listens in the system language. It cannot
+	// detect the spoken language. Prefer a downloaded model in that case,
+	// including when that model reports an error or returns no text.
+	if host, ok := Speech.(OfflineSpeech); ok && a.Provider == "builtin" && a.Model != TinyModel && SystemASR != nil {
+		if normalizeLanguage(lang) == "" && host.Available(ctx, "recognition", "") {
+			return primaryTranscript(ctx, a, wav, "", progress)
+		}
+		if ctx.Err() != nil {
+			return Transcript{}, ctx.Err()
+		}
+		result, err := systemTranscript(ctx, wav, lang, progress)
+		if ctx.Err() != nil {
+			return Transcript{}, ctx.Err()
+		}
+		if err == nil || !host.Available(ctx, "recognition", "") {
+			return result, err
+		}
+		return primaryTranscript(ctx, a, wav, lang, progress)
+	}
 	var primary error
 	if a.Provider == "omlx" && ProviderOf("omlx").AtDefault(a.BaseURL) {
 		primary = ensureOMLX(ctx)
@@ -88,6 +115,10 @@ func recordingTranscript(ctx context.Context, a ASRSettings, wav, lang string, p
 	}
 	if err := ctx.Err(); err != nil {
 		return Transcript{}, err
+	}
+	var missing *tinyMissing
+	if errors.As(primary, &missing) && missing.code != "" {
+		return Transcript{}, primary
 	}
 	if a.DisableSystem || SystemASR == nil || errors.Is(primary, context.Canceled) {
 		return Transcript{}, primary

@@ -1,3 +1,5 @@
+import { util } from '@kit.ArkTS'
+import { fileIo as fs, picker } from '@kit.CoreFileKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { icons, hues, Hue, Look, KindMark, hue } from './Looks'
 import { Kind, Tag, Word, Store, Taxonomy, Payload } from './Store'
@@ -7,11 +9,13 @@ export function splitNames(value: string): string[] {
   return value.split(/[,，、]/).map(s => s.trim()).filter(s => !!s)
 }
 
-interface Preview { added: number; updated: number; skipped: number[] }
+interface Preview { undo?: number; added: number; updated: number; skipped: number[] }
 
 @Component
 export struct Vocabulary {
   store: Store = new Store()
+  mobile: boolean = false
+  @State undoImport: number = 0
   @Prop categories: boolean = false
   @State data: Taxonomy = { words: [], tags: [], kinds: [], autofix: false, affected: 0 }
   @State message: ResourceStr = ''
@@ -40,6 +44,7 @@ export struct Vocabulary {
         if (Object.keys(this.conflicts).length) { return }
       }
       this.data = await this.store.call<Taxonomy>(method, payload)
+      if (method !== 'words') { this.undoImport = 0 }
       this.reset()
       if (method === 'applyWord') {
         this.message = $r('app.string.word_count', String(this.data.affected))
@@ -47,12 +52,37 @@ export struct Vocabulary {
     } catch (e) { this.message = (e as Error).message || $r('app.string.failed') }
     finally { this.busy = false }
   }
+  private async pickFile(): Promise<void> {
+    try {
+      const files = await new picker.DocumentViewPicker(this.getUIContext().getHostContext()!).select({
+        fileSuffixFilters: ['.csv,.txt,.tsv'], maxSelectNumber: 1 })
+      if (!files.length) { return }
+      const f = await fs.open(files[0], fs.OpenMode.READ_ONLY)
+      try {
+        const size = fs.statSync(f.fd).size
+        if (size > 32 * 1024 * 1024) { this.message = $r('app.string.word_file_limit'); return }
+        // Use the descriptor granted by the picker, including for content URIs.
+        const bytes = new Uint8Array(size)
+        let offset = 0
+        while (offset < size) {
+          const block = new ArrayBuffer(Math.min(size - offset, 64 * 1024))
+          const count = await fs.read(f.fd, block)
+          if (!count) { this.message = $r('app.string.failed'); return }
+          bytes.set(new Uint8Array(block, 0, count), offset)
+          offset += count
+        }
+        this.pasted = util.TextDecoder.create('utf-8').decodeToString(bytes)
+      } finally { fs.closeSync(f) }
+      this.preview = undefined; this.pasting = true; await this.paste(false)
+    } catch (e) { this.message = (e as Error).message || $r('app.string.failed') }
+  }
   private async paste(apply: boolean): Promise<void> {
     if (!this.pasted.trim() || this.busy) { return }
     this.busy = true
     try {
-      this.preview = await this.store.call<Preview>('pasteWords', { value: this.pasted, enabled: apply })
+      this.preview = await this.store.call<Preview>(this.mobile ? 'importWords' : 'pasteWords', { value: this.pasted, enabled: apply })
       if (apply) {
+        this.undoImport = this.preview.undo || 0
         this.pasted = ''; this.pasting = false; this.preview = undefined
         this.data = await this.store.call<Taxonomy>('words')
         this.message = $r('app.string.saved')
@@ -115,8 +145,14 @@ export struct Vocabulary {
         action($r('app.string.cancel'), () => { this.pasted = ''; this.pasting = false; this.preview = undefined })
         action(() => this.preview ? $r('app.string.import_file') : $r('app.string.preview_words'), () => this.paste(!!this.preview), true, () => !!this.pasted.trim())
       }
-    } else { action($r('app.string.paste_words'), () => { this.pasting = true }) }
-    if (this.data.removed?.word) {
+    } else {
+      Row({ space: 8 }) {
+        action($r('app.string.paste_words'), () => { this.pasting = true })
+        if (this.mobile) { action($r('app.string.mobile_word_file'), () => this.pickFile()) }
+      }
+    }
+    if (this.undoImport) { action($r('app.string.undo'), () => this.submit('undoPaste', { index: this.undoImport })) }
+    else if (this.data.removed?.word) {
       action($r('app.string.undo'), () => this.submit('restoreWord', { word: this.data.removed }))
     } else if (this.data.corrections?.length) {
       action($r('app.string.undo'), () => this.submit('undoWords', { corrections: this.data.corrections }))

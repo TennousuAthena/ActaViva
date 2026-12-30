@@ -22,19 +22,24 @@ private func audioBuffer(_ data: Data) throws -> AVAudioPCMBuffer {
 private final class AppleDictation: Dictation {
     func status(locale: String, prepare: Bool) async throws -> String {
         let language = locale.isEmpty ? Locale.current : Locale(identifier: locale)
-        if #available(macOS 26, *) {
+        if #available(macOS 26, iOS 26, *) {
             guard let module = await recognizer(language) else { return "unsupported" }
-            if await present(module) { return "ready" }
+            // AssetInventory can report an installed dictation locale with no
+            // usable engine (including Simulator). Do not shadow local ASR.
+            if await present(module) { return await acceptsAudio(module) ? "ready" : "unsupported" }
             if prepare, let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
                 try await request.downloadAndInstall()
-                if await present(module) { return "ready" }
+                if await present(module) { return await acceptsAudio(module) ? "ready" : "unsupported" }
             }
             switch await AssetInventory.status(forModules: [module]) {
-            case .installed: return "ready"
+            case .installed: return await acceptsAudio(module) ? "ready" : "unsupported"
             case .unsupported: return "unsupported"
             default: return "download"
             }
         }
+        #if os(iOS)
+        return "unsupported"
+        #else
         guard let engine = SFSpeechRecognizer(locale: language), engine.supportsOnDeviceRecognition else { return "missing" }
         var auth = SFSpeechRecognizer.authorizationStatus()
         if auth == .notDetermined && prepare {
@@ -45,6 +50,7 @@ private final class AppleDictation: Dictation {
         case .notDetermined: return "permission"
         default: return "denied"
         }
+        #endif
     }
 
     func recognize(path: String, locale: String, progress: @escaping @Sendable (Double) throws -> Void) async throws -> [Phrase] {
@@ -52,7 +58,7 @@ private final class AppleDictation: Dictation {
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
         let duration = Double(file.length) / file.processingFormat.sampleRate
         guard duration > 0 else { throw MediaError.noAudio }
-        if #available(macOS 26, *) {
+        if #available(macOS 26, iOS 26, *) {
             let module = try await installed(language)
             let analyzer = SpeechAnalyzer(modules: [module])
             return try await withTaskCancellationHandler {
@@ -73,6 +79,9 @@ private final class AppleDictation: Dictation {
                 }
             } onCancel: { Task { await analyzer.cancelAndFinishNow() } }
         }
+        #if os(iOS)
+        throw NativeError.unsupported
+        #else
         // Older recognizers limit individual requests to about a minute.
         var lines = [Phrase]()
         while file.framePosition < file.length {
@@ -91,35 +100,49 @@ private final class AppleDictation: Dictation {
             try progress(Double(file.framePosition) / Double(file.length))
         }
         return lines
+        #endif
     }
 
     func listen(locale: String) async throws -> any DictationStream {
         let language = locale.isEmpty ? Locale.current : Locale(identifier: locale)
-        if #available(macOS 26, *) { return try await AppleStream(installed(language)) }
+        if #available(macOS 26, iOS 26, *) { return try await AppleStream(installed(language)) }
+        #if os(iOS)
+        throw NativeError.unsupported
+        #else
         return try LegacyStream(language)
+        #endif
     }
 }
 
 // Prefer a model already on disk, including the on-device dictation model
 // when the higher quality transcription asset has not been installed.
-@available(macOS 26, *)
+@available(macOS 26, iOS 26, *)
 private func recognizer(_ locale: Locale) async -> (any SpeechModule)? {
     var preferred: SpeechTranscriber?
     if SpeechTranscriber.isAvailable, let lang = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
         let m = SpeechTranscriber(locale: lang, preset: .timeIndexedProgressiveTranscription)
-        if await present(m) { return m }
+        if await present(m), await acceptsAudio(m) { return m }
         preferred = m
     }
     if let lang = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
         let m = DictationTranscriber(locale: lang, preset: .progressiveLongDictation)
         if preferred == nil { return m }
-        if await present(m) { return m }
+        if await present(m), await acceptsAudio(m) { return m }
     }
     return preferred
 }
 
+@available(macOS 26, iOS 26, *)
+private func acceptsAudio(_ module: any SpeechModule) async -> Bool {
+    #if os(iOS)
+    return await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) != nil
+    #else
+    return true
+    #endif
+}
+
 // AssetInventory can return .supported for a preinstalled system language.
-@available(macOS 26, *)
+@available(macOS 26, iOS 26, *)
 private func present(_ module: any SpeechModule) async -> Bool {
     if let m = module as? SpeechTranscriber, let locale = m.selectedLocales.first,
        await SpeechTranscriber.installedLocales.contains(locale) { return true }
@@ -128,14 +151,14 @@ private func present(_ module: any SpeechModule) async -> Bool {
     return await AssetInventory.status(forModules: [module]) == .installed
 }
 
-@available(macOS 26, *)
+@available(macOS 26, iOS 26, *)
 private func installed(_ language: Locale) async throws -> any SpeechModule {
     guard let module = await recognizer(language),
-          await present(module) else { throw NativeError.unsupported }
+          await present(module), await acceptsAudio(module) else { throw NativeError.unsupported }
     return module
 }
 
-@available(macOS 26, *)
+@available(macOS 26, iOS 26, *)
 private func collect(_ module: any SpeechModule, _ emit: (Phrase) throws -> Void) async throws {
     func accept(_ result: any SpeechModuleResult, _ text: AttributedString) throws {
         try Task.checkCancellation()
@@ -170,7 +193,7 @@ private final class Captions: @unchecked Sendable {
     }
 }
 
-@available(macOS 26, *)
+@available(macOS 26, iOS 26, *)
 private final class AppleStream: DictationStream {
     private let analyzer: SpeechAnalyzer
     private let input: AsyncStream<AnalyzerInput>.Continuation
@@ -192,6 +215,14 @@ private final class AppleStream: DictationStream {
         guard case .enqueued = input.yield(AnalyzerInput(buffer: try audioBuffer(pcm))) else { throw MediaError.unreadable }
         return try captions.read()
     }
+    #if os(iOS)
+    func finish() async throws -> [Phrase] {
+        input.finish()
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        await reader.value
+        return try captions.read()
+    }
+    #endif
     func close() {
         input.finish()
         reader.cancel()
@@ -199,6 +230,7 @@ private final class AppleStream: DictationStream {
     }
 }
 
+#if !os(iOS)
 // macOS 14 and 15. Never allow Speech to choose a server, even when the
 // requested language is supported only by online dictation.
 private final class LegacySession {
@@ -267,3 +299,4 @@ private final class LegacyStream: DictationStream {
     }
     func close() { reader?.cancel(); session.close() }
 }
+#endif

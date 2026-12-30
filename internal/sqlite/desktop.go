@@ -1,4 +1,4 @@
-//go:build !harmony
+//go:build !harmony && !mobile
 
 // Package sqlite keeps the same single-connection store on all platforms.
 package sqlite

@@ -10,6 +10,8 @@ export class Track {
   private system: boolean
   private tick: (data: ArrayBuffer, seconds: number) => void
   private failed: () => void
+  focus?: (available: boolean) => void
+  private replaceInput: boolean = false
   private lastSync: number = 0
   private closed: boolean = false
   paused: boolean = false
@@ -52,17 +54,38 @@ export class Track {
       options.playbackCaptureMode = audio.AudioPlaybackCaptureMode.MODE_MEDIA | audio.AudioPlaybackCaptureMode.MODE_EXCLUDING_SELF
     }
     const capture = await audio.createAudioCapturer(options)
+    if (this.closed) { await capture.release(); throw new Error() }
     this.capturer = capture
-    capture.on('readData', (data: ArrayBuffer) => this.append(data))
+    capture.on('readData', (data: ArrayBuffer) => { if (capture === this.capturer) { this.append(data) } })
     capture.on('audioInterrupt', (event: audio.InterruptEvent) => {
-      if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP || event.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE) {
-        if (!this.closed && !this.paused) { this.failed() }
-      }
+      if (capture === this.capturer) { this.interruption(event.hintType) }
     })
     await this.resume()
   }
+  interruption(hint: audio.InterruptHint): void {
+    if (this.closed) { return }
+    if (!this.focus) {
+      if (!this.paused && (hint === audio.InterruptHint.INTERRUPT_HINT_STOP || hint === audio.InterruptHint.INTERRUPT_HINT_PAUSE)) { this.failed() }
+      return
+    }
+    if (hint === audio.InterruptHint.INTERRUPT_HINT_STOP || hint === audio.InterruptHint.INTERRUPT_HINT_PAUSE ||
+      hint === audio.InterruptHint.INTERRUPT_HINT_MUTE) {
+      if (hint === audio.InterruptHint.INTERRUPT_HINT_STOP && this.capturer) { this.replaceInput = true }
+      this.paused = true
+      this.focus(false)
+    } else if (hint === audio.InterruptHint.INTERRUPT_HINT_RESUME || hint === audio.InterruptHint.INTERRUPT_HINT_UNMUTE) {
+      this.focus(true)
+    }
+  }
   async resume(): Promise<void> {
+    if (this.closed) { throw new Error() }
     const capture = this.capturer
+    if (this.replaceInput) {
+      if (capture) { await capture.release(); this.capturer = undefined }
+      this.replaceInput = false
+      try { await this.start() } catch (_) { this.replaceInput = true; throw new Error() }
+      return
+    }
     if (capture) {
       if (this.system) {
         await new Promise<void>((resolve, reject) => {
@@ -78,13 +101,16 @@ export class Track {
   }
   async pause(): Promise<void> {
     this.paused = true
-    await this.capturer?.stop()
+    if (this.capturer && (!this.focus || this.capturer.state === audio.AudioState.STATE_RUNNING)) {
+      await this.capturer.stop()
+    }
   }
   async close(): Promise<void> {
     if (this.closed) { return }
     this.closed = true
     const capture = this.capturer
     if (capture) {
+      try { capture.off('audioInterrupt') } catch (_) {}
       try { capture.off('readData') } catch (_) {}
       try { await capture.stop() } catch (_) {}
       try { await capture.release() } catch (_) {}

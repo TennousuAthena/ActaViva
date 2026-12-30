@@ -1,4 +1,12 @@
+import { LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI'
 import { ModelPrivacy } from './Store'
+
+// On an upright unfolded display the safe area can be a few pixels wider
+// than tall. Compare the usable width inside the two page margins.
+export function splitMobilePage(area: Area): boolean {
+  const width = Number(area.width)
+  return width >= 840 || (width >= 680 && width - 48 > Number(area.height))
+}
 
 // ArkUI takes plain builder arguments by value. Pass a reader for labels and
 // selection state that can change while the same control remains mounted.
@@ -42,7 +50,8 @@ export function signal(label: ResourceStr, tone: string) {
         .width(18).height(18).supportSvg2(true).colorFilter(statusColor(tone)).accessibilityLevel('no')
     }.width(24).height(24)
     Text(label).fontFamily('Geist').fontSize(14).fontWeight(FontWeight.Medium).fontColor(statusColor(tone))
-      .lineHeight(24).flexShrink(1).wordBreak(WordBreak.BREAK_WORD)
+      .constraintSize({ maxWidth: 'calc(100% - 28vp)' }).flexShrink(1).wordBreak(WordBreak.BREAK_WORD)
+      .lineSpacing(LengthMetrics.vp(4))
   }.alignItems(VerticalAlign.Top).constraintSize({ maxWidth: '100%' })
 }
 
@@ -94,4 +103,37 @@ export function marked(text: string, spans?: number[][]) {
       } else { Span(part.text) }
     })
   }
+}
+
+@Builder
+export function segments(items: SegmentButtonV2Items, selected: () => number, change: (i: number) => void) {
+  TabSegmentButtonV2({ items: items, selectedIndex: selected(), $selectedIndex: change, itemMinHeight: LengthMetrics.vp(44), itemMaxFontScale: 1.35 })
+    .width('100%')
+}
+
+@Builder
+export function touchIcon(name: Resource, label: Resource, click: () => void) {
+  Button({ type: ButtonType.Circle }) { Image(name).width(22).height(22) }
+    .width(44).height(44).padding(0).backgroundColor(Color.Transparent).accessibilityText(label).onClick(click)
+}
+
+@Builder
+export function pageTitle(label: Resource) {
+  Text(label).fontSize(28).minFontSize(16).maxFontSize(28).maxFontScale(1.5).maxLines(1)
+    .fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).layoutWeight(1).height(44)
+}
+
+@Builder
+export function mobileLink(image: Resource, label: Resource, run: () => void) {
+  Button({ type: ButtonType.Normal }) {
+    Row({ space: 16 }) {
+      Image(image).width(22).height(22).supportSvg2(true).colorFilter($r('app.color.accent'))
+      Text(label).fontSize(16).maxFontScale(2).fontColor($r('app.color.ink')).layoutWeight(1)
+      Image($r('app.media.ic_chevronright')).width(18).height(18).supportSvg2(true).colorFilter($r('app.color.dim'))
+    }.width('100%').constraintSize({ minHeight: 52 }).padding({ top: 8, bottom: 8 })
+  }.width('100%').padding(0).backgroundColor(Color.Transparent).onClick(run)
+}
+
+export class PageBack {
+  handle: () => boolean = () => false
 }

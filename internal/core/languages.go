@@ -272,6 +272,9 @@ func ASRLanguageSupport(a ASRSettings, lang string) LanguageSupport {
 		}
 		return LanguageSupport{AutoOnly: true, Supported: false, Note: tr("此服务仅支持自动检测")}
 	case "builtin":
+		if a.Model == TinyModel && canon != "" && tinyCodes[tinyCode(canon)] == "" {
+			return LanguageSupport{Note: tr("轻量模型不支持%s", LanguageName(canon))}
+		}
 		if canon == "" {
 			return LanguageSupport{Supported: true}
 		}

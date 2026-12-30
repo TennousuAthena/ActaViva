@@ -1,15 +1,18 @@
 import { LengthMetrics } from '@kit.ArkUI'
 import { Avatar } from './Looks'
 import { Item, Store, clock, displayDate } from './Store'
-import { action, caption, heading } from './Controls'
+import { action, caption, heading, pageTitle, touchIcon, PageBack } from './Controls'
 
 interface Person { last: string; me: boolean; name: string; recordings: number; seconds: number }
 interface Participation { id: string; title: string; recorded_at: string; seconds: number }
 interface Profile extends Person { recs: Participation[] }
+interface Suggestion { a: string; b: string }
+interface People { suggestions: Suggestion[]; people: Person[] }
 interface VoiceData { minutes: Record<string, string>; people: Person[]; names: string[] }
 
 @Component
 export struct Voices {
+  mobile: boolean = false
   store: Store = new Store()
   @Prop records: Item[] = []
   @State data: VoiceData = { names: [], people: [], minutes: {} }
@@ -17,13 +20,28 @@ export struct Voices {
   open: (id: string) => void = () => {}
   reload: () => Promise<void> = async () => {}
   @State narrow: boolean = false
+  @State suggestions: Suggestion[] = []
+  @State removed: string = ''
   @State adding: boolean = false
   @State busy: boolean = false
   @State chosen: string = ''
   @State name: string = ''
   @State error: ResourceStr = ''
   initial: string = ''
+  pageBack: PageBack = new PageBack()
+  private leave(): boolean {
+    if (!this.person && !this.adding) { return false }
+    if (!this.busy) {
+      this.person = undefined
+      this.adding = false
+      this.name = this.chosen = ''
+      this.error = ''
+    }
+    return true
+  }
+  aboutToDisappear(): void { this.pageBack.handle = () => false }
   async aboutToAppear(): Promise<void> {
+    if (this.mobile) { this.pageBack.handle = () => this.leave() }
     await this.refresh('voiceList', '')
     if (this.initial) { this.details(this.initial) }
   }
@@ -31,11 +49,23 @@ export struct Voices {
     this.busy = true
     this.error = ''
     try {
-      this.data = await this.store.call<VoiceData>(method, { value: name, id: this.chosen })
+      this.data = await this.store.call<VoiceData>(method, { value: name, id: this.chosen, enabled: method === 'voiceAdd' })
+      if (this.mobile) {
+        this.removed = method === 'voiceDelete' ? name : ''
+        await this.loadPeople()
+      }
       this.adding = false
       this.name = this.chosen = ''
     } catch (e) { this.error = (e as Error).message || $r('app.string.failed') }
     finally { this.busy = false }
+  }
+  private async loadPeople(): Promise<void> {
+    const list = await this.store.call<People>('people')
+    this.suggestions = list.suggestions.filter(s => !this.data.names.includes(s.a) && list.people.some(p => p.name === s.a && !p.me))
+  }
+  private async ignore(pair: Suggestion): Promise<void> {
+    try { await this.store.call<boolean>('ignorePair', { was: pair.a, value: pair.b }); await this.loadPeople() }
+    catch (e) { this.error = (e as Error).message || $r('app.string.failed') }
   }
   private async details(name: string): Promise<void> {
     if (this.busy) { return }
@@ -51,7 +81,11 @@ export struct Voices {
     this.busy = true
     this.error = ''
     try {
-      this.data = await this.store.call<VoiceData>('mergePerson', { was: from, value: into })
+      if (this.mobile) {
+        await this.store.call<Object>('mergePeople', { was: from, value: into, enabled: true })
+        this.data = await this.store.call<VoiceData>('voiceList')
+        await this.loadPeople()
+      } else { this.data = await this.store.call<VoiceData>('mergePerson', { was: from, value: into }) }
       this.person = undefined
       await this.reload()
     } catch (e) { this.error = (e as Error).message || $r('app.string.failed') }
@@ -87,7 +121,7 @@ export struct Voices {
     Row({ space: 4 }) {
       Image($r('app.media.ic_arrowleft')).width(16).height(16).supportSvg2(true).colorFilter($r('app.color.dim'))
       caption($r('app.string.voices'))
-    }.height(32).onClick(() => { this.person = undefined; this.error = '' })
+    }.height(this.mobile ? 44 : 32).onClick(() => this.leave())
     Row({ space: 16 }) {
       Avatar({ name: this.person!.name, diameter: 80 })
       this.info(this.person!, true)
@@ -134,9 +168,14 @@ export struct Voices {
   @Builder
   people() {
     Row() {
-      heading($r('app.string.voices'))
-      Blank()
-      if (!this.adding) { action($r('app.string.voice_sample'), () => { this.adding = true }, true) }
+      if (this.mobile) {
+        pageTitle($r('app.string.voices'))
+        if (!this.adding) { touchIcon($r('app.media.ic_add'), $r('app.string.voice_sample'), () => { this.adding = true }) }
+      } else {
+        heading($r('app.string.voices'))
+        Blank()
+      }
+      if (!this.mobile && !this.adding) { action($r('app.string.voice_sample'), () => { this.adding = true }, true) }
     }.width('100%')
     if (this.error) { caption(() => this.error) }
     if (this.adding) {
@@ -151,11 +190,33 @@ export struct Voices {
         }.width('100%').height(40).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.fill')).borderRadius(8).bindMenu(this.sources)
       } else { caption($r('app.string.voice_need_audio')) }
       Row({ space: 8 }) {
-        action($r('app.string.cancel'), () => { this.adding = false })
+        action($r('app.string.cancel'), () => this.leave())
         action($r('app.string.add'), () => this.confirm(this.name.trim(), false), true, () => !!this.name.trim() && !!this.chosen)
       }
     }
     List({ space: 16 }) {
+      if (this.mobile && this.removed) {
+        ListItem() { action($r('app.string.undo'), () => this.refresh('undoVoiceDelete', this.removed)) }
+      }
+      if (this.mobile && this.suggestions.length) {
+        ListItem() { heading($r('app.string.voice_pairs')) }
+        ForEach(this.suggestions, (pair: Suggestion) => {
+          ListItem() {
+            Column({ space: 8 }) {
+              Row({ space: 12 }) {
+                Avatar({ name: pair.a })
+                Text(pair.a).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
+                Avatar({ name: pair.b })
+                Text(pair.b).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
+              }.width('100%')
+              Row({ space: 8 }) {
+                action($r('app.string.merge'), () => this.confirmMerge(pair.a, pair.b))
+                action($r('app.string.ignore_pair'), () => this.ignore(pair))
+              }
+            }.width('100%').alignItems(HorizontalAlign.Start)
+          }
+        })
+      }
       if (!this.data.names.length && !this.data.people.length && !this.adding) { ListItem() { caption($r('app.string.voice_empty')) } }
       if (this.data.names.length) { ListItem() { heading($r('app.string.voice_saved')) } }
       ForEach(this.data.names, (name: string) => {
@@ -181,7 +242,7 @@ export struct Voices {
               Row({ space: 12 }) {
                 Avatar({ name: person.name, diameter: 48 })
                 this.info(person, false)
-              }.width(this.narrow ? '50%' : '33.33%').padding({ right: 12, top: 4, bottom: 4 })
+              }.width(this.mobile && this.narrow ? '100%' : this.narrow ? '50%' : '33.33%').padding({ right: 12, top: 4, bottom: 4 })
                 .onClick(() => this.details(person.name))
             })
           }.width('100%')

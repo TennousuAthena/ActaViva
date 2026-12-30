@@ -1561,6 +1561,66 @@
       "value": "缩小"
     },
     {
+      "name": "recordings_tab",
+      "value": "录音"
+    },
+    {
+      "name": "search_recordings",
+      "value": "搜索录音"
+    },
+    {
+      "name": "filter_recordings",
+      "value": "筛选"
+    },
+    {
+      "name": "clear_filters",
+      "value": "清除筛选"
+    },
+    {
+      "name": "mobile_categories",
+      "value": "类型和标签"
+    },
+    {
+      "name": "mobile_guide",
+      "value": "新手引导"
+    },
+    {
+      "name": "choose_transcription",
+      "value": "选择转写服务"
+    },
+    {
+      "name": "choose_notes",
+      "value": "选择纪要模型"
+    },
+    {
+      "name": "manage_folders",
+      "value": "管理文件夹"
+    },
+    {
+      "name": "ask_recording",
+      "value": "只问这条录音"
+    },
+    {
+      "name": "stop_find",
+      "value": "关闭查找"
+    },
+    {
+      "name": "mobile_word_file",
+      "value": "导入词表"
+    },
+    {
+      "name": "voice_pairs",
+      "value": "可能为同一人"
+    },
+    {
+      "name": "ignore_pair",
+      "value": "忽略"
+    },
+    {
+      "name": "word_file_limit",
+      "value": "词表文件不能超过 32 MB"
+    },
+    {
       "name": "recognition_language",
       "value": "识别语言"
     },
@@ -1595,6 +1655,110 @@
     {
       "name": "language_unsupported",
       "value": "不支持此语言"
+    },
+    {
+      "name": "foreground_only",
+      "value": "后台录音不可用，切到后台将暂停。"
+    },
+    {
+      "name": "background_stop_failed",
+      "value": "无法结束后台任务"
+    },
+    {
+      "name": "capture_interrupted",
+      "value": "录音中断，可继续或停止保存。"
+    },
+    {
+      "name": "gap_failed",
+      "value": "无法保存中断时间"
+    },
+    {
+      "name": "resume_failed",
+      "value": "无法继续录音，请稍后重试或停止保存。"
+    },
+    {
+      "name": "audio_lost",
+      "value": "已中断"
+    },
+    {
+      "name": "gap_count",
+      "value": "录音中断 %1$s 次"
+    },
+    {
+      "name": "gap_range",
+      "value": "%1$s · %2$s 至 %3$s"
+    },
+    {
+      "name": "gap_open",
+      "value": "%1$s · %2$s，未恢复"
+    },
+    {
+      "name": "tiny_asr",
+      "value": "轻量（TinyASR）"
+    },
+    {
+      "name": "tiny_asr_desc",
+      "value": "本机离线 · 多语言"
+    },
+    {
+      "name": "tiny_transcription",
+      "value": "轻量转写"
+    },
+    {
+      "name": "language_packs",
+      "value": "语言包"
+    },
+    {
+      "name": "download_packs",
+      "value": "下载语言包"
+    },
+    {
+      "name": "download",
+      "value": "下载"
+    },
+    {
+      "name": "download_source",
+      "value": "下载源"
+    },
+    {
+      "name": "download_failed",
+      "value": "下载失败"
+    },
+    {
+      "name": "pack_recommended",
+      "value": "%1$s（推荐）"
+    },
+    {
+      "name": "pack_delete_confirm",
+      "value": "删除「%1$s」语言包？"
+    },
+    {
+      "name": "tiny_need_pack",
+      "value": "请下载语言包"
+    },
+    {
+      "name": "tiny_pack_missing",
+      "value": "缺少当前语言包"
+    },
+    {
+      "name": "tiny_no_packs_prompt",
+      "value": "尚未下载语言包，可下载后离线转写，或先用系统普通话识别。"
+    },
+    {
+      "name": "guide_tiny_packs",
+      "value": "默认推荐轻量转写，下载语言包即可离线识别多语言。"
+    },
+    {
+      "name": "retranscribe",
+      "value": "重新转写"
+    },
+    {
+      "name": "retranscribe_confirm",
+      "value": "重新转写？"
+    },
+    {
+      "name": "replace_transcript",
+      "value": "将替换当前原文，并清除已生成的纪要和待办。"
     }
   ]
 }

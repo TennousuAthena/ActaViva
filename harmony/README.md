@@ -1,6 +1,13 @@
-# ActaViva for HarmonyOS PC
+# ActaViva for HarmonyOS
 
-Experimental native build for ARM64 2-in-1 devices running HarmonyOS 7 (API 26). The window uses ArkUI. AudioKit records, MediaKit plays audio and the platform codecs decode imported files. The app runs its own signed copy of the Go recording library and SQLite with FTS5 in its sandbox. The two processes communicate over a private socket pair. The app needs no desktop host or browser. A loopback port opens only when you enable MCP in Settings.
+The HarmonyOS 7 (API 26) ARM64 application contains two device-specific entry modules. Install only the HAP matching the device. Both use ArkUI and the Go library in [internal/mobile](../internal/mobile/).
+
+- **Phones and tablets** load the library in-process via [session.c](native/session.c) and the [Go build overlay](native/go/overlay.py). The floating tabs become a sidebar on wide windows. Open a recording for notes, transcript and a saved map if available. Service keys go to Asset Store Kit with synchronization disabled. Large sets are split into 1024-byte parts and committed by replacing a single manifest. The previous single-item format migrates at first open. Start a recording in the foreground. An audioRecording continuous task keeps it active in the background. If the task is unavailable, the app warns you and pauses when hidden. An audio interruption is recorded at its sample position. A system resume signal may restart capture only in the foreground, never after a manual pause. Tap the timer to resume or stop and save. The recording details show the interruption times.
+- **PC** retains the original entry module, window sizing and standalone executable. The phone installer rejects this executable even if it is never started. [devices.py](devices.py) builds the two entries from the same source tree, with the executable and its permission only in the PC entry.
+
+## PC
+
+The window uses ArkUI. AudioKit records, MediaKit plays audio and the platform codecs decode imported files. The app runs its own signed copy of the Go recording library and SQLite with FTS5 in its sandbox. The two processes communicate over a private socket pair. The app needs no desktop host or browser. A loopback port opens only when you enable MCP in Settings.
 
 On first launch, choose whether to import a text sample with notes and tasks. Its silent WAV is generated on the device for playback and seeking. Declining opens a shorter tour without adding data. Open **Settings → General → Getting Started** to try it later. Esc closes the tour. Automatic update checks are optional at the end.
 
@@ -42,18 +49,20 @@ This build keeps its own library in the app sandbox. It does not sync with a Mac
 
 ## Build
 
-Set `DEVECO_SDK_HOME` to the SDK root containing `default/openharmony/native`. Put the API 26 DevEco command-line tools (`ohpm`, `hvigorw` and `hdc`) on PATH. Use Go 1.27.3+, Bun 1.3+, Python 3 and unzip. Run from the repository root.
+Set `DEVECO_SDK_HOME` to the SDK root containing `default/openharmony/native`. Put the API 26 DevEco command-line tools (`ohpm`, `hvigorw` and `hdc`) on PATH. Install the `aarch64-unknown-linux-ohos` Rust target (`rustup target add aarch64-unknown-linux-ohos`) for `libtinyasr.so`. Use Go 1.27.3+, Bun 1.3+, Python 3 and unzip. Run from the repository root.
 
 ```sh
 bun install --frozen-lockfile
 harmony/build.sh
 ```
 
-For a device build, export `ACTAVIVA_SIGNING` pointing to a private JSON file containing the DevEco `signingConfigs` array for `dev.actaviva.app`. Use a debug profile covering the target device. Keep certificates, passwords and that file outside the repository. The build only injects them into the staging project under `build/harmony-pc`. Without that variable the result is unsigned.
+For a device build, export `ACTAVIVA_SIGNING` pointing to a private JSON file containing the DevEco `signingConfigs` array for `dev.actaviva.app`. Use a debug profile covering the target device. Keep certificates, passwords and that file outside the repository. The build only injects them into the staging project under `build/harmony`. Without that variable the result is unsigned.
+
+The build creates one distribution archive, `build/harmony/ActaViva-signed.app`. For local deployment use `build/harmony/ActaViva-handheld-signed.hap` on phones and tablets or `build/harmony/ActaViva-signed.hap` on PC. All use the same bundle name. The following commands target a PC.
 
 ```sh
 harmony/build.sh
-hdc -t "$TARGET" install -r build/harmony-pc/ActaViva-signed.hap
+hdc -t "$TARGET" install -r build/harmony/ActaViva-signed.hap
 hdc -t "$TARGET" shell aa start -a EntryAbility -b dev.actaviva.app
 ```
 
@@ -65,10 +74,14 @@ Run the shared tests with both storage drivers.
 
 ```sh
 CGO_ENABLED=0 go test ./...
-go test -tags 'harmony sqlite_fts5 sqlite_omit_load_extension' ./cmd/harmony ./internal/core
+go test -tags 'harmony sqlite_fts5 sqlite_omit_load_extension' ./cmd/harmony ./internal/mobile ./internal/core
 ```
 
-The device test has a separate launcher and a disposable `ActaViva-test` library. It temporarily replaces the installed app. Close any recording before testing and restore the ordinary package afterward. Never distribute the test package.
+For a phone or tablet, build with the synthetic PCM described below and install `build/harmony/ActaViva-handheld-test-signed.hap` on a disposable emulator. The test entry uses a separate `ActaViva-mobile-test` directory. It exercises the in-process session, sample, silent WAV playback, an injected PCM track with supplied transcript lines, saving a map, reopening the session and searching. Check for `PASS reopen, search and cleanup`. The offline test also checks task and folder changes, transcript edits, vocabulary undo, synthetic voice enrollment and removal, multi-file import, recognition languages and model-specific hints. It needs no server or microphone. To include AI search, cited answers, insights and API discovery in a disposable emulator, start the same loopback fixture and reverse forwarding as on PC, then create the empty file `cache/test-services` inside the handheld module's sandbox before starting the test HAP. Remove the marker and forwarding rule after the test. Restore the ordinary handheld HAP after testing.
+
+The handheld test uses synthetic PCM and simulated focus events to check recording interruptions, release of the actual continuous task and manual pause. For a process restart check, create an empty `cache/test-restart` alongside the optional service marker. After `PASS reopen and search; restart to verify keys`, stop the test process and launch it again. Expect `PASS process restart, nine keys and cleanup`. This verifies recovery of nine synthetic keys across restarts, checks the settings file for plaintext and removes the test assets and test library.
+
+The PC device test has a separate launcher and a disposable `ActaViva-test` library. It temporarily replaces the installed app. Close any recording before testing and restore the ordinary package afterward. Never distribute the test package.
 
 1. Set `ACTAVIVA_TEST_PCM` to a synthetic Mandarin clip, 16 kHz mono signed 16-bit little-endian PCM. Say “今天讨论图书馆的开放时间。下周一上午九点，嘉慧负责发送通知。” Allow several seconds for speech after “图书馆”. Test builds use FFmpeg on the build host to make stereo fixtures. No test audio is checked in.
 2. Run `bun harmony/tests/fixture.mjs` on the build host. The default HTTP replies are fixtures. Pass `--omlx` to send only the matching synthetic clip to an existing local `Qwen3-ASR-1.7B-8bit` service on port 8000. The optional `OMLX_API_KEY` stays on the host. Notes and answers are deterministic in both modes.
@@ -77,7 +90,7 @@ The device test has a separate launcher and a disposable `ActaViva-test` library
 ```sh
 harmony/build.sh
 hdc -t "$TARGET" rport tcp:31682 tcp:31683
-hdc -t "$TARGET" install -r build/harmony-pc/ActaViva-test-signed.hap
+hdc -t "$TARGET" install -r build/harmony/ActaViva-test-signed.hap
 hdc -t "$TARGET" shell aa start -a EntryAbility -b dev.actaviva.app
 hdc -t "$TARGET" shell hilog -x | grep 'ActaViva TEST'
 ```
@@ -89,7 +102,7 @@ hdc -t "$TARGET" shell hilog -x | grep 'ActaViva TEST'
 hdc -t "$TARGET" fport rm tcp:31682 tcp:31683
 unset ACTAVIVA_TEST_PCM
 harmony/build.sh
-hdc -t "$TARGET" install -r build/harmony-pc/ActaViva-signed.hap
+hdc -t "$TARGET" install -r build/harmony/ActaViva-signed.hap
 hdc -t "$TARGET" shell aa start -a EntryAbility -b dev.actaviva.app
 ```
 

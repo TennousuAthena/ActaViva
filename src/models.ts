@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { events, Library, type Found, type Provider, type PublicSettings, type ModelNotice, type RecognitionLanguage, type SpeechModel, type SpeechModels } from "./mygo";
 import { I, Icon } from "./icons";
 import { Logo } from "./logos";
-import { debounce, errText, fail, loadStatus, Modal, pct, toast, value } from "./ui";
+import { confirmBox, debounce, errText, fail, loadStatus, Modal, pct, toast, value } from "./ui";
 import { tr } from "./i18n";
 import { LLMSection } from "./llms";
 import { builtinModelLabel, PickModel, Privacy, Signal, Where, useKeyPrompt, type Models } from "./service";
@@ -36,7 +36,7 @@ export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: Public
     setFound(null);
     Library.detectServices().then((fs) => setFound(Object.fromEntries(fs.map((f) => [f.provider, f])))).catch(() => setFound({}));
   };
-  const loadEngine = () => Library.speechModels().then(setEngine).catch((e) => { fail(e); setEngine({ available: false, default: "", models: [] }); });
+  const loadEngine = () => Library.speechModels().then(setEngine).catch((e) => { fail(e); setEngine({ available: false, default: "", models: [], packs: [], suggested: "" }); });
   useEffect(() => {
     Library.providers().then(setProviders).catch(fail);
     Library.recognitionLanguages().then(setLanguages).catch(fail);
@@ -45,14 +45,16 @@ export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: Public
     // A download goes on with this page closed too; once one is done, the
     // models are read again for where they are and how big.
     return events.speechDownload.on((d) => {
-      if (d.state === "done") { loadEngine(); return; }
-      setEngine((e) => e && { ...e, models: e.models.map((m) => (m.id === d.id ? { ...m, download: d } : m)) });
+      if (d.state === "done" || (!d.state && d.id.endsWith(".tzf.gz"))) { loadEngine(); return; }
+      const update = (m: SpeechModel) => m.id === d.id || m.download.id === d.id ? { ...m, download: d } : m;
+      setEngine((e) => e && { ...e, models: e.models.map(update), packs: e.packs.map(update) });
     });
   }, []);
   if (!providers.length || !languages.length || !engine) return html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`;
   const setLanguage = async (language: string) => {
     try {
       saved(await Library.saveSettings({ owner_name: s.owner_name, owner_aliases: s.owner_aliases, language, export_folder: s.export_folder, watch_folders: s.watch_folders }));
+      loadEngine();
       toast(tr("已保存"));
     } catch (e) { fail(e); }
   };
@@ -76,6 +78,7 @@ export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: Public
         <div class="lang-field"><select id="asr-lang" class="input" value=${currentLang} onChange=${(e: Event) => setLanguage(value(e))}>
           ${langOptions.map((l) => html`<option value=${l.id}>${l.name}</option>`)}</select>
           ${langNote && html`<span role="status"><${Signal} tone="info" text=${langNote} /></span>`}</div>
+        ${s.asr.provider === "builtin" && s.asr.model === "TinyASR" && engine.packs.length > 0 && html`<${LanguagePacks} engine=${engine} reload=${loadEngine} key=${currentLang} />`}
         <${SystemBackup} ready=${setSystemReady} key=${currentLang} s=${s} saved=${saved} />
       </div>
     </section>
@@ -144,7 +147,7 @@ function Using({ s, providers, engine, found, open }: { s: PublicSettings; provi
   const m = p.where === "builtin" ? engine.models.find((x) => isModel(x, cur.model || engine.default)) : undefined;
   const f = found?.[p.id];
   const model = m ? builtinModelLabel(m.id) : cur.model || tr("默认模型");
-  const note = !m || m.present ? model : m.download.state === "downloading" ? tr`${model} · 正在下载 ${pct(m.download.fraction)}%` : tr`${model} · 首次转写时下载`;
+  const note = m?.name === "TinyASR" ? tr("轻量 · TinyASR") : !m || m.present ? model : m.download.state === "downloading" ? tr`${model} · 正在下载 ${pct(m.download.fraction)}%` : tr`${model} · 首次转写时下载`;
   const down = (p.where === "local") && f && !f.up && (!cur.base_url || cur.base_url === p.base_url) ? tr("未运行") : p.where === "builtin" && !engine.available ? tr("不可用") : p.need_key && !cur.has_key ? tr("未填写 API Key") : "";
   return html`<button class="using" aria-label=${tr`${p.name}，更改`} onClick=${open}><${Mark} p=${p} />
     <span class="grow"><b>${p.name}</b><span class=${m ? "dim" : "dim trim"} title=${m?.id}>${note}</span></span>
@@ -175,7 +178,7 @@ function Choose({ s, providers, engine, found, scan, saved, close }: ChooseProps
       : x.where === "local" ? (found === null ? "" : !f?.up ? tr("未运行") : n && x.id !== "whispercpp" ? tr`运行中 · ${n} 个模型` : tr("可用"))
       : s.keys[x.id] || (x.id === cur.provider && cur.has_key) ? tr("已填写 API Key") : "";
     const dim = off || (x.where === "local" && !remote(x) && found !== null && !f?.up);
-    return html`<button class=${"svc" + (x.id === cur.provider ? " on" : "") + (dim ? " off" : "")} aria-disabled=${off || undefined} title=${off ? NO_ENGINE : ""} onClick=${() => { if (!off) setPid(x.id); }}>
+    return html`<button class=${"svc" + (x.id === cur.provider ? " on" : "") + (dim ? " off" : "")} aria-disabled=${off || undefined} title=${off ? tr("此电脑不支持内置转写") : ""} onClick=${() => { if (!off) setPid(x.id); }}>
       <${Mark} p=${x} /><span class="grow"><b>${x.name}</b>${note && html`<span class="dim">${note}</span>`}</span>${x.id === cur.provider && html`<${Icon} of=${I.check} />`}</button>`;
   };
   const near = list.filter((x) => x.where === "builtin" || (x.where === "local" && !remote(x)));
@@ -203,7 +206,7 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
   const mine = cur.provider === p.id;
   const builtin = p.where === "builtin";
   const [base, setBase] = useState(mine ? cur.base_url || p.base_url : p.base_url);
-  const [model, setModel] = useState(mine ? cur.model : p.manual_asr || "");
+  const [model, setModel] = useState(mine ? cur.model : builtin && engine.packs.length ? "TinyASR" : p.manual_asr || "");
   const [key, setKey] = useState(pasted);
   const [models, setModels] = useState<Models>(null);
   const [guess, setGuess] = useState<{ key: string; ids: string[] }>({ key: "", ids: [] });
@@ -284,9 +287,9 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
   };
   const run = async () => {
     if (agree && !changed) { await save(); return; }
-    if (builtin) { // it needs no trying; its model comes down behind
+    if (builtin) { // Only Qwen can download on save. Packs require an explicit click.
       const m = engine.models.find((x) => isModel(x, model || engine.default));
-      if (m && !m.present && m.download.state !== "downloading") Library.downloadSpeechModel(m.name).catch(fail);
+      if (m && m.name !== "TinyASR" && !m.present && m.download.state !== "downloading") Library.downloadSpeechModel(m.name).catch(fail);
       await save();
       return;
     }
@@ -305,7 +308,7 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
   const others = known && !fits ? guess.ids : [];
   const missingKey = p.need_key && !typed && !savedKey;
   const hint = manual ? tr("此服务未提供模型列表") : missingKey ? tr("请填写 API Key") : !running && !scanning ? tr`${p.name} 未运行` : "";
-  const can = !!reach && ready && (builtin ? engine.available && (dirty || !mine) : running && !keyBad && !others.length && (!!model.trim() || (mine && !cur.model && endpoint === address(cur.base_url))));
+  const can = !!reach && ready && (builtin ? engine.models.some(m => isModel(m, model || engine.default)) && (dirty || !mine) : running && !keyBad && !others.length && (!!model.trim() || (mine && !cur.model && endpoint === address(cur.base_url))));
 
   const url = (label: string) => html`<label class="lbl" for="svc-url">${label}</label>
     <input id="svc-url" class="input" aria-invalid=${invalid} placeholder="https://example.com/v1" spellcheck=${false} autofocus=${p.where === "custom"} value=${base} onInput=${(e: Event) => {
@@ -323,6 +326,7 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
           ${p.key_url && html`<button class="btn quiet" title=${tr`在浏览器中打开 ${p.name} 的 API Key 页面`} onClick=${() => Library.openKeyPage(p.id).catch(fail)}><${Icon} of=${I.external} />${tr("获取")}</button>`}</div>
         ${others.length > 0 && html`<span></span><div class="guess"><${Signal} tone="error" text=${tr("此 Key 可能属于")} />${others.map((g) => html`<button class="btn sm" onClick=${() => pick(g, key)}><${Logo} id=${g} />${list.find((x) => x.id === g)?.name}</button>`)}</div>`}`}
       ${builtin ? html`<span class="lbl lbl-top">${tr("模型")}</span><div class="mdls" role="radiogroup" aria-label=${tr("模型")}>${engine.models.map((m) => html`<${BuiltinModel} m=${m} on=${isModel(m, model || engine.default)} pick=${() => setModel(m.name)} />`)}</div>
+          ${(model || engine.default) === "TinyASR" && engine.packs.length > 0 && html`<${LanguagePacks} engine=${engine} key=${s.language} />`}
           ${more && html`<label class="lbl" for="asr-hub">${tr("下载源")}</label>
             <select id="asr-hub" class="input" value=${s.model_hub} onChange=${async (e: Event) => { try { saved(await Library.saveModelHub(value(e))); } catch (x) { fail(x); } }}>
               <option value="">${tr("自动")}</option><option value="huggingface">Hugging Face</option><option value="mirror">${tr("国内镜像")}</option></select>`}`
@@ -342,15 +346,38 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
 
 /** A built-in model: what it takes, and whether it is on this Mac, or how its download goes. */
 function BuiltinModel({ m, on, pick }: { m: SpeechModel; on: boolean; pick: () => void }) {
-  const d = m.download;
   return html`<div class=${"mdl intent" + (on ? " on" : "")} key=${m.id}>
     <button class="mdl-main" role="radio" aria-checked=${on ? "true" : "false"} onClick=${pick}><${Icon} of=${on ? I.done : I.open} filled=${on} />
-      <span class="trim" title=${m.id}><b>${builtinModelLabel(m.id)}</b><span class="dim">${m.label && m.label + " · "}${size(m.size)}</span></span></button>
-    ${m.present ? html`<span class="dim">${tr("已下载")}</span>`
+      <span class="trim" title=${m.id}><b>${builtinModelLabel(m.id)}</b><span class="dim">${m.label}${m.size > 0 && " · " + size(m.size)}</span></span></button>
+    ${m.name === "TinyASR" ? html`<span class="dim">${tr("录音后转写")}</span>` : html`<${PackAction} m=${m} />`}
+  </div>`;
+}
+
+function LanguagePacks({ engine, reload }: { engine: SpeechModels; reload?: () => void }) {
+  const [chosen, choose] = useState("");
+  const pack = engine.packs.find(x => x.id === (chosen || engine.suggested)) || engine.packs[0];
+  if (!pack) return null;
+  const installed = engine.packs.filter(x => x.present);
+  const remove = async (m: SpeechModel) => {
+    if (!await confirmBox(tr`删除「${m.label}」语言包？`, tr("删除"), tr("已保存的录音和原文会保留"), true)) return;
+    try { await Library.deleteTinyPack(m.id); reload?.(); } catch (e) { fail(e); }
+  };
+  return html`<label class="lbl lbl-top" for=${reload ? "packs" : "packs-sheet"}>${tr("语言包")}</label>
+    <div class="tiny-packs">
+      <div class="row"><select id=${reload ? "packs" : "packs-sheet"} class="input grow" value=${pack.id} onChange=${(e: Event) => choose(value(e))}>
+        ${engine.packs.map(m => html`<option value=${m.id}>${m.label}${m.present ? " ✓" : ""}</option>`)}
+      </select><span class="dim">${size(pack.size)}</span><${PackAction} m=${pack} /></div>
+      ${reload && installed.map(m => html`<div class="row" key=${m.id}><span class="grow trim">${m.label}</span><span class="dim">${size(m.size)}</span>
+        <button class="ibtn" aria-label=${tr`删除「${m.label}」语言包`} title=${tr("删除")} onClick=${() => remove(m)}><${Icon} of=${I.trash} /></button></div>`)}
+    </div>`;
+}
+
+function PackAction({ m }: { m: SpeechModel }) {
+  const d = m.download;
+  return m.present ? html`<span class="dim">${tr("已下载")}</span>`
       : d.state === "downloading" ? html`<span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span>
           <b class="mdl-pct">${d.fraction > 0 ? `${pct(d.fraction)}%` : tr("连接中")}</b>
-          ${d.stoppable && html`<button class="ibtn reveal" aria-label=${tr("停止下载")} title=${tr("停止下载")} onClick=${() => Library.stopSpeechDownload(m.name).catch(fail)}><${Icon} of=${I.close} /></button>`}`
+          ${d.stoppable && html`<button class="ibtn" aria-label=${tr("停止下载")} title=${tr("停止下载")} onClick=${() => Library.stopSpeechDownload(m.name).catch(fail)}><${Icon} of=${I.close} /></button>`}`
       : html`${d.state === "failed" && html`<${Signal} tone="error" text=${tr("下载失败")} />`}
-          <button class="ibtn" aria-label=${tr("下载")} title=${tr("下载")} onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}><${Icon} of=${I.download} /></button>`}
-  </div>`;
+          <button class=${m.name.endsWith(".tzf.gz") ? "btn sm" : "ibtn"} aria-label=${tr("下载")} title=${tr("下载")} onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}><${Icon} of=${I.download} />${m.name.endsWith(".tzf.gz") && tr("下载")}</button>`;
 }

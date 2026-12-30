@@ -14,7 +14,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -50,7 +49,7 @@ var findTool = func(name string) string {
 	if os.Getenv("ACTAVIVA_NO_FFMPEG") != "" {
 		return ""
 	}
-	p, err := exec.LookPath(name)
+	p, err := lookPath(name)
 	if err != nil {
 		return ""
 	}
@@ -173,7 +172,7 @@ func probeStream(ctx context.Context, path string, track int) (MediaInfo, error)
 	if tool == "" {
 		return MediaInfo{}, i18n.Error("需要安装 ffprobe")
 	}
-	out, err := exec.CommandContext(ctx, tool, "-v", "error", "-select_streams", "a", "-show_entries",
+	out, err := program(ctx, tool, "-v", "error", "-select_streams", "a", "-show_entries",
 		"stream=codec_name,duration,sample_rate,channels:stream_tags=duration:format=duration:format_tags=creation_time,com.apple.quicktime.creationdate", "-of", "json", path).Output()
 	if ctx.Err() != nil {
 		return MediaInfo{}, ctx.Err()

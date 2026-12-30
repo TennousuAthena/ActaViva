@@ -329,6 +329,7 @@ func readSettings() (Settings, error) {
 		if !validSettings(raw) || json.Unmarshal(raw, &s) != nil {
 			return Settings{}, i18n.Error("设置文件已损坏，请运行 actaviva restore-settings 恢复备份")
 		}
+		s.restoreSecrets()
 		s.revision = digest(raw)
 	} else if !os.IsNotExist(err) {
 		return Settings{}, err
@@ -337,8 +338,10 @@ func readSettings() (Settings, error) {
 	}
 	// A new library transcribes with the engine in the app; one from before
 	// it, which said nothing, keeps oMLX.
-	if s.ASR.Provider == "" && runtime.GOOS == "darwin" {
-		if err != nil {
+	if err != nil && NewTiny != nil && s.ASR.Provider == "" {
+		s.ASR = ASRSettings{Provider: "builtin", Model: TinyModel}
+	} else if s.ASR.Provider == "" && (runtime.GOOS == "darwin" || !Programs) {
+		if err != nil || !Programs {
 			s.ASR = ASRSettings{Provider: "builtin"}
 		} else {
 			s.ASR = ASRSettings{Provider: "omlx", BaseURL: defaultASRBase}
@@ -430,7 +433,16 @@ func UpdateSettingsChecked(fn func(*Settings) error) (Settings, error) {
 		return Settings{}, err
 	}
 	s.mirror()
-	raw, err := json.MarshalIndent(s, "", "  ")
+	kept := s
+	if Secrets != nil {
+		// Never fall back to writing a key into the file.
+		var secrets map[string]string
+		kept, secrets = s.withoutSecrets()
+		if err = Secrets.Save(secrets); err != nil {
+			return Settings{}, err
+		}
+	}
+	raw, err := json.MarshalIndent(kept, "", "  ")
 	if err != nil {
 		return Settings{}, err
 	}
