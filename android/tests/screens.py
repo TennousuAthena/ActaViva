@@ -247,13 +247,25 @@ def verify():
         msg('PASS force-stop during writes, observed %d frames, recovered %d' % (writing, f.getnframes()))
     stop()
     shell('pm', 'clear', app)
-    launch()
-    wait(guide=True, count=0)
+    shell('settings', 'put', 'system', 'font_scale', '2.0')
+    try:
+        launch()
+        wait(guide=True, count=0)
+        assert any(n.get('text') == '导入示例录音？' for n in nodes()), 'missing guide title'
+        capture('guide-large')
+    finally:
+        shell('settings', 'put', 'system', 'font_scale', '1.0')
+        time.sleep(.5)
     tap('导入示例')
-    wait(guide=False, count=1, detail=True)
+    sample = wait(guide=False, count=1, detail=True)
     capture('guide-sample')
     assert any(n.get('text') == '示例录音无声' for n in nodes()), 'missing silent sample notice'
-    msg('PASS first-run import sample path')
+    assert not sample.get('archive') and not shell('run-as', app, 'find', 'no_backup/library/recordings', '-name', 'audio.m4a')
+    assert len(shell('run-as', app, 'find', 'no_backup/library/recordings', '-name', 'audio.wav').splitlines()) == 1
+    tap('更多')
+    assert not any(n.get('text') == '重新转写' for n in nodes()), 'silent sample must not offer retranscribe'
+    shell('input', 'keyevent', 'KEYCODE_BACK')
+    msg('PASS first-run import sample path, 2.0x guide and silent sample guards')
     stop()
     shell('pm', 'clear', app)
     shell('run-as', app, 'mkdir', '-p', 'no_backup')
@@ -668,7 +680,7 @@ def long_transfer():
 
 def small_speech():
     shell('pm', 'clear', app); shell('pm', 'grant', app, 'android.permission.POST_NOTIFICATIONS')
-    launch(); wait(count=0, guide=True); tap('开始使用'); wait(guide=False, asr='TinyASR', tinyReady=False)
+    launch(); wait(count=0, guide=True); tap('暂不导入'); wait(guide=False, asr='TinyASR', tinyReady=False)
     sent = Fake.calls.copy()
     def install(label):
         for _ in range(9):
@@ -694,6 +706,23 @@ def small_speech():
         with wave.open('build/mobile/droid/fixtures/' + label + '.wav') as f:
             assert (f.getframerate(),f.getsampwidth(),f.getnchannels()) == (16000,2,1)
             return f.readframes(f.getnframes())
+    def trim_tail(raw):
+        # Trim trailing silence after the last voiced 10 ms frame (RMS > 0.004), rounded up
+        # to a 100 ms (1600-sample / 3200-byte) meter boundary so Recorder publishes the final frame count
+        # while keeping trailing silence well below 450 ms.
+        step = 320 # 160 samples * 2 bytes
+        end = len(raw) - (len(raw) % step)
+        while end > step:
+            chunk = struct.unpack_from('<160h', raw, end - step)
+            rms = (sum(x * x for x in chunk) / 160) ** .5 / 32768
+            if rms > .004:
+                break
+            end -= step
+        block = 3200 # 1600 samples = 100 ms
+        aligned = min(len(raw) - (len(raw) % 2), ((end + block - 1) // block) * block)
+        return raw[:aligned]
+    def norm(text):
+        return ''.join(ch for ch in text if ch.isalnum())
     def prepare(raw): adb('shell','-T','run-as',app,'sh','-c',"'cat > files/speech'", data=raw)
     def timed(label, number, raw, word):
         prepare(raw); start = time.monotonic(); file('command','speech')
@@ -705,15 +734,29 @@ def small_speech():
         return result
     try:
         tap('设置'); tap('语言包'); capture('packs-empty'); assert not Fake.packs
-        install('中文'); wait(tinyReady=True); capture('packs-downloaded'); tap('返回'); tap('返回')
+        install('中文'); wait(tinyReady=True); capture('packs-downloaded')
+        shell('settings', 'put', 'system', 'font_scale', '2.0')
+        try:
+            time.sleep(.6); capture('packs-large')
+        finally:
+            shell('settings', 'put', 'system', 'font_scale', '1.0'); time.sleep(.6)
+        tap('返回'); tap('返回')
         connected(False); wait(online=False)
         mixed = pcm('zh') + bytes(32000) + pcm('en')
         partial = timed('partial', 1, mixed, '图书馆')
         assert '英文' in partial['partial'] and not partial['archive'], partial
-        tap('原文'); capture('partial'); tap('返回'); connected(True); wait(online=True)
-        tap('设置'); tap('语言包'); install('英文'); install('日语'); tap('返回'); tap('返回')
-        stop(); connected(False); launch(); wait(count=1, online=False, tinyReady=True)
-        tap(state()['newest']); tap('更多'); tap('重新转写'); tap('确定')
+        tap('原文'); capture('partial')
+        ui = nodes()
+        assert any(n.get('text') == '下载语言包' for n in ui) and any(n.get('text') == '重新转写' for n in ui), [n.get('text') for n in ui if n.get('text')]
+        shell('settings', 'put', 'system', 'font_scale', '2.0')
+        try:
+            time.sleep(.6); capture('partial-large')
+        finally:
+            shell('settings', 'put', 'system', 'font_scale', '1.0'); time.sleep(.6)
+        connected(True); wait(online=True)
+        tap('下载语言包'); install('英文'); install('日语'); tap('返回')
+        connected(False); wait(online=False, tinyReady=True)
+        tap('重新转写'); tap('确定')
         for _ in range(100):
             result = state()
             if result.get('status') == 'ready' and 'library' in result.get('transcript','').lower(): break
@@ -729,12 +772,61 @@ def small_speech():
             time.sleep(.2)
         assert '图书馆' in state()['caption'], state()
         capture('captions'); tap('停止'); wait(detail=True,count=5,status='ready',detailStatus='ready',online=False)
+        # Case 1: Stop mid-sentence (before any 450 ms pause). Compare flushed caption against post-recording transcript.
+        tap('返回')
+        prepare(pcm('zh')); tap('录音', action=True); wait(phase='Running')
+        for _ in range(70):
+            if state().get('samples', 0) >= 48000: break
+            time.sleep(.1)
+        assert state().get('samples', 0) >= 48000 and not state().get('caption', ''), state()
+        tap('停止')
+        flushed = wait(detail=True, phase='Idle', count=6, status='ready', detailStatus='ready', online=False)
+        saved_mid = round(flushed['duration'] * 16000)
+        cap_mid, tx_mid = flushed.get('caption', ''), flushed.get('transcript', '')
+        msg(f'flush-mid saved_samples={saved_mid} ({flushed["duration"]:.3f}s) caption={cap_mid!r} transcript={tx_mid!r}')
+        assert norm(cap_mid) and norm(tx_mid) and norm(cap_mid) == norm(tx_mid), (saved_mid, cap_mid, tx_mid)
+        msg('PASS stop mid-sentence flush matches post-recording transcript end')
+        # Case 2: Stop immediately after full sentence (< 450 ms trailing silence; simulator holds at exact trimmed EOF).
+        tap('返回')
+        trimmed = trim_tail(pcm('zh'))
+        target_frames = len(trimmed) // 2
+        prepare(trimmed); file('command', 'hold'); time.sleep(.25)
+        try:
+            tap('录音', action=True); wait(phase='Running')
+            for _ in range(120):
+                if state().get('samples', 0) >= target_frames: break
+                time.sleep(.1)
+            assert state().get('samples', 0) >= target_frames and not state().get('caption', ''), (target_frames, state())
+            tap('停止')
+            full = wait(detail=True, phase='Idle', count=7, status='ready', detailStatus='ready', online=False)
+        finally:
+            file('command', 'unhold'); time.sleep(.25)
+        saved_full = round(full['duration'] * 16000)
+        cap_full, tx_full = full.get('caption', ''), full.get('transcript', '')
+        msg(f'flush-full target_frames={target_frames} saved_samples={saved_full} ({full["duration"]:.3f}s) caption={cap_full!r} transcript={tx_full!r}')
+        capture('flush-full')
+        assert '归还所有的图书' in norm(cap_full), (saved_full, cap_full, tx_full)
+        assert norm(cap_full) == norm(tx_full), (saved_full, cap_full, tx_full)
+        msg('PASS stop full-sentence flush keeps complete tail and matches post-recording transcript')
+        # Silent sample imported while TinyASR is ready must neither offer retranscribe nor archive to M4A.
+        tap('返回'); tap('设置'); choose('新手引导')
+        wait(guide=True)
+        assert any(n.get('text') == '导入示例录音？' for n in nodes()), 'missing guide title from settings'
+        tap('导入示例')
+        sample = wait(guide=False, count=8, detail=True, detailStatus='ready')
+        assert any(n.get('text') == '示例录音无声' for n in nodes()), 'missing silent sample notice'
+        tap('更多')
+        assert not any(n.get('text') == '重新转写' for n in nodes()), 'silent sample offered retranscribe with TinyASR ready'
+        shell('input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(1.5)
+        assert not state().get('archive'), state()
         assert Fake.calls == sent
         tap('返回'); tap('设置'); tap('语言包')
         click(next(n for n in nodes() if n.get('text')=='删除')); tap('删除')
         assert not shell('run-as',app,'find','no_backup/library/models','-name','zh.tzf.gz')
-        msg('PASS offline transcription, repair and captions, no model POST, pack GET ' + str(Fake.packs))
+        msg('PASS offline transcription, repair, stop-flush captions and silent sample guards, no model POST, pack GET ' + str(Fake.packs))
     finally:
+        shell('settings', 'put', 'system', 'font_scale', '1.0')
         stop(); connected(True)
 
 
@@ -743,9 +835,19 @@ def remote_tests():
         threading.Thread(target=http.serve_forever, daemon=True).start()
         adb('reverse', 'tcp:18443', 'tcp:' + str(http.server_port))
         try:
-            service()
-            long_transfer()
-            if os.environ.get("ACTAVIVA_TINY_PACKS"): small_speech()
+            if os.environ.get('ACTAVIVA_ANDROID_ONLY') == 'speech':
+                assert shell('getprop', 'ro.kernel.qemu') == '1'
+                shell('pm', 'grant', app, 'android.permission.POST_NOTIFICATIONS')
+                shell('input', 'keyevent', 'KEYCODE_WAKEUP')
+                shell('wm', 'dismiss-keyguard')
+                launch()
+                wait(guide=True, count=0)
+                rotate(False)
+                small_speech()
+            else:
+                service()
+                long_transfer()
+                if os.environ.get("ACTAVIVA_TINY_PACKS"): small_speech()
         finally:
             Fake.hold.clear()
             http.shutdown()
@@ -753,9 +855,12 @@ def remote_tests():
 
 
 try:
-    verify()
-    operations()
-    remote_tests()
+    if os.environ.get('ACTAVIVA_ANDROID_ONLY') == 'speech':
+        remote_tests()
+    else:
+        verify()
+        operations()
+        remote_tests()
 except Exception:
     capture('failure')
     print(state(), flush=True)

@@ -105,8 +105,8 @@ export struct Todos {
   }
   @Builder
   tab(status: string, label: Resource) {
-    Button(label, { type: ButtonType.Normal }).height(32).fontSize(14).fontColor($r('app.color.ink')).borderRadius(8)
-      .padding({ left: 12, right: 12 }).backgroundColor(this.status === status ? $r('app.color.fill') : Color.Transparent)
+    Button(label, { type: ButtonType.Normal }).constraintSize({ minHeight: 32 }).fontSize(14).maxFontScale(1.4).fontColor($r('app.color.ink')).borderRadius(8)
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 }).backgroundColor(this.status === status ? $r('app.color.fill') : Color.Transparent)
       .onClick(() => { this.status = status })
   }
   build() {
@@ -120,7 +120,7 @@ export struct Todos {
               Text(this.who() === '\u0000' ? $r('app.string.unassigned') : this.who() || $r('app.string.assignee'))
                 .fontSize(14).maxFontScale(1.5).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.ink')).flexShrink(1)
             }
-          }.height(44).constraintSize({ maxWidth: '48%' }).backgroundColor($r('app.color.fill')).bindMenu(this.ownerMenu)
+          }.constraintSize({ minHeight: 44, maxWidth: '48%' }).padding({ left: 12, right: 12, top: 6, bottom: 6 }).backgroundColor($r('app.color.fill')).bindMenu(this.ownerMenu)
         }.width('100%')
         segments(this.choices, () => this.statuses.indexOf(this.status), i => { this.status = this.statuses[i] })
       } else {
@@ -137,7 +137,7 @@ export struct Todos {
               .fontSize(14).fontColor($r('app.color.ink')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
             Image($r('app.media.ic_chevrondown')).width(18).height(18)
           }
-        }.height(32).constraintSize({ maxWidth: '40%' }).flexShrink(1).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.fill')).borderRadius(8).bindMenu(this.ownerMenu)
+        }.constraintSize({ minHeight: 32, maxWidth: '40%' }).flexShrink(1).padding({ left: 12, right: 12, top: 6, bottom: 6 }).backgroundColor($r('app.color.fill')).borderRadius(8).bindMenu(this.ownerMenu)
       }.width('100%')
       }
       if (this.error) { signal(this.error, 'error') }

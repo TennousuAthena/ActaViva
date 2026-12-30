@@ -200,8 +200,8 @@ struct Index {
   }
   @Builder
   guideButton(label: Resource | (() => Resource), primary: boolean, click: () => void) {
-    Button(typeof label === 'function' ? label() : label, { type: ButtonType.Normal }).height(32).borderRadius(8).fontSize(14)
-      .padding({ left: 12, right: 12 }).fontColor(primary ? Color.White : $r('app.color.ink'))
+    Button(typeof label === 'function' ? label() : label, { type: ButtonType.Normal }).constraintSize({ minHeight: 32 }).borderRadius(8).fontSize(14).maxFontScale(1.4)
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 }).fontColor(primary ? Color.White : $r('app.color.ink'))
       .backgroundColor(primary ? '#0071E3' : $r('app.color.fill')).onClick(click)
   }
   @Builder
@@ -213,6 +213,9 @@ struct Index {
     }
     Column({ space: 12 }) {
       Text(this.guideText()).fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+      if (this.step === 6 && this.guideHere() && this.shelf.config.tinySelected && !this.shelf.config.tinyHasPacks) {
+        this.guideButton($r('app.string.download_packs'), false, () => { this.endGuide(); this.openPacks() })
+      }
       Row({ space: 8 }) {
         if (this.step > 0) {
           Text(this.sample ? this.step + ' / 8' : (this.step - 4) + ' / 4').fontSize(14).fontColor($r('app.color.dim'))
@@ -228,9 +231,6 @@ struct Index {
           this.guideButton($r('app.string.updates_off'), false, () => this.endGuide(false))
           this.guideButton($r('app.string.updates_on'), true, () => this.endGuide(true))
         } else {
-          if (this.step === 6 && this.shelf.config.tinySelected && !this.shelf.config.tinyHasPacks) {
-            this.guideButton($r('app.string.download_packs'), false, () => this.openPacks())
-          }
           if (this.step < 8) { this.guideButton($r('app.string.guide_skip'), false, () => this.endGuide()) }
           this.guideButton(() => this.step === 1 ? $r('app.string.open_record') : this.step === 8 ? $r('app.string.guide_end') : $r('app.string.guide_next'), true, () => this.advance())
         }

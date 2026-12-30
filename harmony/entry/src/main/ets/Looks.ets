@@ -108,8 +108,8 @@ export struct KindMark {
   build() {
     Row({ space: 4 }) {
       Image(this.icon === 'tag' ? $r('app.media.ic_tag') : symbol(this.icon)).width(15).height(15).supportSvg2(true).colorFilter(hue(this.color).ink)
-      if (this.label) { Text(this.label).fontSize(14).fontColor(hue(this.color).ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 140 }) }
-    }.height(this.label ? 24 : 28).padding({ left: 7, right: 7 }).borderRadius(8).backgroundColor(hue(this.color).fill)
+      if (this.label) { Text(this.label).fontSize(14).maxFontScale(1.4).fontColor(hue(this.color).ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 160 }) }
+    }.constraintSize({ minHeight: this.label ? 24 : 28 }).padding({ left: 7, right: 7, top: 3, bottom: 3 }).borderRadius(8).backgroundColor(hue(this.color).fill)
   }
 }
 
@@ -135,27 +135,27 @@ export struct Facets {
       if (this.detail) {
         Row({ space: 4 }) {
           Image($r('app.media.ic_add')).width(15).height(15).supportSvg2(true).colorFilter($r('app.color.dim'))
-          Text($r('app.string.tags')).fontSize(14).fontColor($r('app.color.dim'))
-        }.height(24).onClick(this.edit)
+          Text($r('app.string.tags')).fontSize(14).maxFontScale(1.5).fontColor($r('app.color.dim'))
+        }.constraintSize({ minHeight: 24 }).onClick(this.edit)
       }
       if (this.detail && !this.item.folder) {
         Row({ space: 4 }) {
           Image($r('app.media.ic_add')).width(15).height(15).supportSvg2(true).colorFilter($r('app.color.dim'))
-          Text($r('app.string.folders')).fontSize(14).fontColor($r('app.color.dim'))
-        }.height(24).onClick(this.moveMenu)
+          Text($r('app.string.folders')).fontSize(14).maxFontScale(1.5).fontColor($r('app.color.dim'))
+        }.constraintSize({ minHeight: 24 }).onClick(this.moveMenu)
       }
       if (this.item.folder && this.folder !== this.item.folder) {
         Row({ space: 4 }) {
           Image($r('app.media.ic_folder')).width(15).height(15).supportSvg2(true).colorFilter($r('app.color.dim'))
-          Text(this.item.folder).fontSize(14).fontColor($r('app.color.dim')).maxLines(1).constraintSize({ maxWidth: 160 })
+          Text(this.item.folder).fontSize(14).maxFontScale(1.5).fontColor($r('app.color.dim')).maxLines(1).constraintSize({ maxWidth: 160 })
         }.onClick(this.moveMenu)
       }
       if (this.detail) {
         ForEach(this.item.people, (name: string) => {
           Row({ space: 6 }) {
             Avatar({ name: name })
-            Text(name).fontSize(14).fontColor($r('app.color.ink')).maxLines(1).constraintSize({ maxWidth: 128 })
-          }.height(24).onClick(() => this.profile(name))
+            Text(name).fontSize(14).maxFontScale(1.5).fontColor($r('app.color.ink')).maxLines(1).constraintSize({ maxWidth: 140 })
+          }.constraintSize({ minHeight: 24 }).onClick(() => this.profile(name))
         })
       }
       if (!this.detail) {

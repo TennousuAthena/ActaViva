@@ -95,12 +95,12 @@ export struct Settings {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 6 }) {
         Image(symbol).width(18).height(18)
-        Text(label).fontSize(14).fontColor($r('app.color.ink')).fontFamily('Geist')
+        Text(label).fontSize(14).maxFontScale(1.4).fontColor($r('app.color.ink')).fontFamily('Geist')
         if (id === 'about' && this.sectionId !== id && this.updates.enabled && this.updates.result?.state === 'available') {
           Circle().width(8).height(8).fill($r('app.color.error')).accessibilityText($r('app.string.update_available'))
         }
       }
-    }.id('settings-' + id).height(36).padding({ left: 10, right: 10 }).borderRadius(8)
+    }.id('settings-' + id).constraintSize({ minHeight: 36 }).padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(8)
       .backgroundColor(this.sectionId === id ? $r('app.color.fill') : Color.Transparent)
       .onClick(() => {
         if (this.sectionId !== 'about') { this.scroller.scrollEdge(Edge.Top) }
@@ -114,20 +114,20 @@ export struct Settings {
       Image($r('app.media.ic_laptop')).width(18).height(18)
       heading($r('app.string.device'))
     }
-    Row({ space: 12 }) {
-      Text($r('app.string.language')).fontSize(14).fontColor($r('app.color.dim')).width(100)
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(6) } }) {
+      Text($r('app.string.language')).fontSize(14).fontColor($r('app.color.dim')).constraintSize({ minWidth: 100 })
       Select([{ value: $r('app.string.auto_theme') }, { value: '简体中文' }, { value: '繁體中文' }, { value: 'English' }])
         .selected(['', 'zh-Hans', 'zh-Hant', 'en'].indexOf(this.lang))
         .value(this.lang ? this.lang === 'en' ? 'English' : this.lang === 'zh-Hans' ? '简体中文' : '繁體中文' : $r('app.string.auto_theme'))
-        .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).borderRadius(8).height(40).layoutWeight(1)
+        .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).borderRadius(8).constraintSize({ minHeight: 40, minWidth: 160 }).flexGrow(1)
         .onSelect(i => this.chooseLanguage(['', 'zh-Hans', 'zh-Hant', 'en'][i]))
     }.width('100%')
-    Row({ space: 12 }) {
-      Text($r('app.string.theme')).fontSize(14).fontColor($r('app.color.dim')).width(100)
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(6) } }) {
+      Text($r('app.string.theme')).fontSize(14).fontColor($r('app.color.dim')).constraintSize({ minWidth: 100 })
       Select([{ value: $r('app.string.auto_theme') }, { value: $r('app.string.light_theme') }, { value: $r('app.string.dark_theme') }])
         .selected([-1, 1, 0].indexOf(this.appearance))
         .value(this.appearance === -1 ? $r('app.string.auto_theme') : this.appearance === 1 ? $r('app.string.light_theme') : $r('app.string.dark_theme'))
-        .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).borderRadius(8).height(40).layoutWeight(1)
+        .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).borderRadius(8).constraintSize({ minHeight: 40, minWidth: 160 }).flexGrow(1)
         .onSelect(i => {
           const mode = [-1, 1, 0][i]
           try { theme(this.ctx(), mode, true); this.appearance = mode } catch (_) { this.message = $r('app.string.failed') }
@@ -135,9 +135,9 @@ export struct Settings {
     }.width('100%')
     if (!this.mobile) {
       Row({ space: 12 }) {
-        Text($r('app.string.location')).fontSize(14).fontColor($r('app.color.dim')).width(100)
+        Text($r('app.string.location')).fontSize(14).fontColor($r('app.color.dim')).constraintSize({ minWidth: 100 })
         Text(this.store.home).fontSize(14).fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp).layoutWeight(1)
-      }.width('100%').height(40)
+      }.width('100%').constraintSize({ minHeight: 40 })
     }
     action($r('app.string.guide_start'), () => this.restartGuide(), false, () => !this.exporting && !this.recording)
     if (!this.mobile) {
@@ -148,14 +148,14 @@ export struct Settings {
       Image($r('app.media.ic_user')).width(18).height(18)
       heading($r('app.string.profile'))
     }.margin({ top: 20 })
-    Row({ space: 12 }) {
-      Text($r('app.string.owner')).fontSize(14).fontColor($r('app.color.dim')).width(100)
-      TextInput({ text: this.owner }).fontSize(14).height(40).borderRadius(8).layoutWeight(1).backgroundColor($r('app.color.fill'))
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(6) } }) {
+      Text($r('app.string.owner')).fontSize(14).fontColor($r('app.color.dim')).constraintSize({ minWidth: 100 })
+      TextInput({ text: this.owner }).fontSize(14).constraintSize({ minHeight: 40, minWidth: 160 }).borderRadius(8).flexGrow(1).backgroundColor($r('app.color.fill'))
         .fontColor($r('app.color.ink')).onChange(v => { this.owner = v; this.message = '' })
     }.width('100%')
-    Row({ space: 12 }) {
-      Text($r('app.string.aliases')).fontSize(14).fontColor($r('app.color.dim')).width(100)
-      TextInput({ text: this.aliases }).fontSize(14).height(40).borderRadius(8).layoutWeight(1).backgroundColor($r('app.color.fill'))
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(6) } }) {
+      Text($r('app.string.aliases')).fontSize(14).fontColor($r('app.color.dim')).constraintSize({ minWidth: 100 })
+      TextInput({ text: this.aliases }).fontSize(14).constraintSize({ minHeight: 40, minWidth: 160 }).borderRadius(8).flexGrow(1).backgroundColor($r('app.color.fill'))
         .fontColor($r('app.color.ink')).onChange(v => { this.aliases = v; this.message = '' })
     }.width('100%')
     if (this.owner !== this.config.owner || this.aliases !== (this.config.aliases || []).join(', ')) {
@@ -200,7 +200,7 @@ export struct Settings {
         Text(this.label()).fontSize(this.sectionId ? 22 : 28).fontWeight(FontWeight.Bold).maxFontScale(1.5)
           .fontColor($r('app.color.ink')).layoutWeight(1)
         if (!this.sectionId) {
-          Button($r('app.string.guide_end')).height(44).fontSize(16).fontColor($r('app.color.accent'))
+          Button($r('app.string.guide_end')).constraintSize({ minHeight: 44 }).fontSize(16).maxFontScale(1.4).fontColor($r('app.color.accent'))
             .backgroundColor(Color.Transparent).onClick(this.close)
         }
       }.width('100%')

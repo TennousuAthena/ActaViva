@@ -43,7 +43,7 @@ export struct TopicTree {
                 Row({ space: 8 }) {
                   Divider().width(16).color($r('app.color.selected'))
                   Text(point.text).fontSize(14 * this.zoom).lineHeight(20 * this.zoom).fontColor($r('app.color.ink')).layoutWeight(1)
-                  Text(clock(point.start)).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').maxFontScale(this.mobile ? 1.4 : 3.2).fontFeature('"tnum" 1').fontSize(14 * this.zoom).fontColor($r('app.color.dim'))
+                  Text(clock(point.start)).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').maxFontScale(1.4).fontFeature('"tnum" 1').fontSize(14 * this.zoom).fontColor($r('app.color.dim'))
                 }.width('100%').constraintSize({ minHeight: this.mobile ? Math.max(44, 36 * this.zoom) : 36 * this.zoom }).padding({ top: 4, bottom: 4 }).onClick(() => this.jump(point))
               })
             }.margin({ left: 32 }).borderWidth({ left: 1 }).borderColor($r('app.color.selected'))
@@ -66,8 +66,8 @@ export struct TopicTree {
       Row() {
         if (this.mobile) { touchIcon($r('app.media.ic_minus'), $r('app.string.zoom_out'), () => this.resize(this.zoom - 0.25)) }
         else { icon($r('app.media.ic_minus'), $r('app.string.zoom_out'), () => this.resize(this.zoom - 0.25)) }
-        Button(Math.round(this.zoom * 100) + '%', { type: ButtonType.Normal }).fontSize(14).maxFontScale(this.mobile ? 1.4 : 3.2).fontColor($r('app.color.ink'))
-          .backgroundColor(Color.Transparent).borderRadius(8).height(this.mobile ? 44 : 32).padding({ left: 8, right: 8 })
+        Button(Math.round(this.zoom * 100) + '%', { type: ButtonType.Normal }).fontSize(14).maxFontScale(1.4).fontColor($r('app.color.ink'))
+          .backgroundColor(Color.Transparent).borderRadius(8).constraintSize({ minHeight: this.mobile ? 44 : 32 }).padding({ left: 8, right: 8 })
           .accessibilityText($r('app.string.restore_layout')).onClick(() => this.restore())
         if (this.mobile) { touchIcon($r('app.media.ic_add'), $r('app.string.zoom_in'), () => this.resize(this.zoom + 0.25)) }
         else { icon($r('app.media.ic_add'), $r('app.string.zoom_in'), () => this.resize(this.zoom + 0.25)) }
@@ -157,17 +157,17 @@ export struct Meeting {
           action(this.name(line), () => { this.speaker = this.speaker === line.speaker ? -2 : line.speaker }, () => this.speaker === line.speaker)
         })
       }
-    }.width('100%').height(40).scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
+    }.width('100%').constraintSize({ minHeight: 40 }).scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
     Scroll() {
       Row({ space: 4 }) {
         ForEach(this.book.turns.filter(t => this.speaker === -2 || t.speaker === this.speaker), (line: LiveLine) => {
           Button({ type: ButtonType.Normal }) {
-            Text(clock(line.start)).fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.accent'))
-          }.height(28).padding({ left: 8, right: 8 })
+            Text(clock(line.start)).fontFeature('"tnum" 1').fontSize(14).maxFontScale(1.4).fontColor($r('app.color.accent'))
+          }.constraintSize({ minHeight: 28 }).padding({ left: 8, right: 8, top: 4, bottom: 4 })
             .backgroundColor($r('app.color.tint')).fontColor($r('app.color.accent')).borderRadius(8).onClick(() => this.jump({ start: line.start, index: line.index, text: line.text }))
         })
       }
-    }.width('100%').height(28).scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
+    }.width('100%').constraintSize({ minHeight: 28 }).scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
   }
   @Builder
   meter(symbol: Resource, label: Resource, system: boolean) {
@@ -197,8 +197,8 @@ export struct Meeting {
         }.width(88).height(44).backgroundColor('#0071E3').onClick(() => this.session.pause())
           .accessibilityText(this.session.paused ? $r('app.string.resume') : $r('app.string.pause'))
         Row() {
-          Button($r('app.string.live_finish'), { type: ButtonType.Capsule }).height(44).fontSize(14)
-            .padding({ left: 12, right: 12 }).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
+          Button($r('app.string.live_finish'), { type: ButtonType.Capsule }).constraintSize({ minHeight: 44 }).fontSize(14).maxFontScale(1.4)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 }).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
             .onClick(() => this.session.finish())
         }.layoutWeight(1).justifyContent(FlexAlign.End)
       }.width('100%').enabled(!this.session.busy)
@@ -250,10 +250,10 @@ export struct Meeting {
             Column({ space: 4 }) {
               Row({ space: 8 }) {
                 if (line.speaker >= 0) { Avatar({ name: line.name || this.getUIContext().getHostContext()!.resourceManager.getStringSync($r('app.string.speaker_label').id, String(line.speaker + 1)), diameter: 24 }) }
-                Text(this.name(line)).maxFontScale(this.mobile ? 1.5 : 3.2)
+                Text(this.name(line)).maxFontScale(1.5)
                   .fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
                 if (this.mobile) { Blank() }
-                Text(clock(line.start)).maxFontScale(this.mobile ? 1.4 : 3.2).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.dim'))
+                Text(clock(line.start)).maxFontScale(1.4).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.dim'))
               }.width(this.mobile ? '100%' : 'auto')
               Text(line.text).fontSize(16).lineHeight(28).fontColor($r('app.color.ink')).copyOption(CopyOptions.LocalDevice)
             }.width('100%').alignItems(HorizontalAlign.Start).padding(8).borderRadius(8)
@@ -292,7 +292,7 @@ export struct Meeting {
             Row({ space: 8 }) {
               if (this.book.turns[point.index]) { caption(() => this.name(this.book.turns[point.index])) }
               Text(branch.title).fontSize(14).fontColor($r('app.color.dim')).maxLines(1).layoutWeight(1)
-              Text(clock(point.start)).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').maxFontScale(this.mobile ? 1.4 : 3.2).fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.accent'))
+              Text(clock(point.start)).fontFamily(this.mobile ? 'Geist Mono' : 'HarmonyOS Sans').maxFontScale(1.4).fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.accent'))
             }.width('100%')
           }.alignItems(HorizontalAlign.Start).width('100%').onClick(() => this.jump(point))
         })
@@ -462,13 +462,13 @@ export struct Meeting {
             Text(this.session.paused ? $r('app.string.resume') : $r('app.string.pause')).fontSize(16).fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.accent')).maxLines(1).maxFontScale(1.4)
           }
-        }.height(48).layoutWeight(1).padding(4).backgroundColor($r('app.color.fill')).onClick(() => this.session.pause())
+        }.constraintSize({ minHeight: 48 }).layoutWeight(1).padding({ left: 12, right: 12, top: 8, bottom: 8 }).backgroundColor($r('app.color.fill')).onClick(() => this.session.pause())
         Button({ type: ButtonType.Capsule }) {
           Row({ space: 8 }) {
             Row().width(16).height(16).borderRadius(4).backgroundColor(Color.White)
             Text($r('app.string.finish')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(Color.White).maxLines(1).maxFontScale(1.4)
           }
-        }.height(48).layoutWeight(1).padding(4).backgroundColor('#0071E3').onClick(() => this.session.finish())
+        }.constraintSize({ minHeight: 48 }).layoutWeight(1).padding({ left: 12, right: 12, top: 8, bottom: 8 }).backgroundColor('#0071E3').onClick(() => this.session.finish())
       }.width('100%').constraintSize({ maxWidth: 656 }).enabled(!this.session.busy)
     }.width('100%').height('100%').padding({ left: 16, right: 16, top: 8, bottom: 12 })
       .onAreaChange((_, area) => {

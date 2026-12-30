@@ -5,15 +5,19 @@ import { common } from '@kit.AbilityKit'
 import { unifiedDataChannel, uniformDataStruct, uniformTypeDescriptor } from '@kit.ArkData'
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit'
 import { Settings } from '../Settings'
+import { LanguagePacks } from '../LanguagePacks'
+import { Recording } from '../Recording'
+import { Meeting } from '../Meeting'
+import { GuideTargets } from '../Guide'
 import { Updates } from '../Updates'
 import { fragments } from '../Controls'
-import { SilenceWatch } from '../Recorder'
+import { RecordingSession, SilenceWatch } from '../Recorder'
 import { Mixer, Notebook } from '../Notebook'
 import { Track, Player } from '../Audio'
 import { LocalSpeech, transcribeWithFallback } from '../Speech'
 import { PackDownloads, Transcriptions } from '../Transfers'
 import { decodeAudio, droppedFiles, importDocuments } from '../Documents'
-import { Store, Shelf, Detail, Models, Answer, Hit, Reach, FolderGone, Payload, TinyPack, Line } from '../Store'
+import { Store, Shelf, Detail, Models, Answer, Hit, Reach, FolderGone, Payload, TinyPack, Line, Portrait } from '../Store'
 
 interface Guide { show: boolean; sample: string }
 interface Fixes { corrections: number[]; recordings: number; lines: number }
@@ -25,12 +29,19 @@ interface PacksReady { ready: boolean }
 @Entry
 @Component
 struct Index {
+  @Provide people: Portrait[] = []
+  @Provide targets: GuideTargets = new GuideTargets()
   @State state: string = 'ActaViva'
   @State completed: string[] = []
   private store: Store = new Store()
   @State private narrow?: Models = undefined
   @State private updates: Updates = new Updates(this.store)
   @State private narrowDownloads: PackDownloads = new PackDownloads(this.store)
+  @State private visual: string = ''
+  @State private visualConfig: Models = { asr: { url: '', model: '' }, llm: { url: '', model: '' } }
+  @State private visualRecID: string = ''
+  @State private visualTranscriptions: Transcriptions = new Transcriptions(this.store)
+  @State private visualSession: RecordingSession = new RecordingSession(this.store)
   private async checkSections(config: Models): Promise<void> {
     this.narrow = config
     try {
@@ -231,7 +242,8 @@ struct Index {
     this.report('PASS TinyASR pack delete')
   }
   aboutToAppear(): void {
-    this.test().then(() => this.snapshot()).catch((e: Error) => this.report('FAIL ' + this.state + ' ' + e.message.substring(0, 150)))
+    this.test().then(() => { if (!this.visual) { return this.snapshot() } return Promise.resolve() })
+      .catch((e: Error) => this.report('FAIL ' + this.state + ' ' + e.message.substring(0, 150)))
   }
   // Capture only this test component, never the desktop or other windows.
   private async snapshot(): Promise<void> {
@@ -245,8 +257,77 @@ struct Index {
       finally { fs.closeSync(file) }
     } finally { await packer.release(); await bitmap.release() }
   }
+  private async runVisual(ctx: common.UIAbilityContext, mode: string): Promise<void> {
+    const db = this.store
+    db.home = ctx.filesDir + '/ActaViva-visual'
+    if (fs.accessSync(db.home)) { fs.rmdirSync(db.home) }
+    await db.call<Shelf>('open')
+    this.visualConfig = await db.call<Models>('config')
+    if (mode === 'checksum' || mode === 'offline') {
+      await this.setPacksMode(mode === 'checksum' ? 'corrupt' : 'offline')
+      this.visual = 'packs'
+      await new Promise<void>(ok => setTimeout(ok, 300))
+      await this.narrowDownloads.download('zh.tzf.gz')
+      this.report('VISUAL_READY ' + mode)
+      return
+    }
+    await this.setPacksMode('normal')
+    await this.narrowDownloads.download('zh.tzf.gz')
+    this.visualConfig = await db.call<Models>('config')
+    const samples = await ctx.resourceManager.getRawFileContent('test.pcm')
+    if (mode === 'transcribing') {
+      const dir = await db.call<string>('start', { mic: true })
+      const track = new Track(dir, false, () => {}, () => {})
+      for (let i = 0; i < 16; i++) { track.append(samples.slice().buffer as ArrayBuffer) }
+      await track.close()
+      const recId = await db.call<string>('finish', { value: dir })
+      this.visualRecID = recId
+      this.visual = 'recording'
+      await new Promise<void>(ok => setTimeout(ok, 400))
+      const run = this.visualTranscriptions.startService(recId, 'auto', false)
+      this.report('VISUAL_READY transcribing')
+      await run
+      this.report('VISUAL_DONE transcribing')
+      return
+    }
+    if (mode === 'live') {
+      const dir = await db.call<string>('start', { mic: true })
+      const liveTrack = new Track(dir, false, () => {}, () => {})
+      liveTrack.append(samples.slice().buffer as ArrayBuffer)
+      liveTrack.append(new ArrayBuffer(32000))
+      this.visualSession.syncConfig(this.visualConfig)
+      this.visualSession.active = true
+      this.visualSession.mic = true
+      this.visualSession.preview = true
+      this.visualSession.previewMode = 'tiny'
+      this.visualSession.elapsed = 12
+      this.visualSession.book = new Notebook(db, dir)
+      this.visual = 'live'
+      const lines: Line[] = []
+      const stopPrev = db.streamPreview(dir, true, false, (turns: Line[]) => {
+        for (const l of turns) { lines.push(l); this.visualSession.book.append(l, 0) }
+      }, () => {})
+      for (let i = 0; i < 120 && !lines.length; i++) { await new Promise<void>(ok => setTimeout(ok, 100)) }
+      stopPrev()
+      await liveTrack.close()
+      this.visualSession.book.draft = '正在确认下周发布时间……'
+      this.visualSession.book.revision++
+      this.report('VISUAL_READY live lines=' + lines.length)
+    }
+  }
   async test(): Promise<void> {
-    const ctx = this.getUIContext().getHostContext()!
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext
+    const visualMarker = ctx.cacheDir + '/test-visual'
+    if (fs.accessSync(visualMarker)) {
+      await this.runVisual(ctx, fs.readTextSync(visualMarker).trim())
+      return
+    }
+    const fontScale = ctx.config?.fontSizeScale ?? 1
+    this.check(fontScale >= 1 && fontScale <= 3.21, 'fontScale range: ' + fontScale)
+    if (fs.accessSync(ctx.cacheDir + '/test-large-font')) {
+      this.check(fontScale > 1.2, 'expected large system fontScale, got ' + fontScale)
+    }
+    this.report('PASS system font scale (' + fontScale + ')')
     const db = this.store
     db.home = ctx.filesDir + '/ActaViva-test'
     this.report('opening')
@@ -527,6 +608,22 @@ struct Index {
       Column() {
         Settings({ store: this.store, updates: this.updates, downloads: this.narrowDownloads, config: this.narrow })
       }.width(380).height(480)
+    } else if (this.visual === 'packs') {
+      Scroll() {
+        Column() {
+          LanguagePacks({ store: this.store, downloads: this.narrowDownloads, config: this.visualConfig, mobile: false,
+            back: () => {}, changed: (next: Models) => { this.visualConfig = next } })
+        }.width('100%').constraintSize({ maxWidth: 760 }).padding(32)
+      }.width('100%').height('100%').backgroundColor($r('app.color.page'))
+    } else if (this.visual === 'recording') {
+      Column() {
+        Recording({ mobile: false, store: this.store, transcriptions: this.visualTranscriptions, recID: this.visualRecID,
+          config: this.visualConfig, tags: [], kinds: [], folders: [], initialTime: -1, back: () => {}, settings: () => {}, openPacks: () => {} })
+      }.width('100%').height('100%').padding(24).backgroundColor($r('app.color.page'))
+    } else if (this.visual === 'live') {
+      Column() {
+        Meeting({ mobile: false, session: this.visualSession, book: this.visualSession.book, model: '', back: () => {}, settings: () => {} })
+      }.width('100%').height('100%').padding(24).backgroundColor($r('app.color.page'))
     } else {
       Column({ space: 10 }) {
         Text('ActaViva').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))

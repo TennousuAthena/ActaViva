@@ -63,7 +63,8 @@ export struct AgentSettings {
   }
   @Builder
   permission(label: Resource, mode: string) {
-    Button(label, { type: ButtonType.Normal }).height(36).fontSize(14).borderRadius(8).fontColor($r('app.color.ink'))
+    Button(label, { type: ButtonType.Normal }).constraintSize({ minHeight: 36 }).fontSize(14).maxFontScale(1.4).borderRadius(8).fontColor($r('app.color.ink'))
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
       .backgroundColor(this.info.mode === mode ? $r('app.color.page') : Color.Transparent).onClick(() => this.access(mode))
   }
   build() {
@@ -85,7 +86,7 @@ export struct AgentSettings {
       } else {
         Row({ space: 12 }) {
           caption($r('app.string.agent_port'))
-          TextInput({ text: this.portInput }).type(InputType.Number).fontSize(14).height(40).width(120).borderRadius(8)
+          TextInput({ text: this.portInput }).type(InputType.Number).fontSize(14).constraintSize({ minHeight: 40 }).width(120).borderRadius(8)
             .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => { this.portInput = v })
         }
       }

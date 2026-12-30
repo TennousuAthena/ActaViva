@@ -95,6 +95,11 @@ done
 for lib in libactaviva.so libactaviva_session.so libactaviva_core.so libtinyasr.so; do
   unzip -p "$handheld" "libs/arm64-v8a/$lib" >/dev/null
 done
+for file in "$hap" "$handheld"; do
+  unzip -p "$file" resources/base/profile/configuration.json | grep -q '"fontSizeScale":"followSystem"' || {
+    echo "Missing followSystem font configuration in $file" >&2; exit 1
+  }
+done
 if unzip -Z1 "$handheld" | grep 'library.bin'; then
   echo 'Handheld devices reject packaged executables' >&2; exit 1
 fi

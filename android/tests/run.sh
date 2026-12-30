@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 mode=${1:?phone or tablet}
 case $mode in phone) model=pixel_9 ;; tablet) model=pixel_tablet ;; *) exit 2 ;; esac
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
-out=$PWD/build/mobile/shots/android
+out=${ACTAVIVA_ANDROID_OUT:-$PWD/build/mobile/shots/android}
 mkdir -p "$out"
 work=$(mktemp -d)
 export ADB_MDNS_AUTO_CONNECT=0 ADB_USB=0 ADB_MDNS=0

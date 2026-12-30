@@ -117,12 +117,12 @@ export struct Vocabulary {
       Toggle({ type: ToggleType.Switch, isOn: this.data.autofix }).selectedColor($r('app.color.accent'))
         .onChange(on => { if (on !== this.data.autofix) { this.submit('autofix', { enabled: on }) } })
     }.width('100%')
-    TextInput({ text: this.name, placeholder: $r('app.string.word') }).height(40).fontSize(14).borderRadius(8)
+    TextInput({ text: this.name, placeholder: $r('app.string.word') }).constraintSize({ minHeight: 40 }).fontSize(14).borderRadius(8)
       .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => { this.name = v; this.conflicts = {} })
-    TextInput({ text: this.heard, placeholder: $r('app.string.heard') }).height(40).fontSize(14).borderRadius(8)
+    TextInput({ text: this.heard, placeholder: $r('app.string.heard') }).constraintSize({ minHeight: 40 }).fontSize(14).borderRadius(8)
       .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => { this.heard = v; this.conflicts = {} })
     Row({ space: 12 }) {
-      TextInput({ text: this.note, placeholder: $r('app.string.note') }).height(40).fontSize(14).borderRadius(8).layoutWeight(1)
+      TextInput({ text: this.note, placeholder: $r('app.string.note') }).constraintSize({ minHeight: 40 }).fontSize(14).borderRadius(8).layoutWeight(1)
         .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => { this.note = v })
       action($r('app.string.add'), () => this.saveWord(), true, () => !!this.name.trim())
     }.width('100%')
@@ -130,26 +130,26 @@ export struct Vocabulary {
       ForEach(Object.keys(this.conflicts), (form: string) => {
         caption($r('app.string.heard_owner', form, this.conflicts[form].join(' · ')))
       })
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         action($r('app.string.cancel'), () => { this.conflicts = {} })
         action($r('app.string.heard_both'), () => this.saveWord(false))
         action(() => $r('app.string.heard_move', this.name), () => this.saveWord(true), true)
-      }
+      }.width('100%')
     }
     if (this.pasting) {
       TextArea({ text: this.pasted }).height(112).fontSize(14).onChange(v => { this.pasted = v; this.preview = undefined })
       if (this.preview) {
         caption(() => $r('app.string.word_summary', String(this.preview!.added), String(this.preview!.updated), String(this.preview!.skipped?.length || 0)))
       }
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         action($r('app.string.cancel'), () => { this.pasted = ''; this.pasting = false; this.preview = undefined })
         action(() => this.preview ? $r('app.string.import_file') : $r('app.string.preview_words'), () => this.paste(!!this.preview), true, () => !!this.pasted.trim())
-      }
+      }.width('100%')
     } else {
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         action($r('app.string.paste_words'), () => { this.pasting = true })
         if (this.mobile) { action($r('app.string.mobile_word_file'), () => this.pickFile()) }
-      }
+      }.width('100%')
     }
     if (this.undoImport) { action($r('app.string.undo'), () => this.submit('undoPaste', { index: this.undoImport })) }
     else if (this.data.removed?.word) {
@@ -161,10 +161,10 @@ export struct Vocabulary {
       Search({ value: this.query, placeholder: $r('app.string.search_terms') }).height(40).onChange(v => { this.query = v })
     }
     ForEach(this.filtered(), (word: Word) => {
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         Column({ space: 4 }) {
           Text(word.word).fontSize(16).fontColor($r('app.color.ink'))
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8) } }) {
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
             ForEach(word.heard || [], (form: string) => {
               Row({ space: 4 }) {
                 caption(form)
@@ -174,10 +174,12 @@ export struct Vocabulary {
             })
           }.width('100%')
           if (word.note) { caption(word.note) }
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        action($r('app.string.add'), () => { this.reset(); this.name = word.word; this.note = word.note })
-        if (word.heard?.length) { action($r('app.string.apply_old'), () => this.confirm('applyWord', word.word, { value: word.word })) }
-        action($r('app.string.remove'), () => this.confirm('dropWord', word.word, { value: word.word }))
+        }.constraintSize({ minWidth: 160 }).flexGrow(1).alignItems(HorizontalAlign.Start)
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          action($r('app.string.add'), () => { this.reset(); this.name = word.word; this.note = word.note })
+          if (word.heard?.length) { action($r('app.string.apply_old'), () => this.confirm('applyWord', word.word, { value: word.word })) }
+          action($r('app.string.remove'), () => this.confirm('dropWord', word.word, { value: word.word }))
+        }
       }.width('100%')
     })
   }
@@ -246,13 +248,13 @@ export struct Vocabulary {
         action($r('app.string.remove'), () => this.submit('dropKind', { id: this.kindId, value: this.baseKind }), true)
       }
     } else if (this.editing) {
-      TextInput({ text: this.name, placeholder: $r('app.string.name') }).height(40).fontSize(14).borderRadius(8)
+      TextInput({ text: this.name, placeholder: $r('app.string.name') }).constraintSize({ minHeight: 40 }).fontSize(14).borderRadius(8)
         .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => { this.name = v; this.conflicts = {} })
       if (this.editing === 'kind' && !this.data.kinds.find(k => k.id === this.kindId)?.built_in) {
         Select(this.data.kinds.filter(k => k.built_in).map((k: Kind): SelectOption => ({ value: k.name })))
-          .value(this.data.kinds.find(k => k.id === this.baseKind)?.name || '')
+          .value(this.data.kinds.find(k => k.id === this.baseKind)?.name || '').constraintSize({ minHeight: 40 })
           .onSelect(i => { this.baseKind = this.data.kinds.filter(k => k.built_in)[i].id })
-        TextInput({ text: this.note, placeholder: $r('app.string.kind_hint') }).height(40).fontSize(14).borderRadius(8)
+        TextInput({ text: this.note, placeholder: $r('app.string.kind_hint') }).constraintSize({ minHeight: 40 }).fontSize(14).borderRadius(8)
           .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).onChange(v => { this.note = v })
       }
       Row({ space: 8 }) {
@@ -264,36 +266,44 @@ export struct Vocabulary {
       }
     }
     ForEach(this.data.kinds, (kind: Kind) => {
-      Row({ space: 8 }) {
-        KindMark({ icon: kind.icon || '', color: kind.color || '' }).accessibilityText($r('app.string.pick_look'))
-          .onClick(() => this.pick(kind.id, kind.icon || 'folder', kind.color || 'gray'))
-        Text(kind.name).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
-        caption(String(kind.count))
-        Button({ type: ButtonType.Normal }) { Image($r('app.media.ic_more')).width(18).height(18) }
-          .height(36).width(36).padding(0).backgroundColor(Color.Transparent).accessibilityText($r('app.string.more')).bindMenu(this.order(kind))
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+        Row({ space: 8 }) {
+          KindMark({ icon: kind.icon || '', color: kind.color || '' }).accessibilityText($r('app.string.pick_look'))
+            .onClick(() => this.pick(kind.id, kind.icon || 'folder', kind.color || 'gray'))
+          Text(kind.name).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
+          caption(String(kind.count))
+          Button({ type: ButtonType.Normal }) { Image($r('app.media.ic_more')).width(18).height(18) }
+            .height(36).width(36).padding(0).backgroundColor(Color.Transparent).accessibilityText($r('app.string.more')).bindMenu(this.order(kind))
+        }.constraintSize({ minWidth: 160 }).flexGrow(1)
         if (!kind.built_in) {
-          action($r('app.string.edit'), () => {
-            this.kindId = kind.id; this.baseKind = kind.base; this.name = kind.name; this.note = kind.hint; this.editing = 'kind'
-          })
-          action($r('app.string.remove'), () => {
-            this.kindId = kind.id
-            const others = this.data.kinds.filter(k => k.id !== kind.id)
-            this.baseKind = others.find(k => k.base === kind.base)?.id || others[0]?.id || 'auto'
-            this.editing = 'remove'
-          })
+          Row({ space: 8 }) {
+            action($r('app.string.edit'), () => {
+              this.kindId = kind.id; this.baseKind = kind.base; this.name = kind.name; this.note = kind.hint; this.editing = 'kind'
+            })
+            action($r('app.string.remove'), () => {
+              this.kindId = kind.id
+              const others = this.data.kinds.filter(k => k.id !== kind.id)
+              this.baseKind = others.find(k => k.base === kind.base)?.id || others[0]?.id || 'auto'
+              this.editing = 'remove'
+            })
+          }
         }
       }.width('100%').constraintSize({ minHeight: 32 }).bindContextMenu(this.order(kind), ResponseType.RightClick)
     })
     heading($r('app.string.tags'))
     if (!this.data.tags.length) { caption($r('app.string.words_missing')) }
     ForEach(this.data.tags, (tag: Tag) => {
-      Row({ space: 8 }) {
-        KindMark({ icon: 'tag', color: tag.color || '' }).accessibilityText($r('app.string.pick_look'))
-          .onClick(() => this.pick(tag.name, '', tag.color || 'gray'))
-        Text(tag.name).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
-        caption(String(tag.count))
-        action($r('app.string.rename'), () => { this.reset(); this.kindId = this.name = tag.name; this.editing = 'tag' })
-        action($r('app.string.remove'), () => this.confirm('dropTag', tag.name, { value: tag.name }))
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+        Row({ space: 8 }) {
+          KindMark({ icon: 'tag', color: tag.color || '' }).accessibilityText($r('app.string.pick_look'))
+            .onClick(() => this.pick(tag.name, '', tag.color || 'gray'))
+          Text(tag.name).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
+          caption(String(tag.count))
+        }.constraintSize({ minWidth: 160 }).flexGrow(1)
+        Row({ space: 8 }) {
+          action($r('app.string.rename'), () => { this.reset(); this.kindId = this.name = tag.name; this.editing = 'tag' })
+          action($r('app.string.remove'), () => this.confirm('dropTag', tag.name, { value: tag.name }))
+        }
       }.width('100%')
     })
   }

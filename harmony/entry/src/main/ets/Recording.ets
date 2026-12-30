@@ -1,4 +1,4 @@
-import { SegmentButtonV2Items } from '@kit.ArkUI'
+import { LengthMetrics, SegmentButtonV2Items } from '@kit.ArkUI'
 import { segments, splitMobilePage, touchIcon, PageBack } from './Controls'
 import { GuideTargets } from './Guide'
 import { language } from './Theme'
@@ -517,7 +517,7 @@ export struct Recording {
             else { this.assign(index, this.speakers[i] ?? -1) }
           })
       }
-    }.width('100%').height(36)
+    }.width('100%').constraintSize({ minHeight: 36 })
   }
   @Builder
   editor(line?: Line) {
@@ -572,7 +572,7 @@ export struct Recording {
   participantsBar() {
     if (this.renameID >= 0) {
       Row({ space: 6 }) {
-        TextInput({ text: this.speakerName, placeholder: $r('app.string.name') }).height(36).layoutWeight(1)
+        TextInput({ text: this.speakerName, placeholder: $r('app.string.name') }).constraintSize({ minHeight: 40 }).layoutWeight(1)
           .onChange(s => { this.speakerName = s }).onSubmit(() => { if (this.speakerName.trim()) { this.renamePerson(this.renameID, this.speakerName) } })
         action($r('app.string.cancel'), () => { this.renameID = -1 })
         action($r('app.string.save'), () => this.renamePerson(this.renameID, this.speakerName), true, () => !!this.speakerName.trim())
@@ -583,14 +583,14 @@ export struct Recording {
           ForEach(this.participants(), (id: number, i: number) => {
             Row({ space: 6 }) {
               Avatar({ name: this.speakerLabel(id) })
-              Text(this.speakerLabel(id)).fontSize(14).maxFontScale(this.mobile ? 1.35 : 3.2).fontColor($r('app.color.ink')).maxLines(1)
-            }.height(this.mobile ? 44 : 32).padding({ left: 8, right: 8 }).borderRadius(8).backgroundColor($r('app.color.fill'))
+              Text(this.speakerLabel(id)).fontSize(14).maxFontScale(1.35).fontColor($r('app.color.ink')).maxLines(1)
+            }.constraintSize({ minHeight: this.mobile ? 44 : 32 }).padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(8).backgroundColor($r('app.color.fill'))
               .onClick(() => { this.speakerName = this.detail!.speakers[String(id)] || ''; this.renameID = id })
               .bindContextMenu(this.speakerMenu(id), this.mobile ? ResponseType.LongPress : ResponseType.RightClick)
               .onAreaChange((_, area: Area) => { if (i === 1) { this.targets.set(3, area) } })
           }, (id: number) => id + ':' + this.speakerLabel(id))
         }
-      }.scrollable(ScrollDirection.Horizontal).width('100%').align(Alignment.Start).height(this.mobile ? 44 : 36)
+      }.scrollable(ScrollDirection.Horizontal).width('100%').align(Alignment.Start).constraintSize({ minHeight: this.mobile ? 44 : 36 })
     } else if (this.wide) { heading($r('app.string.transcript')) }
   }
   private beginFix(): void {
@@ -622,13 +622,15 @@ export struct Recording {
       Column({ space: 8 }) {
         Text($r('app.string.fix_title', this.fixing)).fontSize(16).fontColor($r('app.color.ink'))
         Row({ space: 8 }) {
-          TextInput({ text: this.spelling, placeholder: $r('app.string.word') }).layoutWeight(1).height(40).onChange(s => { this.spelling = s })
+          TextInput({ text: this.spelling, placeholder: $r('app.string.word') }).layoutWeight(1).constraintSize({ minHeight: 40 }).onChange(s => { this.spelling = s })
           Select([{ value: $r('app.string.fix_recording') }, { value: $r('app.string.library') }]).selected(this.everywhere ? 1 : 0)
-            .value(this.everywhere ? $r('app.string.library') : $r('app.string.fix_recording')).onSelect(i => { this.everywhere = i === 1 })
+            .value(this.everywhere ? $r('app.string.library') : $r('app.string.fix_recording')).constraintSize({ minHeight: 40 }).onSelect(i => { this.everywhere = i === 1 })
         }.width('100%')
-        Row({ space: 6 }) {
-          Checkbox().select(this.learn).onChange(v => { this.learn = v })
-          Text($r('app.string.learn_word')).fontSize(14).fontColor($r('app.color.ink')).layoutWeight(1)
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          Row({ space: 6 }) {
+            Checkbox().select(this.learn).onChange(v => { this.learn = v })
+            Text($r('app.string.learn_word')).fontSize(14).fontColor($r('app.color.ink'))
+          }
           action($r('app.string.cancel'), () => { this.fixing = this.selection = '' })
           action($r('app.string.fix_all'), () => this.applyFix(), true, () => !!this.spelling.trim() && this.spelling.trim() !== this.fixing)
         }.width('100%')
@@ -661,10 +663,10 @@ export struct Recording {
     if (this.detail?.gapNotice && !this.busy && !this.transcribing()) {
       Column({ space: 8 }) {
         signal(this.detail.gapNotice, 'info')
-        Row({ space: 8 }) {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
           action($r('app.string.download_packs'), () => this.openPacks(), true)
           action($r('app.string.retranscribe'), () => this.request('transcribe', false, true))
-        }
+        }.width('100%')
       }.width('100%').alignItems(HorizontalAlign.Start)
     }
     if (!this.detail!.lines.length) {
@@ -720,7 +722,7 @@ export struct Recording {
                     Text(this.speakerLabel(line.speaker)).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
                       .onClick(() => this.editLine(line))
                   }
-                  Text(clock(line.start)).maxFontScale(this.mobile ? 1.4 : 3.2).fontSize(14).fontFamily(this.mobile ? 'Geist Mono' : 'Geist').fontFeature('"tnum" 1')
+                  Text(clock(line.start)).maxFontScale(1.4).fontSize(14).fontFamily(this.mobile ? 'Geist Mono' : 'Geist').fontFeature('"tnum" 1')
                     .fontColor(this.state === 'playing' && this.seconds >= line.start && this.seconds < line.end ? $r('app.color.accent') : $r('app.color.dim'))
                     .lineHeight(24).onClick(() => this.play(line.start))
                 }
@@ -905,8 +907,8 @@ export struct Recording {
           destination(this.config.insight.privacy)
           Flex({ wrap: FlexWrap.Wrap }) {
             ForEach(['sprout', 'critique', 'interrogate', 'polish'], (kind: string) => {
-              Button(this.insightLabel(kind), { type: ButtonType.Normal }).height(this.mobile ? 44 : 36).fontSize(14).borderRadius(8)
-                .fontColor($r('app.color.ink')).backgroundColor($r('app.color.fill')).margin({ right: 8, bottom: 8 })
+              Button(this.insightLabel(kind), { type: ButtonType.Normal }).constraintSize({ minHeight: this.mobile ? 44 : 36 }).fontSize(14).maxFontScale(1.5).borderRadius(8)
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 }).fontColor($r('app.color.ink')).backgroundColor($r('app.color.fill')).margin({ right: 8, bottom: 8 })
                 .onClick(() => this.generate(kind))
             })
           }.width('100%')
@@ -947,7 +949,7 @@ export struct Recording {
         }
         if (!this.wide) { this.choice($r('app.string.transcript'), 0) }
       }
-    }.width('100%').scrollable(ScrollDirection.Horizontal).align(Alignment.Start).height(36).enabled(!this.busy)
+    }.width('100%').scrollable(ScrollDirection.Horizontal).align(Alignment.Start).constraintSize({ minHeight: 36 }).enabled(!this.busy)
   }
   @Builder
   notesPane() {
@@ -961,7 +963,7 @@ export struct Recording {
   }
   @Builder
   choice(title: Resource, value: number) {
-    Button(title, { type: ButtonType.Normal }).fontSize(14).height(32).borderRadius(8).fontColor($r('app.color.ink'))
+    Button(title, { type: ButtonType.Normal }).fontSize(14).maxFontScale(1.4).constraintSize({ minHeight: 32 }).padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(8).fontColor($r('app.color.ink'))
       .backgroundColor(value === (this.wide && this.tab === 0 ? 1 : this.tab) ? $r('app.color.fill') : Color.Transparent).onClick(() => { this.tab = value })
   }
   @State smallHeight: boolean = false
@@ -976,7 +978,7 @@ export struct Recording {
   @Builder
   gaps() {
     if (this.detail?.interruptions?.length) {
-      Button($r('app.string.gap_count', String(this.detail!.interruptions!.length))).height(44).fontSize(14)
+      Button($r('app.string.gap_count', String(this.detail!.interruptions!.length))).constraintSize({ minHeight: 44 }).fontSize(14)
         .maxFontScale(1.5).fontColor($r('app.color.accent')).backgroundColor(Color.Transparent).padding(0)
         .onClick(() => {
           const ctx = this.getUIContext().getHostContext()!
@@ -1010,18 +1012,20 @@ export struct Recording {
         .enabled(!this.editingActive() && !this.busy)
     }.width('100%')
     if (this.renaming) {
-      Row() {
-        TextInput({ text: this.title }).layoutWeight(1).height(44).onChange(s => { this.title = s })
-        action($r('app.string.save'), () => this.work(async () => {
-          await this.store.call<boolean>('rename', { id: this.recID, value: this.title }); this.renaming = false; await this.refresh()
-        }), true, () => !!this.title.trim())
-        action($r('app.string.cancel'), () => { this.renaming = false })
-      }.width('100%')
+      Column({ space: 8 }) {
+        TextInput({ text: this.title }).width('100%').constraintSize({ minHeight: 44 }).onChange(s => { this.title = s })
+        Row({ space: 8 }) {
+          action($r('app.string.cancel'), () => { this.renaming = false })
+          action($r('app.string.save'), () => this.work(async () => {
+            await this.store.call<boolean>('rename', { id: this.recID, value: this.title }); this.renaming = false; await this.refresh()
+          }), true, () => !!this.title.trim())
+        }
+      }.width('100%').alignItems(HorizontalAlign.End)
     } else if (this.classifying) {
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         Select(this.kinds.map((k: Kind): SelectOption => ({ value: k.name })))
-          .value(this.kinds.find(k => k.id === this.kind)?.name || $r('app.string.kind')).onSelect(i => { this.kind = this.kinds[i].id })
-        TextInput({ text: this.tagsText, placeholder: $r('app.string.tag_hint') }).height(44).layoutWeight(1).fontSize(16)
+          .value(this.kinds.find(k => k.id === this.kind)?.name || $r('app.string.kind')).constraintSize({ minHeight: 44 }).onSelect(i => { this.kind = this.kinds[i].id })
+        TextInput({ text: this.tagsText, placeholder: $r('app.string.tag_hint') }).constraintSize({ minHeight: 44, minWidth: 160 }).flexGrow(1).fontSize(16)
           .fontColor($r('app.color.ink')).onChange(v => { this.tagsText = v })
       }.width('100%')
       Row({ space: 12 }) {
@@ -1092,7 +1096,7 @@ export struct Recording {
           if (this.transcriptions.progressOf(this.recID) >= 0) {
             Progress({ value: this.transcriptions.progressOf(this.recID), total: 100, type: ProgressType.Linear })
               .color($r('app.color.accent')).backgroundColor($r('app.color.selected')).layoutWeight(1)
-            Text(String(this.transcriptions.progressOf(this.recID)) + '%').fontSize(14).fontFeature('"tnum" 1').fontColor($r('app.color.dim'))
+            Text(String(this.transcriptions.progressOf(this.recID)) + '%').fontSize(14).maxFontScale(1.4).fontFeature('"tnum" 1').fontColor($r('app.color.dim'))
           } else {
             LoadingProgress().height(20).width(20).color($r('app.color.accent'))
             Text(this.transcriptions.textOf(this.recID) || $r('app.string.transcribing')).layoutWeight(1).maxLines(2).fontSize(14).fontColor($r('app.color.dim'))
@@ -1212,7 +1216,7 @@ export struct Recording {
           if (this.transcriptions.progressOf(this.recID) >= 0) {
             Progress({ value: this.transcriptions.progressOf(this.recID), total: 100, type: ProgressType.Linear })
               .color($r('app.color.accent')).backgroundColor($r('app.color.selected')).layoutWeight(1)
-            Text(String(this.transcriptions.progressOf(this.recID)) + '%').fontSize(14).fontFeature('"tnum" 1').fontColor($r('app.color.dim'))
+            Text(String(this.transcriptions.progressOf(this.recID)) + '%').fontSize(14).maxFontScale(1.4).fontFeature('"tnum" 1').fontColor($r('app.color.dim'))
           } else {
             LoadingProgress().height(20).width(20).color($r('app.color.accent'))
             Text(this.transcriptions.textOf(this.recID) || $r('app.string.transcribing')).layoutWeight(1).maxLines(2).fontSize(14).fontColor($r('app.color.dim'))
