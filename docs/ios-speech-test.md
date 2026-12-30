@@ -154,8 +154,8 @@ ios/Tests/device-logs.sh <device-id> ~/Library/Caches/actaviva-device-logs
 脚本仅以只读方式收集：
 - 脱敏后的设备型号、芯片、iOS 版本与构建号（剔除设备名称、UDID、ECID、序列号）。
 - 测试应用的 Bundle ID 与构建号。
-- `systemCrashLogs` 中仅限 `ActaViva*`、`Recording*` 以及提及 ActaViva 的 `JetsamEvent*` 报告（自动脱敏常见标识与密钥样式）。
-- **绝不读取**应用沙盒容器、录音文件、转写原文、数据库、`settings.json`、声纹或 Keychain，并拒绝将输出目录设在仓库内。
+- `systemCrashLogs` 中仅限 `ActaViva*`、`Recording*` 以及含 ActaViva 进程的 `JetsamEvent*` 报告；其中 `JetsamEvent` 仅保留报告头、内存总体数据与 ActaViva / Recording 扩展自身进程条目（剔除其他应用，解析失败时跳过不保存原文），所有报告自动脱敏设备名、UDID、ECID、序列号、`crashReporterKey`、IP/MAC 地址与密钥样式，保留排查所需的 Mach-O 镜像 UUID、内存地址与版本号。
+- **绝不读取**应用沙盒容器、录音文件、转写原文、数据库、`settings.json`、声纹或 Keychain，并在创建目录前校验（含符号链接解析）拒绝输出到仓库内。
 
 如需查看运行期实时系统日志，可在 macOS「控制台」选中该设备并按进程名 `ActaViva` 过滤，同样不包含录音音频或 API 密钥。
 
