@@ -1,10 +1,40 @@
 import { github } from './release';
 
 // The public site has no dependency on the desktop runtime or its saved language.
-export const languages = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English' };
-const requested = new URLSearchParams(location.search).get('lang');
-export const lang = requested === 'en' || requested === 'zh-TW' ? requested : 'zh-CN';
-export const tr = (zh: string, tw: string, en: string) => lang === 'en' ? en : lang === 'zh-TW' ? tw : zh;
+export const languages = { 'zh-Hans': '简体中文', 'zh-Hant': '繁體中文', en: 'English' } as const;
+export type Lang = keyof typeof languages;
+
+export function matchLanguage(tag: string | null | undefined): Lang | undefined {
+  if (!tag) return undefined;
+  const parts = tag.split(';')[0]!.trim().replace(/_/g, '-').toLowerCase().split('-').filter(Boolean);
+  const primary = parts[0];
+  if (!primary) return undefined;
+  if (primary === 'en') return 'en';
+  if (primary === 'zh' || primary === 'yue' || primary === 'cmn') {
+    if (parts.includes('hant') || parts.includes('cht')) return 'zh-Hant';
+    if (parts.includes('hans') || parts.includes('chs')) return 'zh-Hans';
+    if (parts.some(p => p === 'hk' || p === 'mo' || p === 'tw')) return 'zh-Hant';
+    if (parts.includes('yue') && !parts.some(p => p === 'cn' || p === 'sg' || p === 'my')) return 'zh-Hant';
+    return 'zh-Hans';
+  }
+  return undefined;
+}
+
+export function detectLanguage(search: string, preferred: readonly string[] = []): Lang {
+  const requested = matchLanguage(new URLSearchParams(search).get('lang'));
+  if (requested) return requested;
+  for (const tag of preferred) {
+    const matched = matchLanguage(tag);
+    if (matched) return matched;
+  }
+  return 'en';
+}
+
+const preferred = typeof navigator === 'object'
+  ? (navigator.languages?.length ? navigator.languages : navigator.language ? [navigator.language] : [])
+  : [];
+export const lang: Lang = detectLanguage(typeof location === 'object' ? location.search : '', preferred);
+export const tr = (hans: string, hant: string, en: string) => lang === 'en' ? en : lang === 'zh-Hant' ? hant : hans;
 
 export { github };
 const source = github + '/blob/main/';
@@ -12,7 +42,7 @@ const suffix = lang === 'en' ? '.md' : '.zh-CN.md';
 export const links = {
   readme: source + 'README' + suffix,
   models: source + 'docs/models' + suffix,
-  privacy: source + 'docs/privacy' + (lang === 'zh-TW' ? '.zh-TW.md' : suffix),
+  privacy: source + 'docs/privacy' + (lang === 'zh-Hant' ? '.zh-TW.md' : suffix),
   cli: source + 'docs/cli' + suffix,
   mcp: source + 'docs/cli' + suffix + (lang === 'en' ? '#connect-an-mcp-client' : '#连接-mcp-客户端'),
   license: source + 'LICENSE',

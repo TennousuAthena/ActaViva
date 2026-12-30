@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon, type IconType } from '../src/icons';
 import Add from 'reicon-preact/icons/Add';
 import ArrowUpRight from 'reicon-preact/icons/ArrowUpRight';
@@ -131,12 +131,38 @@ function Features() {
 
 function App() {
   const downloads = useDownloads();
+  const main = useRef<HTMLElement>(null);
+  const faqSection = useRef<HTMLElement>(null);
   useEffect(() => {
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' });
   }, []);
+  useLayoutEffect(() => {
+    const root = main.current, section = faqSection.current;
+    if (!root || !section) return;
+    let lastWidth = -1;
+    const sync = (force = false) => {
+      const width = Math.round(section.getBoundingClientRect().width);
+      if (!force && width === lastWidth) return;
+      lastWidth = width;
+      let opened = 0;
+      for (const item of section.querySelectorAll<HTMLDetailsElement>('details[open]')) {
+        const summary = item.querySelector('summary');
+        if (!summary) continue;
+        const border = parseFloat(getComputedStyle(item).borderBottomWidth) || 0;
+        opened += item.getBoundingClientRect().height - summary.getBoundingClientRect().height - border;
+      }
+      root.style.setProperty('--faq-base', `${Math.round(section.getBoundingClientRect().height - opened)}px`);
+    };
+    sync(true);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => sync()) : null;
+    observer?.observe(section);
+    let active = true;
+    document.fonts?.ready.then(() => { if (active) sync(true); });
+    return () => { active = false; observer?.disconnect(); };
+  }, []);
   return <div id="top">
     <Header />
-    <main>
+    <main ref={main}>
       <section class="hero">
         <div class="headline">
           <Headline />
@@ -153,7 +179,7 @@ function App() {
       <Features />
       <Voices />
       <Integrations />
-      <section class="faq content" id="faq">
+      <section class="faq content" id="faq" ref={faqSection}>
         <h2>{questions}</h2>
         <div>{faq.map(([q, a]) => <details key={q}>
           <summary>{q}<Icon of={Add} /></summary><p>{a}</p>
