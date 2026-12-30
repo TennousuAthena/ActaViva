@@ -46,6 +46,15 @@ waitFor("window and library") {
         FileManager.default.fileExists(atPath: env["ACTAVIVA_HOME"]! + "/.pipeline.lock")
 }
 print("Verified running bundle, window and library")
+if id == "moe.kiwi.actaviva" {
+    let log = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/ActaViva/actaviva.log")
+    let rendered = "window: page rendered pid=\(app.processIdentifier)\n"
+    waitFor("rendered page") {
+        if app.isTerminated { fail("Application quit before rendering") }
+        return (try? String(contentsOf: log, encoding: .utf8))?.contains(rendered) == true
+    }
+    print("Verified rendered page")
+}
 for scheme in ["actaviva", "jide"] {
     let url = URL(string: scheme + "://r/upgrade-probe")!
     waitFor(scheme + " handler") {

@@ -77,6 +77,15 @@ function Open-Desktop($id) {
             if ($app.HasExited) { throw "Premature GUI exit $($app.ExitCode)" }
             if ([DateTime]::UtcNow -gt $limit) { throw 'GUI or queue did not start' }
         } until ($app.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path "$env:ACTAVIVA_HOME\.pipeline.lock"))
+        if ($id -eq $new) {
+            $log = "$config\ActaViva\logs\actaviva.log"
+            $rendered = "window: page rendered pid=$($app.Id)$"
+            while (!((Test-Path $log) -and (Select-String -LiteralPath $log -Pattern $rendered -Quiet))) {
+                if ($app.HasExited -or [DateTime]::UtcNow -gt $limit) { throw 'No rendered page' }
+                Start-Sleep -Milliseconds 200
+            }
+            Write-Step 'Verified rendered page'
+        }
         Start-Sleep -Seconds 1
         Assert-Upgrade ($app.CloseMainWindow() -and $app.WaitForExit(30000)) 'Window did not close'
         Assert-Upgrade ($app.ExitCode -eq 0) 'GUI exit code'

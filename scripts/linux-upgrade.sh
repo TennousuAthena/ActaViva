@@ -251,6 +251,15 @@ launch() {
         done
         [[ $sandboxed == yes ]] || { gui_status; return 1; }
         log 'WebKit web process running in a separate PID namespace'
+        until grep -q "window: page rendered pid=$app$" "$root/gui.log"; do
+            if ! kill -0 "$app" 2>/dev/null || (( SECONDS - start >= 60 )); then
+                log 'No rendered page'
+                gui_status
+                return 1
+            fi
+            sleep 0.2
+        done
+        log 'Verified rendered page'
     fi
     timeout 10 xdotool windowactivate --sync "$window"
     xdotool windowsize "$window" 980 680

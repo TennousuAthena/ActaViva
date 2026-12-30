@@ -1172,6 +1172,8 @@ export const Library = {
   openPrivacy: bind<[string], void>("Library.OpenPrivacy", (what: string) => [what]),
   /** The page selects a destination, never a URL from an HTTP response. */
   openProject: bind<[string], void>("Library.OpenProject", (page: string) => [page]),
+  /** PageRendered acknowledges the first layout of the app and its controls. */
+  pageRendered: bind<[], void>("Library.PageRendered", () => []),
   /** PauseRecording pauses or resumes recording. */
   pauseRecording: bind<[boolean], LiveState>("Library.PauseRecording", (paused: boolean) => [paused]),
   /** People lists everyone heard in the library and everyone whose voice is remembered. */

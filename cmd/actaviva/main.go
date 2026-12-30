@@ -55,7 +55,8 @@ func setupLogging() {
 	if err != nil {
 		return
 	}
-	log.SetOutput(io.MultiWriter(os.Stderr, f))
+	// A GUI launch may have no writable stderr. MultiWriter stops on error.
+	log.SetOutput(io.MultiWriter(f, os.Stderr))
 }
 
 const (
@@ -304,6 +305,7 @@ func main() {
 	}
 	appMenu = buildMenu()
 	mygo.App.SetMenu(appMenu)
+	mygo.App.OnWindowCreated(watchPage)
 	mygo.App.OnOpenURL(func(raw string) { mygo.App.WhenReady(func() { openDeepLink(raw) }) })
 	mygo.App.OnOpenFile(openFile)
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) { openMainWindow() })

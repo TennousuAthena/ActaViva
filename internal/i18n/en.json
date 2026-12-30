@@ -1,4 +1,6 @@
 {
+ "界面载入失败": "Couldn’t load the window",
+ "请重新打开应用。如正在录音，请先结束并保存录音。": "Reopen the app. If you’re recording, stop and save the recording first.",
  "录入「%s」的声纹？": "Save a voiceprint for “%s”?",
  "录入后将自动识别此人，请先征得对方同意。": "This person will then be recognized automatically. Ask for their consent first.",
  "取消": "Cancel",
