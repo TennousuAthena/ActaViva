@@ -109,6 +109,7 @@ func LLMLabel(s LLMSettings) string {
 // ChatOptions tune one call.
 type ChatOptions struct {
 	JSON      bool
+	Notes     bool // a note generation or merge, including parallel parts
 	Live      bool // prefer a quick answer for the live map only
 	MaxTokens int
 	Effort    string

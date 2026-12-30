@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,7 +169,7 @@ func Markdown(id string, transcript bool) string {
 		kind = knownKind(n.Kind)
 	}
 	who := People(rec, lines)
-	minutes := int(rec.Duration) / 60
+	minutes := int(math.Round(rec.Duration / 60))
 	owner := LoadSettings().OwnerName
 	quoted := make([]string, len(who))
 	for i, p := range who {
@@ -193,7 +194,11 @@ func Markdown(id string, transcript bool) string {
 	if t, ok := ParseTime(rec.RecordedAt); ok {
 		meta = append(meta, t.Format("2006-01-02 15:04"))
 	}
-	meta = append(meta, tr("%d 分钟", minutes))
+	if minutes < 1 {
+		meta = append(meta, tr("不到 1 分钟"))
+	} else {
+		meta = append(meta, tr("%d 分钟", minutes))
+	}
 	if name := KindName(kind); name != "" {
 		meta = append(meta, name)
 	}

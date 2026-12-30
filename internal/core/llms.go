@@ -370,6 +370,58 @@ func waitRetry(ctx context.Context, attempt int, step time.Duration) {
 	}
 }
 
+// A live summary may have to wait behind a long note on a serial model.
+// Keep the wait outside its response deadline and never serialize unrelated
+// services. The notification carries neither settings nor recording data.
+type modelAddress struct{ backend, url, model string }
+
+func addressOf(l LLMSettings) modelAddress {
+	return modelAddress{l.Backend, strings.TrimRight(l.BaseURL, "/"), l.Model}
+}
+
+var chats = struct {
+	sync.Mutex
+	notes   map[modelAddress]int
+	changed chan struct{}
+}{notes: make(map[modelAddress]int), changed: make(chan struct{})}
+
+func chatRequest(ctx context.Context, l LLMSettings, system, user string, o ChatOptions) (string, error) {
+	key := addressOf(l)
+	if o.Notes {
+		chats.Lock()
+		chats.notes[key]++
+		chats.Unlock()
+		defer func() {
+			chats.Lock()
+			chats.notes[key]--
+			if chats.notes[key] == 0 {
+				delete(chats.notes, key)
+			}
+			notifyChatWaiters()
+			chats.Unlock()
+		}()
+	}
+	return chatWith(ctx, l, system, user, o)
+}
+
+// Caller holds chats.Mutex.
+func notifyChatWaiters() { close(chats.changed); chats.changed = make(chan struct{}) }
+
+// LiveSummaryWait returns nil when a batch can start. After a wake-up the
+// caller rechecks the recipient and snapshots the latest confirmed turns.
+func LiveSummaryWait(selection string) <-chan struct{} {
+	target, m := LoadSettings().liveSummary()
+	if selection == "" || selection != target.Selection {
+		return nil
+	}
+	chats.Lock()
+	defer chats.Unlock()
+	if chats.notes[addressOf(m)] > 0 || len(llmGate) == cap(llmGate) {
+		return chats.changed
+	}
+	return nil
+}
+
 // Chat asks a route's service; system carries the material, user the
 // instruction. When that one can't answer, the next of the route is asked.
 func Chat(ctx context.Context, r *Route, system, user string, o ChatOptions) (string, error) {
@@ -381,7 +433,12 @@ func Chat(ctx context.Context, r *Route, system, user string, o ChatOptions) (st
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	defer func() { <-llmGate }()
+	defer func() {
+		chats.Lock()
+		<-llmGate
+		notifyChatWaiters()
+		chats.Unlock()
+	}()
 	var first error
 	for {
 		i, l := r.now()
@@ -390,7 +447,7 @@ func Chat(ctx context.Context, r *Route, system, user string, o ChatOptions) (st
 		if more && ctx.Value(triesKey{}) == nil {
 			cctx = context.WithValue(ctx, triesKey{}, 2)
 		}
-		out, err := chatWith(cctx, l, system, user, o)
+		out, err := chatRequest(cctx, l, system, user, o)
 		if err == nil {
 			return out, nil
 		}

@@ -65,24 +65,30 @@ const (
 
 // Keep MyGo state separate from the recording library, even if creating
 // the state directory fails. Only a production GUI launch migrates it.
-func appFolders(opening bool) {
+func appFolders(opening bool) string {
 	config, err := os.UserConfigDir()
 	if err != nil {
-		return
+		return ""
 	}
 	dev := mygo.IsDev()
 	var language string
-	if opening && !dev {
-		if home, err := os.UserHomeDir(); err == nil && runtime.GOOS == "darwin" {
+	if home, err := os.UserHomeDir(); err == nil && runtime.GOOS == "darwin" {
+		logs := filepath.Join(home, "Library/Logs/ActaViva")
+		if opening && !dev {
 			language = previousLanguage(filepath.Join(config, desktopID), filepath.Join(home, "Library/Preferences", previousID+".plist"))
-			moveMissing(filepath.Join(home, "Library/Logs/记得"), filepath.Join(home, "Library/Logs/ActaViva")) // i18n:off
+			for _, name := range []string{"记得", "記得"} { // i18n:off
+				moveMissing(filepath.Join(home, "Library/Logs", name), logs)
+			}
 		}
+		if err := os.MkdirAll(logs, 0755); err == nil {
+			mygo.App.SetPath(mygo.PathLogs, logs)
+		}
+	}
+	if opening && !dev {
 		migrateLogin(config)
 	}
 	mygo.App.SetPath(mygo.PathUserData, stateFolder(config, opening, dev))
-	if language != "" && mygo.App.ChosenLocale() == "" {
-		mygo.App.SetLocale(language)
-	}
+	return language
 }
 
 // Before the first window state is imported or saved, carry over an
@@ -158,14 +164,26 @@ func moveMissing(old, dest string) {
 	_ = os.Remove(old) // only succeeds if empty
 }
 
-// followLanguage has texts said in the language the app shows: the user's,
-// as far as the app has it, or the one picked in the settings. The page
-// loads again by itself (src/i18n.ts); the menus are made again here.
-func followLanguage() {
-	// MyGo falls back to the first tag when no system language matches.
-	mygo.App.SetLanguages(i18n.En, i18n.Hans, i18n.Hant)
-	i18n.Set(mygo.App.Locale())
-	languagePicked.Store(mygo.App.ChosenLocale() != "")
+// SetLocale resolves and caches the displayed language immediately. Register
+// the supported languages first, before building menus or any prompts. MyGo
+// refreshes its cache at Run without notifying OnLocaleChanged listeners.
+func initialLanguage(app interface {
+	SetLanguages(...string)
+	ChosenLocale() string
+	SetLocale(string)
+	Locale() string
+}, previous string) (string, bool) {
+	app.SetLanguages(i18n.En, i18n.Hans, i18n.Hant)
+	if previous != "" && app.ChosenLocale() == "" {
+		app.SetLocale(previous)
+	}
+	return app.Locale(), app.ChosenLocale() != ""
+}
+
+func followLanguage(previous string) {
+	lang, picked := initialLanguage(mygo.App, previous)
+	i18n.Set(lang)
+	languagePicked.Store(picked)
 	mygo.App.OnLocaleChanged(func(lang string) {
 		i18n.Set(lang)
 		windowMu.Lock()
@@ -269,10 +287,11 @@ func cliLaunch(args []string) bool {
 func main() {
 	extendPath()
 	cli := cliLaunch(os.Args[1:])
+	var previous string
 	if os.Getenv("MYGO_GENERATE") == "" {
-		appFolders(!cli)
+		previous = appFolders(!cli)
 	}
-	followLanguage()
+	followLanguage(previous)
 	if cli && os.Getenv("MYGO_GENERATE") == "" {
 		os.Exit(runCLI(os.Args[1:]))
 	}

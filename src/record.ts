@@ -140,9 +140,10 @@ function Levels({ level, paused }: { level: number; paused: boolean }) {
 function Meter({ src, icon, name, what, wave, paused }: { src: LiveSource; icon: IconType; name: string; what: "microphone" | "system"; wave: boolean; paused: boolean }) {
   if (!src.on) return null;
   const problem = src.problem === "denied" ? tr("未授权") : src.problem === "silent" ? tr("无声音") : src.problem === "failed" ? tr("录制失败") : "";
+  const silence = what === "system" && src.problem === "silent";
   const tip = what === "microphone" && src.on && !src.echo_cancel && !problem ? tr`${name} · 未启用回声消除` : name;
-  return html`<div class=${"meter" + (problem ? " bad" : "")} data-tone=${problem ? "error" : undefined} title=${tip}>
-    <${Icon} of=${problem ? I.error : icon} />
+  return html`<div class=${"meter" + (problem ? " bad" : "")} data-tone=${problem && !silence ? "error" : undefined} title=${tip}>
+    <${Icon} of=${problem && !silence ? I.error : icon} />
     <span class="meter-name">${name}</span>
     ${problem ? html`<span class="meter-note">${problem}</span>${src.problem === "denied" && html`<button class="btn sm quiet"
         onClick=${() => Library.openPrivacy(what).catch(fail)}>${tr("打开设置")}</button>`}`

@@ -315,3 +315,74 @@ func TestAutomaticLiveSummary(t *testing.T) {
 		t.Fatalf("service change did not stop live uploads: %+v", d)
 	}
 }
+
+func TestLiveSummaryWaitsForNotes(t *testing.T) {
+	isolatedHome(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		const raw = `{"topics":[{"title":"Library","points":[{"index":0,"text":"Friday"}]}]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": raw}}}})
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	v := core.LLMService{ID: "book", Provider: "magpie", BaseURL: server.URL + "/v1", Model: "test"}
+	v.Consent = v.Notice().Scope
+	s, err := core.UpdateSettings(func(s *core.Settings) { s.PutService(v) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := core.Chat(ctx, core.RouteTo(s.With(v)), "notes", "test", core.ChatOptions{Notes: true})
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("no note request")
+	}
+	m := newMeeting(s.LiveSummary())
+	live.Lock()
+	old := live.preview
+	live.preview = &previewSession{book: m}
+	m.next = time.Now()
+	m.commit("The library opens Friday.")
+	live.Unlock()
+	defer func() { live.Lock(); m.close(); live.preview = old; live.Unlock() }()
+	wait := func(waiting bool) {
+		t.Helper()
+		for {
+			d := Library{}.LiveDocument(m.Session)
+			if d.Failed {
+				t.Fatal("waiting reported as failure")
+			}
+			if d.Waiting == waiting && (waiting || d.Summarized == 1) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("summary did not progress: %+v", d)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+	wait(true)
+	if calls.Load() != 1 {
+		t.Fatal("live request raced note generation")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	wait(false)
+}

@@ -213,6 +213,17 @@ enum CA {
         return inputs.allSatisfy { value($0, kAudioStreamPropertyTerminalType, UInt32(0)) == kAudioStreamTerminalTypeUnknown }
     }
 
+    // Active output is evidence of playback, not proof of audible samples.
+    // Ignore our own VoiceProcessingIO output and streams on other devices.
+    static func otherOutput() -> Bool {
+        guard let device = defaultOutput() else { return false }
+        return objects(system, kAudioHardwarePropertyProcessObjectList).contains { process in
+            guard let pid = value(process, kAudioProcessPropertyPID, pid_t(0)), pid > 0, pid != getpid(),
+                  value(process, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1 else { return false }
+            return objects(process, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput).contains(device)
+        }
+    }
+
     static func process(pid: pid_t) -> AudioObjectID? {
         var addr = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
         var p = pid
@@ -266,6 +277,7 @@ final class Meter: @unchecked Sendable {
     private let lock = NSLock()
     private var peak: Float = 0
     private var heard = false
+    private var signalSinceRestart = false
     private var lastBuffer = 0.0
     private var lastSound = uptime()
 
@@ -282,7 +294,7 @@ final class Meter: @unchecked Sendable {
         let now = uptime()
         lock.withLock {
             peak = max(peak, rms)
-            if rms >= Self.heardRMS { heard = true }
+            if rms >= Self.heardRMS { heard = true; signalSinceRestart = true }
             lastBuffer = now
             if sound { lastSound = now }
         }
@@ -307,7 +319,9 @@ final class Meter: @unchecked Sendable {
 
     var everHeard: Bool { lock.withLock { heard } }
 
-    func restarted() { lock.withLock { lastSound = uptime() } }
+    func restarted() { lock.withLock { lastSound = uptime(); signalSinceRestart = false } }
+
+    var hasSignal: Bool { lock.withLock { signalSinceRestart } }
 }
 
 // MARK: - A source's file
@@ -760,6 +774,16 @@ final class Mic {
 
 // MARK: - A session
 
+struct OutputSilence {
+    private var since: Double?
+
+    mutating func check(now: Double, active: Bool, quietFor: Double) -> Bool {
+        guard active else { since = nil; return false }
+        if since == nil { since = now }
+        return quietFor >= Session.silentAfter && now - (since ?? now) >= Session.silentAfter
+    }
+}
+
 /// What one recording records: its two tracks, the sources feeding them,
 /// and the watch over devices that come and go. Sources start and stop on
 /// the control queue; what State reads is behind the lock.
@@ -777,13 +801,15 @@ final class Session: @unchecked Sendable {
     private var tap: AnyObject?
     private var stopped = false
     private var reopenedForSilence = false
+    private var outputSilence = OutputSilence()
+    private var loggedSystemSound = false
     private var restart: DispatchWorkItem?
     private var wanted: (mic: Bool, system: Bool) = (false, false)
     private var watch: DispatchSourceTimer?
     private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
     private struct Flags {
-        var micFailed = false, systemFailed = false, micSilent = false
+        var micFailed = false, systemFailed = false, micSilent = false, systemSilent = false
         var micName = "", echo = false, systemName = ""
     }
     private let lock = NSLock()
@@ -802,6 +828,7 @@ final class Session: @unchecked Sendable {
         guard opts.microphone || opts.system else { throw RecorderError.nothing }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         control.sync {
+            note("start: mic=\(opts.microphone) system=\(opts.system) micAccess=\(Permissions.microphone())")
             if opts.system { startSystem() }
             if opts.microphone { startMic() }
         }
@@ -832,6 +859,10 @@ final class Session: @unchecked Sendable {
         do {
             try t.start()
             tap = t
+            outputSilence = OutputSilence()
+            track?.meter.restarted()
+            loggedSystemSound = false
+            note("system: tap started, echo=\(mic?.echoCancel ?? false) access=\(Permissions.system())")
             update { $0.systemFailed = false; $0.systemName = t.deviceName }
         } catch {
             update { $0.systemFailed = true }
@@ -859,7 +890,13 @@ final class Session: @unchecked Sendable {
         m.onAudio = { track?.push($0) }
         m.onChange = { [weak self] in self?.schedule(mic: true) }
         do {
+            if let meter = systemTrack?.meter {
+                note("system: before mic, buffers=\(meter.health().running) signal=\(meter.hasSignal) echo=\(m.echoCancel)")
+            }
             try m.start(device: device, plain: opts.plain)
+            if let meter = systemTrack?.meter, let output = CA.defaultOutput() {
+                note("system: after mic, buffers=\(meter.health().running) signal=\(meter.hasSignal) echo=\(m.echoCancel) outputInputs=\(CA.channels(output, input: true))")
+            }
             mic = m
             micTrack?.meter.restarted()
             update { $0.micFailed = false; $0.micName = m.deviceName; $0.echo = m.echoCancel }
@@ -928,10 +965,29 @@ final class Session: @unchecked Sendable {
         }
     }
 
+    // Never restart a working tap on this signal: an active stream may be
+    // sending silence. Report the measured condition, not a permission error.
+    private func checkSystem() {
+        guard let track = systemTrack, tap != nil, opts.onlyPIDs.isEmpty else { return }
+        let h = track.meter.health()
+        let active = !clock.paused && CA.otherOutput()
+        let silent = outputSilence.check(now: uptime(), active: active, quietFor: h.quietFor)
+        if !loggedSystemSound && h.running && track.meter.hasSignal {
+            loggedSystemSound = true
+            note("system: signal detected, echo=\(mic?.echoCancel ?? false)")
+        }
+        if silent != lock.withLock({ flags.systemSilent }) {
+            note("system: silent=\(silent) otherOutput=\(active) buffers=\(h.running) echo=\(mic?.echoCancel ?? false) quietSeconds=\(Int(h.quietFor))")
+            update { $0.systemSilent = silent }
+        }
+    }
+
     /// A microphone giving nothing but zeros, as one muted or not allowed,
     /// is opened again once; still silent, it says so. On the control queue.
     private func checkSilence() {
-        guard !stopped, opts.microphone, let track = micTrack, mic != nil, !clock.paused else { return }
+        guard !stopped else { return }
+        checkSystem()
+        guard opts.microphone, let track = micTrack, mic != nil, !clock.paused else { return }
         let h = track.meter.health()
         guard h.running else { return }
         let was = lock.withLock { flags.micSilent }
@@ -970,7 +1026,7 @@ final class Session: @unchecked Sendable {
                      microphone: source(opts.microphone, micTrack, opts.microphone ? Permissions.microphone() : .granted,
                                         f.micFailed, f.micSilent, f.micName, f.echo),
                      system: source(opts.system, systemTrack, opts.system ? Permissions.system() : .granted,
-                                    f.systemFailed, false, f.systemName, false))
+                                    f.systemFailed, f.systemSilent, f.systemName, false))
     }
 
     func finish() -> Result {

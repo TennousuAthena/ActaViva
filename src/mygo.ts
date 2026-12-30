@@ -352,6 +352,7 @@ export interface LiveDocument {
   model: string;
   reach: Reach;
   summarized: number;
+  waiting: boolean;
   updating: boolean;
   failed: boolean;
 }

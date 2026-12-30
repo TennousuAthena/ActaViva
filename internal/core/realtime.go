@@ -125,6 +125,9 @@ func StreamOMLX(ctx context.Context, a ASRSettings, language string, frames <-ch
 			} else if len(frame) > 0 && websocket.Message.Send(ws, frame) != nil {
 				return errStream
 			}
+			// The reader writes pongs too. A stale audio deadline breaks
+			// the connection at the first server ping during a pause.
+			_ = ws.SetWriteDeadline(time.Time{})
 		case m, open := <-events:
 			if !open {
 				return errStream

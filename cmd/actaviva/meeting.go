@@ -25,6 +25,7 @@ type LiveDocument struct {
 	Model      string            `json:"model"`
 	Reach      core.Reach        `json:"reach"`
 	Summarized int               `json:"summarized"`
+	Waiting    bool              `json:"waiting"`
 	Updating   bool              `json:"updating"`
 	Failed     bool              `json:"failed"`
 	// Completed sections precede the model's rolling window. Never send
@@ -198,13 +199,35 @@ func (m *meeting) schedule() {
 			return
 		case <-time.After(after):
 		}
+		for {
+			wake := core.LiveSummaryWait(selection)
+			if wake == nil {
+				break
+			}
+			live.Lock()
+			if !m.current() || selection != m.selection {
+				live.Unlock()
+				return
+			}
+			if !m.Waiting {
+				m.Waiting = true
+				m.Failed = false
+				m.Revision++
+			}
+			live.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-wake:
+			}
+		}
 		live.Lock()
 		if !m.current() || selection != m.selection {
 			live.Unlock()
 			return
 		}
 		count := len(m.Lines)
-		m.Updating = true
+		m.Waiting, m.Failed, m.Updating = false, false, true
 		m.next = time.Now().Add(15 * time.Second)
 		m.Revision++
 		start := max(0, count-28)
@@ -316,7 +339,7 @@ func liveSummaryChanged(selection string) {
 		m.aiCancel()
 	}
 	m.selection, m.Model, m.Reach = "", "", core.Reach{}
-	m.Updating, m.scheduled, m.Failed = false, false, false
+	m.Waiting, m.Updating, m.scheduled, m.Failed = false, false, false, false
 	m.Revision++
 }
 

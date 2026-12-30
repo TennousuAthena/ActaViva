@@ -396,3 +396,28 @@ func TestLikeliest(t *testing.T) {
 		t.Errorf("the clauses are %q", got)
 	}
 }
+
+func TestNotesNeedEvidenceOfAttendance(t *testing.T) {
+	id := meeting(t)
+	lines := GetLines(id)
+	rec := &Recording{Speakers: map[string]string{"0": "嘉慧", "1": "浩然", "2": "用户"}}
+	prompt := func() string { return notesPrompt(rec, lines, 0, len(lines), [2]int{}, "Me", nil) }
+	if p := prompt(); strings.Contains(p, "is the person who keeps these notes") || !strings.Contains(p, "use third person") {
+		t.Fatal("implied participation by an absent note keeper")
+	}
+	rec.Speakers["0"] = "用户"
+	if !strings.Contains(prompt(), "is the person who keeps these notes") {
+		t.Fatal("lost identified note keeper")
+	}
+}
+func TestMarkdownMinutesMatchLibrary(t *testing.T) {
+	id := meeting(t)
+	for sec, want := range map[float64]string{38.7: "minutes: 1", 90: "minutes: 2", 29: "minutes: 0"} {
+		if err := UpdateRec(id, F{"duration": sec}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(Markdown(id, false), want+"\n") {
+			t.Fatalf("%v: want %s", sec, want)
+		}
+	}
+}

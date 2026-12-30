@@ -267,7 +267,12 @@ func notesPrompt(rec *Recording, lines []Line, start, end int, part [2]int, owne
 		sort.Strings(names)
 		facts = append(facts, "Speakers (told apart by voice, possibly wrong): "+strings.Join(names, ", "))
 	}
-	facts = append(facts, OwnerLine(owner))
+	for _, l := range lines[start:end] {
+		if name := rec.Speakers[strconv.Itoa(l.Speaker)]; l.Speaker >= 0 && (name == "用户" || name != "" && name == owner) {
+			facts = append(facts, OwnerLine(owner))
+			break
+		}
+	}
 	if k, ok := KindOf(kind); ok {
 		if !isBase(k.ID) {
 			facts = append(facts, fmt.Sprintf("Kind: %s (the user's own kind, noted like a %s)", k.Name, kindEN[k.Base]))
@@ -338,7 +343,8 @@ func notesFormat(kind string, voices bool, owner string) string {
 Rules:
 - title: what it is about, at most ` + atMost(16) + `; no date, no quotes, not "` + tr("会议") + `" or "` + tr("录音") + `" alone.
 - kind: ` + kindRule + `.
-- summary: who took part, what it was about and the most important outcome; at most 4 short sentences.
+- summary: what it was about, the most important outcome and only participants supported by the evidence; at most 4 short sentences.
+- Keeping notes does not imply attendance. Unless the speaker labels or words explicitly identify the note keeper as a participant, use third person, never include the note keeper among participants or assume a speaker's "I" or "we" refers to them. Only assign a task to the note keeper with explicit evidence.
 - Topics in time order. A topic is a stretch of the recording, usually 3-10 minutes, not a single remark: start a new one only when the subject clearly changes; merge small neighbouring topics.
 - A topic's summary is one sentence on the whole topic, at most ` + atMost(50) + `.
 - At most 5 points per topic, each one short phrase that keeps the specifics (numbers, names, decisions, reasons). Merge rather than repeat.
@@ -703,7 +709,7 @@ func noteOne(ctx context.Context, route *Route, rec *Recording, lines []Line, st
 	p := notesPrompt(rec, lines, start, end, part, owner, terms)
 	last := tr("大模型未能生成纪要")
 	for attempt := 0; attempt < 2; attempt++ {
-		raw, err := Chat(ctx, route, p+"\n\n"+SystemTail, "Write the notes now. Return JSON only, in "+writeIn()+".", ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
+		raw, err := Chat(ctx, route, p+"\n\n"+SystemTail, "Write the notes now. Return JSON only, in "+writeIn()+".", ChatOptions{JSON: true, Notes: true, MaxTokens: 16000, Effort: effort})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -809,7 +815,7 @@ func GenerateNotes(ctx context.Context, id string, progress func(float64)) (*Not
 		var merged *Notes
 		for attempt := 0; attempt < 2 && merged == nil; attempt++ {
 			raw, err := Chat(ctx, route, mp+"\n\n"+SystemTail, "Merge the notes now. Return JSON only, in "+writeIn()+".",
-				ChatOptions{JSON: true, MaxTokens: 16000, Effort: effort})
+				ChatOptions{JSON: true, Notes: true, MaxTokens: 16000, Effort: effort})
 			if err != nil {
 				return nil, err
 			}

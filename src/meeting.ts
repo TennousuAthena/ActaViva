@@ -129,7 +129,7 @@ function SummarySource({ doc }: { doc: LiveDocument | null }) {
   if (!doc.model) return html`<span class="summary-source" data-tone="good" role="status"><${Icon} of=${I.done} />${tr("本机提取")}</span>`;
   const r = doc.reach;
   const dest = r.where === "here" ? (r.host ? tr`本机接口 · ${r.host}` : tr("本机")) : r.where === "relay" ? tr`经 ${r.host} 上传` : tr`上传到 ${r.host}`;
-  const state = doc.updating ? tr("整理中") : doc.failed ? tr("暂用本机提取") : !doc.lines.length ? tr("等待发言")
+  const state = doc.waiting ? tr("排队") : doc.updating ? tr("整理中") : doc.failed ? tr("暂用本机提取") : !doc.lines.length ? tr("等待发言")
     : doc.summarized < doc.lines.length ? tr("待更新") : tr("已更新");
   const tone = doc.failed ? "error" : reachTone(r);
   const magpie = isMagpie(r);

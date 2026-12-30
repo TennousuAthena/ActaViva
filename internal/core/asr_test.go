@@ -748,3 +748,31 @@ func TestTranscribeLive(t *testing.T) {
 	}
 	t.Logf("transcribed %s into %s in %.1fs", wav, out, time.Since(start).Seconds())
 }
+
+func TestWholeChunkTimestampStillSplitsSpeakers(t *testing.T) {
+	const words = "Where is it? In the hall. Who has it? I brought it. Can we go? Let's start."
+	chunks := [][2]float64{{3, 40.923}}
+	answer := asrAnswer{text: words, segments: []Segment{{0, 37.923, words}}}
+	parts := chunkSegments(chunks, []asrAnswer{answer})
+	if len(parts) != 6 {
+		t.Fatalf("got %d sentences", len(parts))
+	}
+	var lines []Line
+	var diar []segment
+	for i, p := range parts {
+		lines = append(lines, Line{Start: p.Start, End: p.End, Text: p.Text})
+		start := 3 + float64(i)*6.2
+		diar = append(diar, segment{Start: start, End: start + 5.6, Speaker: i % 2})
+	}
+	for i, l := range MergeSpeakers(lines, diar) {
+		if l.Speaker != i%2 {
+			t.Fatalf("line %d: %+v", i, l)
+		}
+	}
+	for _, timed := range [][]Segment{{{0.2, 34, words}}, {{0, 9, words}, {10, 37.923, "Done."}}} {
+		got := chunkSegments([][2]float64{{0, 37.923}}, []asrAnswer{{text: words, segments: timed}})
+		if !reflect.DeepEqual(got, timed) {
+			t.Fatalf("service times changed: %+v", got)
+		}
+	}
+}

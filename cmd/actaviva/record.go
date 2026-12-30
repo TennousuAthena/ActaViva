@@ -308,6 +308,7 @@ func startRecording(ctx context.Context, opts RecordOptions) (LiveState, error) 
 		case recorder.Unknown:
 			ok, err := r.AskMicrophone(ctx)
 			mic = err == nil && ok
+			log.Printf("recorder: microphone prompt returned, granted=%t", mic)
 		case recorder.Denied:
 			mic = false
 		}

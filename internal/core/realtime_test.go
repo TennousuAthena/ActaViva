@@ -170,3 +170,37 @@ func TestOMLXLivePreview(t *testing.T) {
 		t.Fatalf("live result %q, %v", text, err)
 	}
 }
+
+// A ping arrives after the last audio write's two-second timeout. The
+// reader must still be able to write its pong during a recording pause.
+func TestStreamOMLXIdlePing(t *testing.T) {
+	frames := make(chan []byte, 1)
+	a := previewEndpoint(t, websocket.Handler(func(ws *websocket.Conn) {
+		_ = ws.SetDeadline(time.Now().Add(6 * time.Second))
+		var start map[string]string
+		if websocket.JSON.Receive(ws, &start) != nil {
+			return
+		}
+		_ = websocket.JSON.Send(ws, map[string]string{"type": "ready"})
+		var frame []byte
+		if websocket.Message.Receive(ws, &frame) != nil {
+			return
+		}
+		time.Sleep(2100 * time.Millisecond)
+		ping := websocket.Codec{Marshal: func(any) ([]byte, byte, error) { return []byte("alive"), websocket.PingFrame, nil }}
+		if ping.Send(ws, nil) != nil {
+			return
+		}
+		_ = websocket.JSON.Send(ws, map[string]string{"type": "transcript.delta", "delta": "resumed"})
+		if websocket.JSON.Receive(ws, &start) != nil || start["type"] != "stop" {
+			return
+		}
+		_ = websocket.JSON.Send(ws, map[string]string{"type": "transcript.done"})
+	}))
+	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+	defer cancel()
+	err := StreamOMLX(ctx, a, "", frames, func() { frames <- []byte{0, 0} }, func(string) { close(frames) })
+	if err != nil {
+		t.Fatal(err)
+	}
+}

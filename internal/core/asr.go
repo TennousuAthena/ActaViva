@@ -1085,6 +1085,12 @@ func chunkSegments(chunks [][2]float64, answers []asrAnswer) []Segment {
 	for i, c := range chunks {
 		a := answers[i]
 		timed := len(a.segments) > 0
+		// Some engines wrap the entire response in one segment timed to
+		// the uploaded file. It has no sentence boundaries for diarization.
+		// Allow for millisecond rounding of the WAV duration only.
+		if len(a.segments) == 1 && a.segments[0].Start <= 0.001 && a.segments[0].End >= c[1]-c[0]-0.001 && len(splitSentences(a.text)) > 1 {
+			timed = false
+		}
 		for _, part := range a.segments {
 			if part.End <= 0 || part.Start >= c[1]-c[0] {
 				timed = false
