@@ -73,7 +73,11 @@ func finishPCM(ctx context.Context, dir string, m LiveMeta, started time.Time) (
 		return "", err
 	}
 	title := LiveTitle(started)
-	_, err = InsertRec(F{"id": id, "recorded_at": localISO(started), "title": title, "kind": "auto", "status": "ready", "source_name": title + ".wav", "audio_file": "audio.wav", "source_path": path, "duration": float64(size) / 32000, "language": CanonicalLanguage(LoadSettings().Language), "folder": m.Folder})
+	fields := F{"id": id, "recorded_at": localISO(started), "title": title, "kind": "auto", "status": "ready", "source_name": title + ".wav", "audio_file": "audio.wav", "source_path": path, "duration": float64(size) / 32000, "language": CanonicalLanguage(LoadSettings().Language), "folder": m.Folder}
+	if m.Title != "" {
+		fields["title"], fields["title_locked"] = m.Title, 1
+	}
+	_, err = InsertRec(fields)
 	if err != nil {
 		return "", err
 	}

@@ -245,7 +245,7 @@ function SearchBox({ initial = "" }: { initial?: string }) {
 }
 
 /** What can be done to a recording, from its ⋯ and its right-click menus. */
-function recordingItems(r: { id: string; kind: string; status: string; imported?: boolean; tags: string[]; folder: string }, act: {
+function recordingItems(r: { id: string; kind: string; status: string; imported?: boolean; silent_sample: boolean; tags: string[]; folder: string }, act: {
   open?: () => void; rename: () => void; setKind: (k: string) => void; newKind: () => void; newTag: () => void; newFolder: () => void; reload?: () => void;
 }): MenuItem[] {
   const busy = r.status === "queued" || r.status === "processing";
@@ -265,8 +265,8 @@ function recordingItems(r: { id: string; kind: string; status: string; imported?
     { label: tr("文件夹"), icon: I.folder, items: folderItems([r.id], r.folder, act.newFolder, act.reload) },
     { label: tr("重新处理"), icon: I.redo, disabled: busy, items: [
       { label: tr("重新生成纪要"), run: () => again("notes") },
-      ...(r.imported ? [] : [{ label: tr("重新转写"), run: () => again("transcribe") }]),
-      { label: tr("重新识别说话人"), icon: I.scan, run: () => reidentify([r.id]) },
+      ...(r.imported || r.silent_sample ? [] : [{ label: tr("重新转写"), run: () => again("transcribe") }]),
+      ...(r.silent_sample ? [] : [{ label: tr("重新识别说话人"), icon: I.scan, run: () => reidentify([r.id]) }]),
     ] },
     { label: tr("导出"), icon: I.export, disabled: busy, items: [
       { label: tr("复制纪要"), icon: I.copy, run: () => { Library.copyNotes(r.id).then(() => toast(tr("已复制")), fail); } },
@@ -441,6 +441,7 @@ function RecItem({ r, menu, folder }: { r: Brief; menu: (r: Brief) => MenuItem[]
       <div class="item-title">${r.title || r.source_name}</div>
       <div class="item-meta"><${KindBadge} id=${r.kind} />${r.tags.map((t) => html`<${Tag} name=${t} key=${t} />`)}
         ${r.folder && r.folder !== folder && html`<span class="in-folder"><${Icon} of=${I.folder} />${folder ? leaf(r.folder) : folderLabel(r.folder)}</span>`}<span>${minutes(r.duration)}</span>
+        ${r.silent_sample && html`<span>${tr("示例录音无声")}</span>`}
         ${r.people.length > 0 && html`<span class="people-line"><${Faces} names=${r.people} max=${4} named /><span class="names">${listed(r.people)}</span></span>`}</div>
       ${r.summary && html`<div class="item-sum">${r.summary}</div>`}
     </div>
@@ -542,19 +543,19 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
   const busy = rec.status === "queued" || rec.status === "processing";
   const imported = rec.stages?.transcribe === "imported";
   const topics = rec.notes?.topics || [];
-  const menu = recordingItems({ id, kind: rec.kind, status: rec.status, imported, tags: rec.tags, folder: rec.folder }, {
+  const menu = recordingItems({ id, kind: rec.kind, status: rec.status, imported, silent_sample: rec.silent_sample, tags: rec.tags, folder: rec.folder }, {
     rename: () => { titleRef.current?.focus(); titleRef.current?.select(); }, setKind: (k) => setKindOf(id, k, load), newKind: () => setNewKind(true),
     newTag: () => setNewTag(true), newFolder: () => setNewFolder(true), reload: load,
   });
   const locate = () => Library.locateSource(id).then(ok => { if (ok) load(); }).catch(fail);
-  if (!busy && !rec.has_audio) menu.splice(-1, 0, { label: tr("选择原文件…"), icon: I.folder, run: locate });
+  if (!busy && !rec.has_audio && !rec.silent_sample) menu.splice(-1, 0, { label: tr("选择原文件…"), icon: I.folder, run: locate });
   if (rec.track_count > 1) menu.splice(-1, 0, {
     label: tr("音轨"), icon: I.play, items: Array.from({ length: rec.track_count }, (_, track) => ({
       label: tr`音轨 ${track + 1}`, checked: track === rec.audio_track, disabled: track === rec.audio_track,
       run: async () => { try { const other = await Library.importTrack(id, track); nav("#/r/" + other); } catch (e) { fail(e); } },
     })),
   });
-  const meta = [longDate(rec.recorded_at), rec.track_count > 1 ? tr`音轨 ${rec.audio_track + 1} / ${rec.track_count}` : "", minutes(rec.duration), rec.system_asr ? tr("系统转写") : builtinModelLabel(rec.builtin_model), rec.has_audio ? "" : tr("无音频")].filter(Boolean).join(" · ");
+  const meta = [rec.silent_sample ? tr("示例录音无声") : "", longDate(rec.recorded_at), rec.track_count > 1 ? tr`音轨 ${rec.audio_track + 1} / ${rec.track_count}` : "", minutes(rec.duration), rec.system_asr ? tr("系统转写") : builtinModelLabel(rec.builtin_model), rec.has_audio ? "" : tr("无音频")].filter(Boolean).join(" · ");
   const kindItems: MenuItem[] = [
     ...kindList().map((k) => ({ label: k.name, icon: kindIconOf(k.icon || "folder"), checked: rec.kind === k.id, run: () => { if (rec.kind !== k.id) setKindOf(id, k.id, load); } })),
     { label: tr("新类型…"), icon: I.add, gap: true, run: () => setNewKind(true) },
@@ -1058,9 +1059,11 @@ function Transcript({ rec, seek, reload, handle, owner }: { rec: Detail; seek: (
     if (s.name !== owner) items.push({ label: tr("设为我"), icon: I.person, run: () => renameSpeaker(rec, s, owner, reload) });
     if (v && !v.accepted && v.best && v.best !== v.rejected && v.best !== s.name) items.push({ label: tr`确认为 ${v.best}`, icon: I.yes, run: () => confirmVoice(rec, s, v.best, reload) });
     if (v?.accepted) items.push({ label: tr`不是 ${s.name}`, icon: I.no, run: () => rejectVoice(rec, s, reload) });
-    if (s.named && !nobody(s.name)) {
-      items.push({ label: s.has_voiceprint ? tr("添加到声纹") : tr("录入声纹"), icon: I.newVoice, run: () => rememberVoice(rec, s, s.name, reload) });
-    } else items.push({ label: tr("录入声纹…"), icon: I.newVoice, run: () => setRemember(s) });
+    if (!rec.silent_sample) {
+      if (s.named && !nobody(s.name)) {
+        items.push({ label: s.has_voiceprint ? tr("添加到声纹") : tr("录入声纹"), icon: I.newVoice, run: () => rememberVoice(rec, s, s.name, reload) });
+      } else items.push({ label: tr("录入声纹…"), icon: I.newVoice, run: () => setRemember(s) });
+    }
     if (others.length) items.push({ label: tr("合并到"), icon: I.merge, items: others.map((o) => ({ label: o.name, run: () => renameSpeaker(rec, s, o.name, reload) })) });
     if (s.named && !nobody(s.name)) items.push({ label: tr`${s.name} 的声纹页`, icon: I.voices, gap: true, run: () => nav(personHash(s.name)) });
     return items;
@@ -1206,7 +1209,7 @@ function SpeakerPop({ rec, who, owner, close, reload, remember, seek }: {
   const merge = (o: SpeakerInfo) => run("merge", () => renameSpeaker(rec, s, o.name, reload));
   return html`<div class="pop" ref=${pop} role="dialog" aria-label=${s.name} style=${`left:${who.x}px;top:${who.y}px`}>
     <div class="pop-h"><${Avatar} name=${s.name} size=${40} talk /><span class="grow"><b>${s.name}</b><span class="dim">${tr`发言 ${minutes(s.seconds)}`}</span></span>
-      ${sample && rec.has_audio && html`<button class="ibtn" aria-label=${tr("试听")} title=${tr("试听")} onClick=${() => seek(sample.start, true, Math.min(sample.end, sample.start + 12))}><${Icon} of=${I.play} /></button>`}
+      ${sample && rec.has_audio && !rec.silent_sample && html`<button class="ibtn" aria-label=${tr("试听")} title=${tr("试听")} onClick=${() => seek(sample.start, true, Math.min(sample.end, sample.start + 12))}><${Icon} of=${I.play} /></button>`}
       <button class="ibtn" aria-label=${tr("关闭")} onClick=${close}><${Icon} of=${I.close} /></button></div>
     ${v?.accepted && html`<div class="pop-row"><span class="grow dim" title=${tr`相似度 ${score(v.score)}`}>${tr("由声纹识别")}</span>
       <button class="btn sm quiet" disabled=${!!busy} onClick=${() => run("no", () => rejectVoice(rec, s, reload))}><${Icon} of=${I.no} />${tr("识别有误")}</button></div>`}
@@ -1219,10 +1222,10 @@ function SpeakerPop({ rec, who, owner, close, reload, remember, seek }: {
     <div class="row wrap">
       <button class="btn sm primary" disabled=${!!busy || !name.trim() || name.trim() === s.name} onClick=${() => run("rename", () => renameSpeaker(rec, s, name.trim(), reload))}>${named ? tr("改名") : tr("命名")}</button>
       ${s.name !== owner && html`<button class="btn sm" disabled=${!!busy} onClick=${() => run("me", () => renameSpeaker(rec, s, owner, reload))}>${tr("设为我")}</button>`}
-      ${named && html`<button class="btn sm" disabled=${!!busy} title=${s.has_voiceprint ? tr("提高识别准确率") : tr("今后自动识别此人")}
+      ${!rec.silent_sample && named && html`<button class="btn sm" disabled=${!!busy} title=${s.has_voiceprint ? tr("提高识别准确率") : tr("今后自动识别此人")}
         onClick=${() => run("voice", () => rememberVoice(rec, s, s.name, reload))}>
         ${busy === "voice" ? html`<${Icon} of=${I.loader} spin />` : html`<${Icon} of=${I.newVoice} />`}${s.has_voiceprint ? tr("添加声音样本") : tr("录入声纹")}</button>`}
-      ${!named && html`<button class="btn sm" disabled=${!!busy} onClick=${remember}><${Icon} of=${I.newVoice} />${tr("录入声纹…")}</button>`}
+      ${!rec.silent_sample && !named && html`<button class="btn sm" disabled=${!!busy} onClick=${remember}><${Icon} of=${I.newVoice} />${tr("录入声纹…")}</button>`}
     </div>
     ${others.length === 1 && html`<div class="row wrap"><button class="btn sm quiet" disabled=${!!busy} onClick=${() => merge(others[0]!)}>${tr`合并到 ${others[0]!.name}`}</button></div>`}
     ${others.length > 1 && html`<div class="row wrap"><button class="btn sm quiet" disabled=${!!busy} aria-haspopup="menu" aria-expanded=${mergeAt ? "true" : "false"}

@@ -14,7 +14,13 @@ export struct Settings {
   store: Store = new Store()
   @ObjectLink updates: Updates
   @Prop config: Models
+  restartGuide: () => void = () => {}
   saved: (config: Models) => void = () => {}
+  @Prop @Watch('guideChanged') guideStep: number = -1
+  private guideChanged(): void {
+    if (this.guideStep === 8) { this.sectionId = 'about'; this.scroller.scrollEdge(Edge.Top) }
+    if (this.guideStep === 6 || this.guideStep === 7) { this.sectionId = 'models' }
+  }
   models: boolean = false
   @State sectionId: string = 'general'
   @State lang: string = preferred()
@@ -41,6 +47,7 @@ export struct Settings {
   aboutToAppear(): void {
     this.appearance = readTheme(this.ctx())
     this.sectionId = this.models ? 'models' : this.updates.enabled && this.updates.result?.state === 'available' ? 'about' : 'general'
+    this.guideChanged()
     this.owner = this.config.owner || ''
     this.aliases = (this.config.aliases || []).join(', ')
   }
@@ -109,6 +116,7 @@ export struct Settings {
       Text($r('app.string.location')).fontSize(14).fontColor($r('app.color.dim')).width(100)
       Text(this.store.home).fontSize(14).fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp).layoutWeight(1)
     }.width('100%').height(40)
+    action($r('app.string.guide_start'), () => this.restartGuide(), false, () => !this.exporting && !this.recording)
     LibraryExport({ store: this.store, recording: this.recording, pending: this.pending,
       lock: (v: boolean) => { this.exporting = v; this.lock(v) } })
     Row({ space: 8 }) {
@@ -128,7 +136,7 @@ export struct Settings {
     if (this.owner !== this.config.owner || this.aliases !== (this.config.aliases || []).join(', ')) {
       action($r('app.string.save'), () => this.saveProfile(), true, () => !this.busy && !!this.owner.trim())
     }
-    if (this.message) { caption(this.message) }
+    if (this.message) { caption(() => this.message) }
   }
   build() {
     Column({ space: 24 }) {

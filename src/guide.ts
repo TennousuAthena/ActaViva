@@ -1,10 +1,10 @@
 // The first-run guide (DESIGN.md › 第一次打开): small marks beside the real
-// things, on a sample recording made for a new library, then the
+// things, on an optional sample recording, then the
 // choices only the user can make. Nothing is covered or locked: what a mark
 // points at works as it always does.
 import { html } from "htm/preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { events, Library, type Found, type PublicSettings, type SpeechModels } from "./mygo";
+import { events, Library, type Found, type GuideInfo, type PublicSettings, type SpeechModels } from "./mygo";
 import { I, Icon } from "./icons";
 import { fail, listed, nav, pct, store } from "./ui";
 import { builtinModelLabel, Signal, reachTone } from "./service";
@@ -27,7 +27,7 @@ type Step = {
 
 const STEPS: Step[] = [
   { at: () => "#/", target: "[data-rec='$']", text: tr("从示例录音开始"), next: tr("打开"), sample: true },
-  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: tr("点按时间回听"), sample: true, audio: true },
+  { at: (s) => "#/r/" + s, target: ".topic-h .t", text: tr("点按时间跳转"), sample: true, audio: true },
   { at: (s) => "#/r/" + s, target: ".whos .who:nth-child(2)", text: tr("点按头像，为说话人命名"), sample: true },
   { at: (s) => "#/r/" + s, target: ".navs [data-page='todos']", text: tr("在「待办」查看任务"), sample: true },
   { at: () => "#/", target: ".rec-btn", text: tr("从这里开始录音") },
@@ -36,39 +36,59 @@ const STEPS: Step[] = [
   { at: () => "#/settings?tab=about", target: "#set-updates", text: tr("自动检查 GitHub 上的新版本？"), setup: "updates", next: tr("完成") },
 ];
 
-const info = store<{ show: boolean; sample: string; has_audio: boolean; ready: boolean }>({ show: false, sample: "", has_audio: false, ready: false });
+const info = store<(GuideInfo & { session: number }) | null>(null);
 
-/** Follows whether the guide is wanted, for the whole window. */
+/** Opening Help during the guide starts over. Ignore an older startup reply. */
 export function watchGuide() {
-  let late = 0;
-  const take = (g: { show: boolean; sample: string; has_audio: boolean }, made: boolean) => {
-    clearTimeout(late);
-    info.set({ ...g, ready: made || !!g.sample });
-    // The sample takes a few seconds to make; without one the guide goes on.
-    if (g.show && !g.sample && !made) late = window.setTimeout(() => info.set({ ...info.get(), ready: true }), 20000);
-  };
-  Library.guide().then((g) => take(g, false)).catch(() => {});
-  const off = events.guideChanged.on((g) => take(g, !!g.sample || info.get().show));
-  return () => { off(); clearTimeout(late); };
+  let session = 0;
+  const start = (g: GuideInfo) => info.set(g.show ? { ...g, session: ++session } : null);
+  const off = events.guideChanged.on(start);
+  Library.guide().then((g) => { if (!session) start(g); }).catch(fail);
+  return () => { session++; off(); };
 }
 
 export function Guide({ hash }: { hash: string }) {
   const g = info.use();
+  return g && html`<${Walkthrough} key=${g.session} initial=${g} hash=${hash} />`;
+}
+
+function Walkthrough({ initial, hash }: { initial: GuideInfo; hash: string }) {
+  const [g, setGuide] = useState(initial);
+  const [ask, setAsk] = useState(!initial.sample);
   const update = updates.use();
   const [saving, setSaving] = useState(false);
   const [i, setI] = useState(0);
   const steps = STEPS.filter((s) => (!s.sample || g.sample) && (!s.audio || g.has_audio));
-  const on = g.show && g.ready;
-  // Asked for again, it starts over.
-  useEffect(() => { if (!on) setI(0); }, [on]);
-  const step = steps[Math.min(i, steps.length - 1)]!;
+  const step = steps[i]!;
   const page = step.at(g.sample);
-  useEffect(() => { if (on && (location.hash || "#/") !== page) nav(page, { root: page === "#/" || !!step.setup }); }, [on, i, page]);
-  if (!on) return null;
+  useEffect(() => {
+    if ((location.hash || "#/") !== page) nav(page, { root: page === "#/" || !!step.setup });
+  }, [i, page, ask]);
   const end = () => {
-    info.set({ ...g, show: false });
+    info.set(null);
     Library.endGuide().catch(fail);
   };
+  const chooseSample = async (include: boolean) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (include) setGuide(await Library.importSample());
+      // Persist the choice even if the user closes the app during the short tour.
+      else await Library.endGuide();
+    }
+    catch (e) { fail(e); }
+    finally { setSaving(false); setAsk(false); }
+  };
+  // The question chooses the length of the walkthrough. The first numbered
+  // step is either the sample or the Record button, including after errors.
+  if (ask) return html`<${Mark} key="sample" above=${false} target=${hash === "/" || !hash ? ".page > .head" : ""} question last=${false} end=${end}>
+    <b>${tr("导入示例录音？")}</b>
+    <div class="mark-acts">
+      <span class="grow"></span>
+      <button class="btn sm quiet" disabled=${saving} onClick=${() => chooseSample(false)}>${tr("暂不导入")}</button>
+      <button class="btn sm primary" disabled=${saving} onClick=${() => chooseSample(true)}>${tr("导入示例")}</button>
+    </div>
+  </${Mark}>`;
   const next = () => {
     if (i < steps.length - 1) { setI(i + 1); return; }
     end();
@@ -101,7 +121,7 @@ export function Guide({ hash }: { hash: string }) {
  * A small panel beside what it points at, which gets a ring; above it at
  * the right when what comes under it is to be used.
  */
-function Mark({ target, above, last, end, children }: { target: string; above: boolean; last: boolean; end: () => void; children?: unknown }) {
+function Mark({ target, question, above, last, end, children }: { target: string; question?: boolean; above: boolean; last: boolean; end: () => void; children?: unknown }) {
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ x: number; y: number; ring: DOMRect | null; radius: number } | null>(null);
   useLayoutEffect(() => {
@@ -126,7 +146,9 @@ function Mark({ target, above, last, end, children }: { target: string; above: b
       const shown = r && r.width > 0 && r.bottom > 0 && r.top < H;
       const clampX = (x: number) => Math.max(gap, Math.min(W - w - gap, x)), clampY = (y: number) => Math.max(gap, Math.min(H - h - gap, y));
       let x = W - w - 24, y = H - h - 24;
-      if (shown) {
+      if (shown && question) {
+        x = clampX(r.left + (r.width - w) / 2); y = clampY(r.bottom + gap);
+      } else if (shown) {
         // Keep the final choice next to the switch, clear of the link names.
         const left = clampX(last ? r.right - w : r.left);
         if (above && r.top - gap - h > 0) { x = clampX(r.right - w); y = r.top - gap - h; }
@@ -138,11 +160,11 @@ function Mark({ target, above, last, end, children }: { target: string; above: b
       const key = [x, y, r?.x, r?.y, r?.width, r?.height, shown].map((n) => (typeof n === "number" ? Math.round(n) : n)).join();
       if (key === was) return;
       was = key;
-      setAt({ x: Math.round(x), y: Math.round(y), ring: shown ? r : null, radius: el ? parseFloat(getComputedStyle(el).borderRadius) || 4 : 0 });
+      setAt({ x: Math.round(x), y: Math.round(y), ring: shown && !question ? r : null, radius: el ? parseFloat(getComputedStyle(el).borderRadius) || 4 : 0 });
     };
     place();
     return () => cancelAnimationFrame(raf);
-  }, [target, above, last]);
+  }, [target, question, above, last]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".menu, .modal, .pop")) end(); };
     addEventListener("keydown", key);

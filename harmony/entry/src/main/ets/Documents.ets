@@ -1,4 +1,5 @@
 import { fileIo as fs, picker } from '@kit.CoreFileKit'
+import { unifiedDataChannel, uniformDataStruct, uniformTypeDescriptor } from '@kit.ArkData'
 import { common } from '@kit.AbilityKit'
 import library from 'libactaviva.so'
 import { Store } from './Store'
@@ -10,23 +11,54 @@ export async function decodeAudio(fd: number, path: string): Promise<boolean> {
   } finally { fs.closeSync(target) }
 }
 
-export async function importDocument(ctx: common.UIAbilityContext, store: Store, folder: string): Promise<string> {
-  const dialog = new picker.DocumentViewPicker(ctx)
-  const selected = await dialog.select({ maxSelectNumber: 1, fileSuffixFilters: ['.wav,.m4a,.mp3,.mp4,.aac,.json'] })
-  if (!selected.length) { return '' }
-  const uri = selected[0]
+interface Picked { id: string; known: boolean }
+export interface Imported { ids: string[]; failed: number; known: number }
+
+// Ignore plain text, including pasted file paths. Only the drag service
+// grants access to a dropped file, just as the document picker does.
+export function droppedFiles(data: unifiedDataChannel.UnifiedData): string[] {
+  const files: string[] = []
+  for (const record of data.getRecords()) {
+    let uri = (record as unifiedDataChannel.File).uri
+    if (!uri && record.getType() === uniformTypeDescriptor.UniformDataType.FILE_URI) {
+      const value = record.getValue()
+      uri = typeof value === 'string' ? value : (value as uniformDataStruct.FileUri)?.oriUri
+    }
+    if (typeof uri === 'string' && uri.startsWith('file://') && !files.includes(uri)) { files.push(uri) }
+  }
+  return files
+}
+
+export async function importDocuments(ctx: common.UIAbilityContext, store: Store, folder: string, files?: string[]): Promise<Imported> {
+  const selected = files || await new picker.DocumentViewPicker(ctx).select({ maxSelectNumber: 100, fileSuffixFilters: ['.wav,.m4a,.mp3,.mp4,.aac,.json'] })
+  const result: Imported = { ids: [], failed: 0, known: 0 }
+  // Decode in order. Each import owns the same temporary sandbox filenames.
+  for (const uri of selected) {
+    try {
+      const picked = await importOne(ctx, store, folder, uri)
+      result.ids.push(picked.id)
+      if (picked.known) { result.known++ }
+    } catch (e) {
+      if (selected.length === 1) { throw new Error((e as Error).message) }
+      result.failed++
+    }
+  }
+  return result
+}
+
+async function importOne(ctx: common.UIAbilityContext, store: Store, folder: string, uri: string): Promise<Picked> {
   const name = decodeURIComponent(uri.substring(uri.lastIndexOf('/') + 1))
   const json = name.toLowerCase().endsWith('.json')
   const path = store.home + (json ? '/incoming.json' : '/incoming.wav')
   const input = await fs.open(uri, fs.OpenMode.READ_ONLY)
   try {
-    if (json && fs.statSync(input.fd).size > 32 * 1024 * 1024) { throw new Error('JSON > 32 MB') }
+    if (json && fs.statSync(input.fd).size > 32 * 1024 * 1024) { throw new Error(ctx.resourceManager.getStringSync($r('app.string.json_limit').id)) }
     if (json) {
       await fs.copyFile(input.fd, path)
     } else if (!await decodeAudio(input.fd, path)) {
       throw new Error(ctx.resourceManager.getStringSync($r('app.string.format_error').id))
     }
-    return await store.call<string>('import', { value: name, folder: folder })
+    return await store.call<Picked>('importPicked', { value: name, folder: folder })
   } finally {
     fs.closeSync(input)
     if (fs.accessSync(path)) { fs.unlinkSync(path) }

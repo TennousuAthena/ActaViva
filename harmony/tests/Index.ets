@@ -1,52 +1,118 @@
 // Test-only entry point. No microphone, real library, service keys or audible playback.
-import { fileIo as fs } from '@kit.CoreFileKit'
+import { image } from '@kit.ImageKit'
+import { common } from '@kit.AbilityKit'
+import { unifiedDataChannel, uniformDataStruct, uniformTypeDescriptor } from '@kit.ArkData'
+import { fileIo as fs, fileUri } from '@kit.CoreFileKit'
+import { fragments } from '../Controls'
+import { SilenceWatch } from '../Recorder'
 import { Mixer, Notebook } from '../Notebook'
 import { Track, Player } from '../Audio'
 import { LocalSpeech, transcribeWithFallback } from '../Speech'
-import { decodeAudio } from '../Documents'
-import { Store, Shelf, Detail, Models, Answer } from '../Store'
+import { decodeAudio, droppedFiles, importDocuments } from '../Documents'
+import { Store, Shelf, Detail, Models, Answer, Hit, Reach, FolderGone, Payload } from '../Store'
+
+interface Guide { show: boolean; sample: string }
+interface Fixes { corrections: number[]; recordings: number; lines: number }
+interface Archive { status: string }
+interface ListedModel { id: string; reach?: Reach }
+
 
 @Entry
 @Component
 struct Index {
   @State state: string = 'ActaViva'
+  @State completed: string[] = []
   private store: Store = new Store()
   private report(stage: string): void {
     this.state = stage
+    if (stage.startsWith('PASS ')) { this.completed = this.completed.concat([stage]) }
     console.info('ActaViva TEST ' + stage)
   }
   private check(value: boolean, label: string): void {
     if (!value) { throw new Error(label) }
   }
   aboutToAppear(): void {
-    this.test().catch((e: Error) => this.report('FAIL ' + this.state + ' ' + e.message.substring(0, 150)))
+    this.test().then(() => this.snapshot()).catch((e: Error) => this.report('FAIL ' + this.state + ' ' + e.message.substring(0, 150)))
+  }
+  // Capture only this test component, never the desktop or other windows.
+  private async snapshot(): Promise<void> {
+    const ui = this.getUIContext()
+    await new Promise<void>(ok => setTimeout(ok, 300))
+    const bitmap = await ui.getComponentSnapshot().get('suite')
+    const packer = image.createImagePacker()
+    try {
+      const file = fs.openSync(ui.getHostContext()!.cacheDir + '/suite.png', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
+      try { await packer.packToFile(bitmap, file.fd, { format: 'image/png', quality: 100 }) }
+      finally { fs.closeSync(file) }
+    } finally { await packer.release(); await bitmap.release() }
   }
   async test(): Promise<void> {
     const ctx = this.getUIContext().getHostContext()!
     const db = this.store
     db.home = ctx.filesDir + '/ActaViva-test'
     this.report('opening')
-    const shelf = await db.call<Shelf>('open')
+    let shelf = await db.call<Shelf>('open')
     if (fs.accessSync(db.home + '/restart')) {
       const id = fs.readTextSync(db.home + '/restart')
       const check = await db.call<Detail>('detail', { id: id })
       this.check(check.lines.length > 0 && check.item.folder === 'Test/Audio' && shelf.todos[0].status === 'done' && !!check.notes && fs.accessSync(check.audio), 'storage')
+      this.check(check.todos[0]?.status === 'done' && shelf.config.llm.model === 'fixture' &&
+        shelf.config.asr.url === 'http://127.0.0.1:31682/v1', 'restart settings or task status')
+      const preserved = await db.call<Shelf>('open', { value: '图书馆' })
+      this.check(preserved.records[0]?.hit?.lines[0]?.start === 0, 'restart search evidence')
       fs.rmdirSync(db.home)
       this.report('PASS restart and cleanup')
       return
     }
     if (shelf.records.length > 0 || shelf.pending.length > 0 || shelf.folders.length > 0) {
       fs.rmdirSync(db.home)
-      await db.call<Shelf>('open')
+      shelf = await db.call<Shelf>('open')
     }
+    const policy = shelf.silence!
+    const watch = new SilenceWatch()
+    const quiet = new Int16Array(320).buffer as ArrayBuffer
+    const loud = new Int16Array(320).fill(1200).buffer as ArrayBuffer
+    this.check(policy.after === 600 && policy.countdown === 60 && watch.tick(policy, quiet, 599, 599) === 0 &&
+      watch.tick(policy, quiet, 600, 600) === 60 && watch.tick(policy, quiet, 659, 659) === 1 &&
+      watch.tick(policy, loud, 659, 659) === 0 && watch.tick(policy, quiet, 660, 660) === 0, 'countdown')
+    watch.reset(1259)
+    this.check(watch.tick(policy, quiet, 1319, 1319) === 0 && watch.tick(policy, quiet, 1919, 1919) < 0, 'keep and stop')
+    this.report('PASS silence countdown, reset and stop')
+    const guide = await db.call<Guide>('guide')
+    this.check(guide.show && !guide.sample && !shelf.records.length, 'sample before consent')
+    const sample = await db.call<string>('addSample')
+    this.check((await db.call<string>('addSample')) === sample, 'sample duplicated')
+    const preview = await db.call<Detail>('detail', { id: sample })
+    const library = await db.call<Shelf>('open')
+    this.check(preview.item.silent_sample && library.records[0].silent_sample && preview.item.audio && !preview.item.pcm &&
+      preview.audio.endsWith('.wav') && preview.lines.length > 2 && library.todos.length > 0, 'sample metadata')
+    const muted = new Player()
+    try {
+      let prepared = false
+      let played = false
+      await muted.open(preview.audio, () => {}, (state: string) => {
+        if (state === 'prepared') { prepared = true }
+        if (state === 'playing') { played = true }
+      }, true)
+      for (let i = 0; !prepared && i < 50; i++) { await new Promise<void>(ok => setTimeout(ok, 50)) }
+      this.check(prepared, 'sample WAV prepare')
+      await muted.toggle()
+      await new Promise<void>(ok => setTimeout(ok, 300))
+      this.check(played, 'sample WAV playback')
+    } finally { await muted.close() }
+    await db.call<boolean>('endGuide')
+    this.check(!(await db.call<Guide>('guide')).show, 'guide reopened')
+    await db.call<boolean>('delete', { id: sample })
+    this.report('PASS optional text sample and silent WAV')
     this.report('caps offline=' + LocalSpeech.supported() + ' playbackCapture=' + canIUse('SystemCapability.Multimedia.Audio.PlaybackCapture'))
     const samples = await ctx.resourceManager.getRawFileContent('test.pcm')
     const dir = await db.call<string>('start', { mic: true })
+    await db.call<boolean>('nameLive', { value: dir, was: 'Library' })
     const mix = new Mixer()
     const a = new Int16Array(320).fill(22000)
     const b = new Int16Array(320).fill(13000)
-    this.check(mix.feed(a.buffer, 0.02, false, true).byteLength === 0, 'wait for second input')
-    const both = new Int16Array(mix.feed(b.buffer, 0.02, true, true))
+    this.check(mix.feed(a.buffer as ArrayBuffer, 0.02, false, true).byteLength === 0, 'wait for second input')
+    const both = new Int16Array(mix.feed(b.buffer as ArrayBuffer, 0.02, true, true))
     this.check(both.length === 320 && both[0] === 32767 && mix.flush().byteLength === 0, 'sample-aligned stereo capture')
     const book = new Notebook(db, dir)
     let recognized = false
@@ -64,7 +130,7 @@ struct Index {
     }
     this.check(await live.flush(), 'live engine did not finish')
     this.check(recognized, 'no live transcript')
-    this.report('live preview matched')
+    this.report('PASS synthetic capture, mixed input, pause and live preview')
     await track.close()
     this.check(track.bytes === samples.byteLength && (await db.call<Shelf>('open')).pending.length === 1, 'recovery')
     // Exercise the same book and model route as the meeting window. Leave the
@@ -80,6 +146,7 @@ struct Index {
     book.interrupted = true
     const id = await book.finish()
     let rec = await db.call<Detail>('detail', { id: id })
+    this.check(rec.item.title === 'Library', 'live title')
     this.check(rec.item.duration === samples.length / 32000, 'duration')
     this.check(!!rec.topics?.length && !rec.lines.length, 'map recovery')
     this.report('PASS live map, on-device AI route and saved evidence')
@@ -101,7 +168,7 @@ struct Index {
     const speech = new LocalSpeech(() => {})
     const local = await speech.file(rec.audio)
     this.check(local.some(l => l.text.includes('图书馆')), 'offline speech')
-    this.report('offline matched')
+    this.report('PASS muted playback, seek and offline Mandarin')
     this.report('import')
     for (const ext of ['wav', 'm4a', 'mp3', 'mp4', 'aac']) {
       const fixture = 'test.' + ext
@@ -126,8 +193,9 @@ struct Index {
     fs.copyFileSync(rec.audio, db.home + '/incoming.wav')
     const imported = await db.call<string>('import', { value: 'Copy.wav' })
     this.check((await db.call<Detail>('detail', { id: imported })).item.duration === rec.item.duration, 'wave')
+    this.report('PASS audio import and decoding')
     const emptyURL = 'http://127.0.0.1:31682/empty/v1'
-    const config: Models = { asr: { url: emptyURL, model: 'fixture' }, llm: { url: '', model: '' }, disableSystem: true }
+    const config: Payload = { asr: { url: emptyURL, model: 'fixture' }, llm: { url: '', model: '' }, disableSystem: true }
     await db.call<Models>('settings', config)
     let rejected = false
     let attempts = 0
@@ -136,6 +204,15 @@ struct Index {
     this.check(rejected && attempts === 0, 'disabled system fallback')
     config.disableSystem = false
     await db.call<Models>('settings', config)
+    const selectedLanguage = await db.call<Models>('recordingLanguage', { value: 'Japanese' })
+    this.check(selectedLanguage.language === 'Japanese' && selectedLanguage.languages?.[0].id === 'auto' && !LocalSpeech.allows(selectedLanguage.language), 'recognition language')
+    this.check(!selectedLanguage.presets?.some(p => !!p.model || !!p.choices?.length) &&
+      !selectedLanguage.asrPresets?.some(p => !!p.choices?.length || (!!p.model && !['ling', 'zhipu'].includes(p.provider || ''))), 'preset models')
+    rejected = false
+    try { await transcribeWithFallback(db, imported, async () => { attempts++ }) }
+    catch (_) { rejected = true }
+    this.check(rejected && attempts === 0, 'no Mandarin retry for Japanese')
+    await db.call<Models>('recordingLanguage', { value: 'auto' })
     await transcribeWithFallback(db, imported, async () => {
       attempts++
       const backup = new LocalSpeech(() => {})
@@ -149,40 +226,107 @@ struct Index {
     const file = fs.openSync(db.home + '/incoming.json', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY)
     fs.writeSync(file.fd, '{"source_file":"ignored.wav","segments":[{"text":"Offline","start":0,"end":2}]}')
     fs.closeSync(file)
-    const doc = await db.call<string>('import', { value: 'Offline.json' })
+    const path = db.home + '/Offline.json'
+    fs.renameSync(db.home + '/incoming.json', path)
+    const dropped = new unifiedDataChannel.File()
+    dropped.uri = fileUri.getUriFromPath(path)
+    const data = new unifiedDataChannel.UnifiedData(dropped)
+    const text = new unifiedDataChannel.PlainText()
+    text.textContent = 'file:///ignored.json'
+    data.addRecord(text)
+    const other: uniformDataStruct.FileUri = { uniformDataType: 'general.file-uri', oriUri: dropped.uri, fileType: 'general.json' }
+    data.addRecord(new unifiedDataChannel.UnifiedRecord(uniformTypeDescriptor.UniformDataType.FILE_URI, other))
+    const files = droppedFiles(data)
+    this.check(files.length === 1 && files[0] === dropped.uri, 'file drop deduplication')
+    const first = await importDocuments(ctx as common.UIAbilityContext, db, '', files)
+    const second = await importDocuments(ctx as common.UIAbilityContext, db, '', files)
+    this.check(first.known === 0 && second.known === 1 && first.ids[0] === second.ids[0], 'repeated import')
+    this.report('PASS file drop and repeated import')
+    const doc = first.ids[0]
     this.check((await db.call<Detail>('detail', { id: doc })).audio === '', 'json')
     await db.call<boolean>('delete', { id: doc })
+    const spelling = 'Library'
+    const wrong = 'Libary'
+    await db.call<Object>('addWord', { value: spelling, values: [wrong] })
+    const owners = await db.call<Record<string, string[]>>('heardOwners', { value: 'Reading', values: [wrong] })
+    this.check(owners[wrong][0] === spelling, 'conflicting alias')
+    await db.call<Object>('addWord', { value: 'Reading', values: [wrong], moveHeard: owners })
+    this.check(!Object.keys(await db.call<Record<string, string[]>>('heardOwners', { value: 'Reading', values: [wrong] })).length, 'move spelling')
+    await db.call<Object>('kindLook', { id: 'meeting', was: 'film', value: 'green' })
+    const changed = (await db.call<Shelf>('open')).kinds!.find(k => k.id === 'meeting')!
+    this.check(changed.color === 'green' && changed.icon === 'film', 'kind appearance')
+    this.report('PASS duplicate import, vocabulary and appearance')
     await db.call<string>('newFolder', { value: 'Test' })
     const folder = await db.call<string>('newFolder', { value: 'Audio', folder: 'Test' })
     await db.call<boolean>('move', { id: id, folder: folder })
     const url = 'http://127.0.0.1:31682/v1'
     await db.call<Models>('settings', { asr: { url: url, model: 'Qwen3-ASR-1.7B-8bit' }, llm: { url: url, model: 'fixture' } })
+    const chat = await db.call<ListedModel[]>('llmList', { llm: { url: url, model: '' } })
+    const speechList = await db.call<ListedModel[]>('asrList', { asr: { url: url, model: '' } })
+    this.check(chat.some(m => m.id === 'fixture-chat' && !!m.reach) && speechList.some(m => m.id === 'whisper-fixture'), 'model lists from API')
+    await db.call<Models>('recordingLanguage', { value: 'Chinese' })
     this.report('ASR')
     await transcribeWithFallback(db, id, async () => { throw new Error('unexpected local retry') })
     rec = await db.call<Detail>('detail', { id: id })
     this.check(rec.lines.some(l => l.text.includes('图书馆')), 'ASR keyword')
-    this.report('recognized ' + rec.lines.length)
+    this.report('PASS language, no Japanese fallback and API models')
+    const fixed = await db.call<Fixes>('correctLibrary', { id: id, index: 0, was: '图书馆', value: '阅读室', enabled: true })
+    this.check(fixed.lines === 1 && fixed.recordings === 1, 'library fix')
+    await db.call<Object>('undoWords', { corrections: fixed.corrections })
+    this.check((await db.call<Detail>('detail', { id: id })).lines[0].text === rec.lines[0].text, 'library undo')
     const original = rec.lines[0].text
-    await db.call<Object>('edit', { id: id, index: 0, was: original, value: 'AsterLibrary' })
-    this.check((await db.call<Shelf>('open', { value: 'AsterLibrary' })).records.length === 1, 'search')
+    const revised = '📚 AsterLibrary, AsterLibrary'
+    await db.call<Object>('edit', { id: id, index: 0, was: original, value: revised })
+    const found = await db.call<Shelf>('open', { value: 'AsterLibrary' })
+    this.check(found.records.length === 1 && found.records[0].hit?.lines[0].spans?.length === 2, 'search spans')
+    const hits = await db.call<Hit[]>('findIn', { id: id, value: 'AsterLibrary' })
+    const parts = fragments(hits[0].text, hits[0].spans)
+    this.check(hits[0].idx === 0 && parts.map(part => part.text).join('') === revised && parts.length === 4 &&
+      !parts[0].match && parts[1].match && parts[1].text === 'AsterLibrary' && !parts[2].match && parts[3].match &&
+      parts[3].text === 'AsterLibrary', 'Unicode search highlights')
     await db.call<number>('undo', { id: id })
     this.check((await db.call<Detail>('detail', { id: id })).lines[0].text === original, 'undo')
+    this.report('PASS Unicode search highlights, edit and undo')
+    const gone = await db.call<FolderGone>('deleteFolder', { folder: 'Test' })
+    await db.call<boolean>('restoreFolder', { gone: gone })
+    this.report('PASS folders and restore')
     this.report('notes')
-    await db.call<boolean>('notes', { id: id })
+    db.liveNotesModel = (await db.call<Models>('config')).liveNotesModel || ''
+    this.check(!!db.liveNotesModel, 'shared notes route')
+    let done = false
+    const notes = db.call<boolean>('notes', { id: id }).then(() => { done = true })
+    await db.waitForNotes('another-model')
+    this.check(!done, 'unrelated model blocked')
+    await db.waitForNotes(db.liveNotesModel)
+    this.check(done, 'notes queue')
+    await notes
     const rows = (await db.call<Shelf>('open')).todos
     this.check(rows.length === 1 && rows[0].evidence[0] === 0, 'todos')
     await db.call<boolean>('todo', { index: rows[0].id, value: 'done' })
     const answer = await db.call<Answer>('ask', { id: id, value: 'When?' })
     this.check(answer.answer.includes('09:00') && answer.refs['L1'].t === 0, 'answer')
     const md = await db.call<string>('export', { id: id })
-    this.check(md.includes('Library') && md.includes('图书馆'), 'markdown')
+    this.check(md.includes('Library') && md.includes('图书馆') && md.includes('minutes: 0') && md.includes(rec.item.minutes), 'markdown')
+    const copy = await db.call<string>('copyNotes', { id: id })
+    this.check(!copy.startsWith('---') && copy.includes('Library'), 'copy notes')
+    const archive = fs.openSync(db.home + '/test.actaviva', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
+    try {
+      const result = await db.call<Archive>('exportLibrary', { id: '123', index: -1, value: 'en' }, archive.fd)
+      this.check(result.status === 'done' && fs.statSync(archive.fd).size > samples.byteLength, 'library archive')
+    } finally { fs.closeSync(archive) }
+    this.report('PASS notes, tasks, answers and library export')
     const ready = fs.openSync(db.home + '/restart', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY)
     fs.writeSync(ready.fd, id)
     fs.closeSync(ready)
     this.report('PASS recording through Markdown')
   }
   build() {
-    Column() { Text(this.state).fontSize(18).fontColor($r('app.color.ink')) }
-      .width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor($r('app.color.page'))
+    Column({ space: 10 }) {
+      Text('ActaViva').fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+      ForEach(this.completed, (stage: string) => {
+        Text(stage).fontSize(16).fontColor($r('app.color.good'))
+      })
+      if (!this.state.startsWith('PASS ')) { Text(this.state).fontSize(16).fontColor($r('app.color.ink')) }
+    }.id('suite').padding(24).alignItems(HorizontalAlign.Start).backgroundColor($r('app.color.page'))
   }
 }

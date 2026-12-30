@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,7 +175,7 @@ func TestCloudTranscription(t *testing.T) {
 	}
 	for _, name := range []string{"ling", "qwen", "zhipu", "openai", "groq", "mistral", "siliconflow", "elevenlabs"} {
 		p := presets[name]
-		if p.URL != core.ProviderOf(name).BaseURL || p.Model == "" || p.Saved || p.Consent != "" {
+		if p.URL != core.ProviderOf(name).BaseURL || p.Model != core.ProviderOf(name).ManualASR || len(p.Choices) != 0 || p.Saved || p.Consent != "" {
 			t.Fatal("invalid transcription preset", name)
 		}
 	}
@@ -218,6 +219,83 @@ func TestCloudTranscription(t *testing.T) {
 	mustCall(t, "transcribe", request{ID: id})
 	if lines := core.GetLines(id); len(lines) != 1 || lines[0].Text != "A new meeting." {
 		t.Fatal("no saved transcript")
+	}
+}
+
+func TestRecognitionLanguageAndModels(t *testing.T) {
+	testLibrary(t)
+	for _, p := range config()["presets"].([]service) {
+		if p.Model != "" || len(p.Choices) != 0 {
+			t.Fatalf("static chat model for %s", p.Provider)
+		}
+	}
+	if _, err := run("recordingLanguage", request{Value: "not-a-language"}); err == nil {
+		t.Fatal("invalid recognition language")
+	}
+	cfg := mustCall(t, "recordingLanguage", request{Value: "Cantonese"}).(core.F)
+	list := cfg["languages"].([]core.RecognitionLanguage)
+	if len(list) != len(core.RecognitionLanguages()) || list[0].ID != core.AutoLanguage || cfg["language"] != "Cantonese" {
+		t.Fatal("language selection")
+	}
+	for _, m := range []string{"whisper-1", "gpt-transcribe"} {
+		a := service{Provider: "openai", URL: core.ProviderOf("openai").BaseURL, Model: m}
+		hints := mustCall(t, "modelHints", request{Value: "asr", ASR: a}).(core.F)
+		support := hints["languageSupport"].(core.LanguageSupport)
+		if support.Supported != (m == "gpt-transcribe") || (!support.Supported && support.Note == "") || hints["needKey"] != true || hints["manualASR"] != false {
+			t.Fatalf("draft support for %s: %+v", m, hints)
+		}
+	}
+	a := service{Provider: "zhipu", URL: core.ProviderOf("zhipu").BaseURL}
+	if h := mustCall(t, "modelHints", request{Value: "asr", ASR: a}).(core.F); h["manualASR"] != true || !h["languageSupport"].(core.LanguageSupport).AutoOnly {
+		t.Fatal("manual ASR")
+	}
+	received := make(chan string, 1)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Write([]byte(`{"data":[{"id":"fixture-chat"},{"id":"whisper-fixture"}]}`))
+		case "/v1/audio/transcriptions":
+			select {
+			case received <- r.FormValue("language"):
+			default:
+			}
+			w.Write([]byte(`{"text":""}`))
+		default:
+			http.Error(w, "unavailable", 503)
+		}
+	}))
+	defer endpoint.Close()
+	m := service{Provider: "custom", URL: endpoint.URL + "/v1"}
+	chat := mustCall(t, "llmList", request{LLM: m}).([]core.F)
+	speech := mustCall(t, "asrList", request{ASR: m}).([]core.ModelInfo)
+	if len(chat) == 0 || chat[0]["id"] != "fixture-chat" || chat[0]["reach"] == nil || len(speech) == 0 || speech[0].ID != "whisper-fixture" {
+		t.Fatalf("API models: %v, %v", chat, speech)
+	}
+	if _, err := run("llmList", request{LLM: service{URL: endpoint.URL + "/error"}}); err == nil {
+		t.Fatal("failed list returned a static model")
+	}
+	dir := mustCall(t, "start", request{Mic: true}).(string)
+	pcm := make([]byte, 64000)
+	for i := 0; i < len(pcm); i += 2 {
+		binary.LittleEndian.PutUint16(pcm[i:], uint16(int16(6400*math.Sin(float64(i)*0.05))))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mic.pcm"), pcm, 0600); err != nil {
+		t.Fatal(err)
+	}
+	id := mustCall(t, "finish", request{Value: dir}).(string)
+	m.Model = "whisper-fixture"
+	mustCall(t, "settings", request{ASR: m})
+	mustCall(t, "recordingLanguage", request{Value: "Japanese"})
+	if result, err := run("transcribe", request{ID: id, CanFallback: true}); err == nil || result != nil {
+		t.Fatalf("Japanese fell back to system Mandarin: %v", result)
+	}
+	select {
+	case lang := <-received:
+		if lang != "ja" {
+			t.Fatalf("wrong language for existing recording: %q", lang)
+		}
+	default:
+		t.Fatal("service was not called")
 	}
 }
 
@@ -292,7 +370,7 @@ func TestLocalModelPickerAndOrder(t *testing.T) {
 		{Provider: "ollama", Up: true, BaseURL: "https://other.invalid", Models: models},
 		{Provider: "lmstudio", Up: false, BaseURL: core.ProviderOf("lmstudio").BaseURL, Models: models},
 	})
-	if len(local) != 1 || local[0].Model != "local" || len(local[0].Choices) != 1 || local[0].Key != "" {
+	if len(local) != 1 || local[0].Model != "" || !slices.Equal(local[0].Choices, []string{"local"}) || local[0].Key != "" {
 		t.Fatal("found an ineligible local service", local)
 	}
 	for _, model := range []string{"first", "second", "third"} {
@@ -367,5 +445,182 @@ func TestLocalAgentLifecycle(t *testing.T) {
 	mustCall(t, "agentSet", request{Value: "off"})
 	if _, err := run("agentCopy", request{}); err == nil {
 		t.Fatal("disabled agent returned a key")
+	}
+}
+
+func TestLibraryActions(t *testing.T) {
+	testLibrary(t)
+	if got := core.TodoOwners("嘉慧， 浩然/嘉慧、对方"); !slices.Equal(got, []string{"嘉慧", "浩然"}) || len(core.TodoOwners("N/A")) > 0 {
+		t.Fatal(got)
+	}
+	dir := mustCall(t, "start", request{Mic: true}).(string)
+	if _, err := run("nameLive", request{Value: core.Home, Was: "Outside"}); err == nil {
+		t.Fatal("named a non-recording")
+	}
+	mustCall(t, "nameLive", request{Value: dir, Was: "Temporary"})
+	if _, err := run("finish", request{Value: dir}); err != core.ErrSilent {
+		t.Fatal(err)
+	}
+	if _, err := run("find", request{Value: "Library"}); err == nil {
+		t.Fatal("missing model")
+	}
+	mustCall(t, "addWord", request{Value: "Library"})
+	dropped := mustCall(t, "dropWord", request{Value: "Library"}).(core.F)["removed"].(core.VocabEntry)
+	mustCall(t, "restoreWord", request{Word: dropped})
+	if len(core.Vocab()) != 1 {
+		t.Fatal("undo deletion")
+	}
+	preview := mustCall(t, "pasteWords", request{Value: "Opening = Openingg"}).(core.VocabImport)
+	if preview.Added != 1 || len(core.Vocab()) != 1 {
+		t.Fatal("preview changed vocabulary")
+	}
+	mustCall(t, "pasteWords", request{Value: "Opening = Openingg", Enabled: true})
+	if len(core.Vocab()) != 2 {
+		t.Fatal("vocabulary import")
+	}
+}
+
+func TestKeyHintAndEffort(t *testing.T) {
+	testLibrary(t)
+	m := service{Provider: "openai", Key: "sk-ant-" + "fixture", Model: "demo"}
+	if len(otherProviders(m)) == 0 {
+		t.Fatal("wrong provider")
+	}
+	if _, err := run("llmSave", approvedText(t, m)); err == nil {
+		t.Fatal("accepted wrong key")
+	}
+	m = service{URL: "http://127.0.0.1:5001/v1", Model: "demo", Effort: "low"}
+	mustCall(t, "llmSave", approvedText(t, m))
+	if config()["llm"].(service).Effort != "low" {
+		t.Fatal("reasoning setting not retained")
+	}
+}
+
+func TestPickedDocumentAndParticipants(t *testing.T) {
+	testLibrary(t)
+	picked := func(text string) core.F {
+		t.Helper()
+		raw := []byte(`{"segments":[{"speaker":0,"text":"` + text + `","start":0,"end":2},{"speaker":1,"text":"Monday","start":2,"end":4}],"speakers":{"0":"Jia","1":"Hao"}}`)
+		if err := os.WriteFile(filepath.Join(core.Home, "incoming.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return mustCall(t, "importPicked", request{Value: "Library.json"}).(core.F)
+	}
+	a := picked("Open")
+	if b := picked("Open"); b["known"] != true || a["id"] != b["id"] {
+		t.Fatal("duplicate copy")
+	}
+	if b := picked("Door"); b["known"] != false || a["id"] == b["id"] {
+		t.Fatal("different content with same size")
+	}
+	if p := mustCall(t, "person", request{Value: "Hao"}).(core.PersonDetail); len(p.Recs) != 2 || p.Seconds != 4 {
+		t.Fatal("person recording list")
+	}
+	if _, err := run("mergePerson", request{Was: "Hao", Value: "Unknown"}); err == nil {
+		t.Fatal("unknown destination")
+	}
+	mustCall(t, "mergePerson", request{Was: "Hao", Value: "Jia"})
+	if p := mustCall(t, "person", request{Value: "Jia"}).(core.PersonDetail); len(p.Recs) != 2 || p.Seconds != 8 {
+		t.Fatal("merge changed speech duration")
+	}
+}
+
+func TestHarmonyDeclineSample(t *testing.T) {
+	testLibrary(t)
+	mustCall(t, "guide", request{})
+	mustCall(t, "endGuide", request{})
+	if g := mustCall(t, "guide", request{}).(core.F); g["show"] != false || g["sample"] != "" || len(core.AllRecs("")) != 0 {
+		t.Fatal(g)
+	}
+	if g := mustCall(t, "guide", request{Enabled: true}).(core.F); g["show"] != true || g["sample"] != "" {
+		t.Fatal(g)
+	}
+}
+
+func TestHarmonyFirstRunAndCorrections(t *testing.T) {
+	testLibrary(t)
+	if g := mustCall(t, "guide", request{}).(core.F); g["show"] != true || g["sample"] != "" || len(core.AllRecs("")) != 0 || core.UpdateChecks().Answered {
+		t.Fatal("guide must not import or decide about updates")
+	}
+	one := mustCall(t, "addSample", request{}).(string)
+	if mustCall(t, "addSample", request{}) != one || len(core.AllRecs("")) != 1 {
+		t.Fatal("sample not idempotent")
+	}
+	sample := mustCall(t, "detail", request{ID: one}).(core.F)["item"].(card)
+	if !sample.SilentSample || sample.PCM || !sample.Audio || sample.Minutes == "" {
+		t.Fatal("missing silent sample flag, duration or playback")
+	}
+	for _, method := range []string{"voiceAdd", "lines", "transcribe"} {
+		if _, err := run(method, request{ID: one, Value: "嘉慧"}); err != core.ErrSilentSample {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	mustCall(t, "endGuide", request{})
+	if g := mustCall(t, "guide", request{}).(core.F); g["show"] != false || g["sample"] != one {
+		t.Fatal("guide did not finish")
+	}
+	ids := []string{}
+	for range 2 {
+		id, err := core.ImportLines(core.F{"title": "Library", "duration": 7, "status": "ready"}, []core.Line{{Idx: 0, Text: "Libary day", Start: 0, End: 7, Speaker: 0}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	mustCall(t, "addWord", request{Value: "Library", Values: []string{"day"}})
+	q := request{ID: ids[0], Was: "Libary", Value: "Library", Enabled: true}
+	if _, err := run("correctLibrary", request{ID: ids[0], Was: "stale", Value: "Library"}); err == nil {
+		t.Fatal("stale selection accepted")
+	}
+	fix := mustCall(t, "correctLibrary", q).(core.ApplyResult)
+	if fix.Recordings != 2 || fix.Lines != 2 || len(fix.Corrections) != 2 {
+		t.Fatal(fix)
+	}
+	for _, id := range ids {
+		if core.GetLines(id)[0].Text != "Library day" {
+			t.Fatal("unselected alias replaced")
+		}
+	}
+	mustCall(t, "undoWords", request{Corrections: fix.Corrections})
+	for _, id := range ids {
+		if core.GetLines(id)[0].Text != "Libary day" {
+			t.Fatal("incomplete undo")
+		}
+	}
+	if len(core.HeardOwners("Libary", "")) != 0 {
+		t.Fatal("learned form not undone")
+	}
+	mustCall(t, "correctSelected", q)
+	if core.GetLines(ids[1])[0].Text != "Libary day" {
+		t.Fatal("scope widened")
+	}
+	mustCall(t, "renameSpeaker", request{ID: ids[0], Index: 0, Value: "嘉慧"})
+	if core.GetRec(ids[0]).Speakers["0"] != "嘉慧" {
+		t.Fatal("speaker name")
+	}
+	mustCall(t, "tagColor", request{ID: sample.Tags[0], Value: "red"})
+	if core.TagInfos()[0].Color != "red" {
+		t.Fatal("tag color")
+	}
+}
+
+func TestSearchPreviewAndNextPage(t *testing.T) {
+	testLibrary(t)
+	var lines []core.Line
+	for i := range 10 {
+		lines = append(lines, core.Line{Idx: i, Speaker: 0, Text: "Library day", Start: float64(i), End: float64(i + 1)})
+	}
+	id, err := core.ImportLines(core.F{"title": "Schedule", "duration": 10, "status": "ready"}, lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustCall(t, "renameSpeaker", request{ID: id, Index: 0, Value: "嘉慧"})
+	cards := mustCall(t, "open", request{Value: "Library"}).(core.F)["records"].([]card)
+	if len(cards) != 1 || cards[0].Hit == nil || len(cards[0].Hit.Lines) != 6 || cards[0].Hit.Total != 10 || cards[0].Hit.Lines[0].Who != "嘉慧" {
+		t.Fatal(cards)
+	}
+	more := mustCall(t, "moreHits", request{ID: id, Value: "Library", Index: 6}).(core.SearchResult)
+	if len(more.Recordings) != 1 || len(more.Recordings[0].Lines) != 4 || more.Recordings[0].Lines[0].Idx != 6 {
+		t.Fatal(more)
 	}
 }

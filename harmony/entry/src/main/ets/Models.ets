@@ -1,12 +1,15 @@
-import { Model, Models, Payload, Reach, Store } from './Store'
+import { GuideTargets } from './Guide'
+import { Model, Models, Payload, Reach, Store, LanguageSupport, RecognitionLanguage } from './Store'
 import { LocalSpeech } from './Speech'
 import { action, caption, heading, icon, signal } from './Controls'
 
-interface Choice { id: string }
+interface Choice { id: string; reach?: Reach }
+interface ModelHints { languageSupport?: LanguageSupport; needKey: boolean; manualASR?: boolean }
 interface Notice { reach: Reach; scope: string }
 
 @Component
 export struct ModelSettings {
+  @Consume targets: GuideTargets
   store: Store = new Store()
   @Prop config: Models
   saved: (config: Models) => void = () => {}
@@ -14,7 +17,9 @@ export struct ModelSettings {
   @State draftMode: string = ''
   @State saving: boolean = false
   @State disableSystem: boolean = false
-  @State choices: string[] = []
+  @State choices: Choice[] = []
+  @State listFailed: boolean = false
+  @State hints?: ModelHints = undefined
   @State destination: Reach | null = null
   @State scope: string = ''
   @State expanded: boolean = false
@@ -25,18 +30,40 @@ export struct ModelSettings {
   @State picking: boolean = false
   @State local: Model[] = []
   @State scanning: boolean = false
+  @State hint: string = ''
+  private hintVersion: number = 0
+  private hintTimer: number = -1
   private revision: number = 0
+  private original: Model = { url: '', model: '' }
+  private tested: number = -1
+  private checkKey(): void {
+    const version = ++this.hintVersion
+    this.hint = ''
+    clearTimeout(this.hintTimer)
+    if (this.draftMode !== 'llm' || this.editable() || !this.draft.key?.trim()) { return }
+    this.hintTimer = setTimeout(() => {
+      this.store.call<string>('keyHint', { llm: this.draft }).then((v: string) => {
+        if (version === this.hintVersion) { this.hint = v }
+      }).catch(() => {})
+    }, 160)
+  }
   private lookup: number = 0
   private async describe(): Promise<void> {
     const request = ++this.lookup
     this.destination = null
     this.scope = ''
     this.expanded = false
+    this.hints = undefined
     if (!this.draft.url.trim()) { return }
     const draft: Model = { provider: this.draft.provider || 'custom', url: this.draft.url, model: this.draft.model, api: this.draft.api }
     const payload: Payload = { value: this.draftMode }
     if (this.draftMode === 'asr') { payload.asr = draft } else { payload.llm = draft }
     try {
+      if (this.draftMode === 'asr') {
+        const hints = await this.store.call<ModelHints>('modelHints', payload)
+        if (request !== this.lookup) { return }
+        this.hints = hints
+      }
       const notice = await this.store.call<Notice>('modelNotice', payload)
       if (request === this.lookup) { this.destination = notice.reach; this.scope = notice.scope }
     } catch (_) {
@@ -49,8 +76,9 @@ export struct ModelSettings {
   private editable(): boolean {
     return this.draftMode === 'asr' || !this.config.presets?.some(p => p.provider === this.draft.provider)
   }
-  private needsKey(): boolean { return this.audioPreset() || !this.editable() }
+  private needsKey(): boolean { return this.hints?.needKey ?? (this.audioPreset() || !this.editable()) }
   private canSave(): boolean {
+    if (this.hint) { return false }
     if (this.valid()) { return !!this.draft.model.trim() && !!this.scope && (!this.needsKey() || !!this.draft.saved || !!this.draft.key?.trim()) }
     return this.draftMode === 'asr' && !this.draft.url.trim() && !this.draft.model.trim() && !this.draft.key
   }
@@ -75,7 +103,10 @@ export struct ModelSettings {
   @Builder
   destinationLabel(r: Reach, audio: boolean, review: boolean) {
     Column({ space: 0 }) {
-      if (review && r.where !== 'invalid') { signal($r('app.string.model_review'), 'info') }
+      if (!audio && r.where === 'relay') {
+        signal($r('app.string.text_relay'), 'info')
+        if (review) { signal($r('app.string.model_review'), 'info') }
+      } else if (review && r.where !== 'invalid') { signal($r('app.string.model_review'), 'info') }
       else if (r.where === 'cloud' || r.where === 'relay') { signal($r('app.string.model_cloud'), 'info') }
       else { signal(this.label(r, audio, false), this.kind(r)) }
       if (r.plain) { signal($r('app.string.warn_http'), 'error') }
@@ -125,10 +156,14 @@ export struct ModelSettings {
     return $r('app.media.ic_link')
   }
   private edit(model: Model, mode: string): void {
+    this.original = model
     this.draft = JSON.parse(JSON.stringify(model)) as Model
-    this.choices = model.choices || this.config.presets?.find(x => x.provider === model.provider)?.choices || []
+    // Only local discovery has already fetched a list. Never infer a selection.
+    this.choices = (model.choices || []).map((id: string): Choice => ({ id: id }))
+    this.listFailed = false
     this.disableSystem = !!this.config.disableSystem
     this.draftMode = mode
+    this.checkKey()
     this.message = ''
     this.picking = false
     this.pickingAudio = false
@@ -149,6 +184,9 @@ export struct ModelSettings {
     }
     if (field === 'model') { d.model = value }
     if (field === 'key') { d.key = value; d.clear = true; d.saved = false }
+    if (field === 'effort') { d.effort = value }
+    if (field === 'key' || field === 'url') { this.checkKey() }
+    if (field === 'key' || field === 'url' || field === 'api') { this.choices = []; this.listFailed = false }
     if (field === 'name') { d.name = value }
     if (field === 'api') { d.api = value; d.provider = 'custom'; d.title = '' }
     this.draft = JSON.parse(JSON.stringify(d)) as Model
@@ -160,33 +198,69 @@ export struct ModelSettings {
     if (this.saving) { return }
     const revision = this.revision
     this.saving = true
+    this.listFailed = false
     this.tone = 'error'
     this.message = ''
     try {
       if (method.endsWith('List')) {
+        this.choices = []
         const models = await this.store.call<Choice[]>(method, data)
         if (revision !== this.revision) { return }
-        this.choices = models.map(v => v.id)
-        if (!models.length) { this.message = $r('app.string.model_empty') }
-        else if (!this.draft.model) { this.update('model', models[0].id) }
+        this.choices = models
+        if (!models.length) { this.listFailed = true; this.message = $r('app.string.model_empty') }
       } else if (method.endsWith('Test')) {
         await this.store.call<boolean>(method, data)
-        if (revision === this.revision) { this.tone = 'good'; this.message = $r('app.string.model_ok') }
+        if (revision === this.revision) { this.tested = revision; this.tone = 'good'; this.message = $r('app.string.model_ok') }
       } else {
         const next = await this.store.call<Models>(method, data)
         this.config = next
         this.saved(next)
         this.edit({ url: '', model: '' }, '')
       }
-    } catch (e) { if (revision === this.revision) { this.message = (e as Error).message || $r('app.string.failed') } }
+    } catch (e) {
+      if (revision === this.revision) {
+        this.listFailed = method.endsWith('List')
+        this.message = (e as Error).message || $r('app.string.failed')
+      }
+    }
     finally { this.saving = false }
   }
+  private async testBeforeSave(data: Payload): Promise<void> {
+    const revision = this.revision
+    this.listFailed = false
+    this.saving = true
+    this.message = ''
+    try {
+      await this.store.call<boolean>(this.draftMode + 'Test', data)
+    } catch (e) {
+      if (revision !== this.revision) { return }
+      this.tone = 'error'
+      this.message = (e as Error).message || $r('app.string.failed')
+      this.getUIContext().showAlertDialog({ title: $r('app.string.failed_test'), message: this.message,
+        primaryButton: { value: $r('app.string.cancel'), action: () => {} },
+        secondaryButton: { value: $r('app.string.save'), action: () => {
+          if (revision === this.revision && !this.hint) { this.change(this.draftMode + 'Save', data) }
+        } } })
+      return
+    } finally { this.saving = false }
+    if (revision === this.revision) { this.change(this.draftMode + 'Save', data) }
+  }
+  aboutToDisappear(): void { this.lookup++; this.revision++; this.hintVersion++; clearTimeout(this.hintTimer) }
   private send(suffix: string): void {
+    if (this.saving || this.hint) { return }
     if (suffix === 'Save' ? !this.canSave() : !this.valid()) { return }
     const payload: Payload = { disableSystem: this.disableSystem }
     const input = JSON.parse(JSON.stringify(this.draft)) as Model
     input.consent = suffix === 'Save' ? this.scope : ''
     if (this.draftMode === 'asr') { payload.asr = input } else { payload.llm = input }
+    const old = this.original
+    if (suffix === 'Save' && input.url.trim() && this.tested !== this.revision &&
+      ((!input.id && this.draftMode === 'llm') || input.url !== old.url || input.model !== old.model ||
+       input.api !== old.api || input.effort !== old.effort || input.clear || input.key?.trim() ||
+       (this.draftMode === 'asr' && (input.url !== this.config.asr.url || input.model !== this.config.asr.model)))) {
+      this.testBeforeSave(payload)
+      return
+    }
     this.change(this.draftMode + suffix, payload)
   }
   private remove(model: Model): void {
@@ -197,8 +271,9 @@ export struct ModelSettings {
   @Builder
   modelChoices() {
     Menu() {
-      ForEach(this.choices, (id: string) => {
-        MenuItem({ content: id }).selected(id === this.draft.model).onClick(() => this.update('model', id))
+      ForEach(this.choices, (choice: Choice) => {
+        MenuItem({ content: choice.id, labelInfo: choice.reach?.where === 'relay' ? $r('app.string.text_relay') : '' })
+          .selected(choice.id === this.draft.model).onClick(() => this.update('model', choice.id))
       })
     }
   }
@@ -229,13 +304,15 @@ export struct ModelSettings {
               .value(this.draft.api === 'anthropic' ? 'Anthropic' : 'OpenAI').onSelect(i => this.update('api', i === 1 ? 'anthropic' : ''))
           }.width('100%')
         }
-      } else { caption(this.draft.url) }
+      } else { caption(() => this.draft.url) }
       Row({ space: 8 }) {
         TextInput({ text: this.draft.key || '', placeholder: this.draft.saved ? $r('app.string.key_saved') :
           this.needsKey() ? $r('app.string.key_required') : $r('app.string.key') })
           .fontSize(14).height(40).layoutWeight(1).borderRadius(8).backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink'))
           .type(InputType.Password).onChange(v => this.update('key', v))
-        action($r('app.string.model_list'), () => this.send('List'), false, () => this.valid())
+        if (!this.hints?.manualASR) {
+          action(() => this.listFailed ? $r('app.string.retry') : $r('app.string.model_list'), () => this.send('List'), false, () => this.valid() && !this.hint)
+        }
       }.width('100%')
       Row({ space: 8 }) {
         TextInput({ text: this.draft.model, placeholder: $r('app.string.model') }).fontSize(14).height(40).layoutWeight(1)
@@ -245,8 +322,27 @@ export struct ModelSettings {
             .width(40).height(40).borderRadius(8).backgroundColor($r('app.color.fill')).bindMenu(this.modelChoices)
         }
       }.width('100%')
+      if (this.hints?.manualASR) { caption($r('app.string.manual_asr')) }
+      if (this.listFailed) {
+        if (this.message) { signal(this.message, 'error') }
+        caption($r('app.string.model_manual'))
+      }
+      if (this.hints?.languageSupport?.note) { signal(this.hints.languageSupport.note, 'info') }
+      if (this.draftMode === 'llm' && this.destination?.where === 'relay') { signal($r('app.string.text_relay'), 'info') }
+      if (this.hint) { signal($r('app.string.wrong_key', this.hint), 'error') }
+      if (this.draftMode === 'llm' && this.draft.api !== 'anthropic' && this.draft.provider !== 'anthropic') {
+        Row({ space: 12 }) {
+          caption($r('app.string.effort'))
+          Select([{ value: $r('app.string.default_model') }, { value: $r('app.string.low') },
+            { value: $r('app.string.high') }, { value: $r('app.string.maximum') }])
+            .selected(['', 'low', 'high', 'max'].indexOf(this.draft.effort || ''))
+            .value(this.draft.effort === 'low' ? $r('app.string.low') : this.draft.effort === 'high' ? $r('app.string.high') :
+              this.draft.effort === 'max' ? $r('app.string.maximum') : $r('app.string.default_model'))
+            .onSelect(i => this.update('effort', ['', 'low', 'high', 'max'][i]))
+        }.width('100%')
+      }
       if (this.draft.url.trim()) {
-        if (this.draftMode === 'asr' && LocalSpeech.supported()) {
+        if (this.draftMode === 'asr' && LocalSpeech.supported() && LocalSpeech.allows(this.config.language)) {
           Row({ space: 12 }) {
             Toggle({ type: ToggleType.Switch, isOn: !this.disableSystem }).selectedColor($r('app.color.accent'))
               .onChange(v => { this.disableSystem = !v })
@@ -265,11 +361,12 @@ export struct ModelSettings {
         }
         else { LoadingProgress().height(20).width(20).color($r('app.color.accent')) }
       } else if (this.canSave() && LocalSpeech.supported()) {
-        signal($r('app.string.local_transcript'), 'good')
+        if (LocalSpeech.allows(this.config.language)) { signal($r('app.string.local_asr'), 'good') }
+        else { signal($r('app.string.mandarin_unsupported'), 'info') }
       } else if (this.draft.model.trim() || this.draft.key) {
         signal($r('app.string.process_invalid'), 'error')
       }
-      if (this.message) { signal(this.message, this.tone) }
+      if (!this.listFailed && this.message) { signal(this.message, this.tone) }
       Row({ space: 8 }) {
         action($r('app.string.cancel'), () => this.edit({ url: '', model: '' }, ''))
         Blank()
@@ -301,6 +398,11 @@ export struct ModelSettings {
     }
   }
   @Builder
+  status(m: Model, asr: boolean, index: number) {
+    if (asr && !m.url && !LocalSpeech.allows(this.config.language)) { signal($r('app.string.language_unsupported'), 'info') }
+    else if (m.reach && (m.url || LocalSpeech.supported())) { this.destinationLabel(m.reach, asr, index >= 0 && !!m.url && !m.consent) }
+  }
+  @Builder
   serviceRow(m: Model, asr: boolean, index: number) {
     Row({ space: 12 }) {
       Image(asr && !m.url ? $r('app.media.ic_laptop') : this.mark(m.provider || '', m.reach)).width(18).height(18)
@@ -310,13 +412,13 @@ export struct ModelSettings {
             .fontSize(16).fontColor($r('app.color.ink')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           if (!asr && index === 0 && (this.config.services || []).length > 1) { caption($r('app.string.default_model')) }
         }
-        if ((m.url && (!asr || m.title)) || (asr && !m.url && LocalSpeech.supported())) {
+        if (index >= 0 && ((m.url && (!asr || m.title)) || (asr && !m.url && LocalSpeech.supported()))) {
           Text(asr && !m.url ? $r('app.string.mandarin') : m.model).fontSize(14).fontColor($r('app.color.dim'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
-        if (this.compact && m.reach && (m.url || LocalSpeech.supported())) { this.destinationLabel(m.reach, asr, index >= 0 && !!m.url && !m.consent) }
+        if (this.compact) { this.status(m, asr, index) }
       }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(() => this.openService(m, asr))
-      if (!this.compact && m.reach && (m.url || LocalSpeech.supported())) { this.destinationLabel(m.reach, asr, index >= 0 && !!m.url && !m.consent) }
+      if (!this.compact) { this.status(m, asr, index) }
       if (asr || index < 0) { icon($r('app.media.ic_chevronright'), $r('app.string.edit'), () => this.openService(m, asr)) }
       else {
         Button({ type: ButtonType.Normal }) { Image($r('app.media.ic_more')).width(18).height(18) }
@@ -343,6 +445,7 @@ export struct ModelSettings {
       }.width('100%')
       if (LocalSpeech.supported() || this.config.asr.url) {
         action(LocalSpeech.supported() ? $r('app.string.system_speech') : $r('app.string.clear'), () => this.edit({ url: '', model: '', clear: true }, 'asr'))
+        if (LocalSpeech.supported()) { caption(LocalSpeech.allows(this.config.language) ? $r('app.string.mandarin_only') : $r('app.string.mandarin_unsupported')) }
       }
       signal($r('app.string.model_upload'), 'info')
       GridRow({ columns: { xs: 1, sm: 2, md: 2, lg: 2 }, gutter: 8 }) {
@@ -352,7 +455,7 @@ export struct ModelSettings {
               Image(this.mark(m.provider || '')).width(18).height(18)
               Column() {
                 Text(m.title).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-                Text(m.model).fontSize(14).fontColor($r('app.color.dim')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                caption($r('app.string.model_cloud'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               if (this.config.asr.provider === m.provider) { Image($r('app.media.ic_checkcircle')).width(18).height(18) }
             }.width('100%').height(60).padding({ left: 16, right: 16 }).borderRadius(12)
@@ -378,7 +481,7 @@ export struct ModelSettings {
               Image(this.mark(m.provider || '')).width(18).height(18)
               Column() {
                 Text(m.title).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-                if (m.maker && m.maker !== m.title) { caption(m.maker) }
+                caption(m.reach?.where === 'relay' ? $r('app.string.text_relay') : $r('app.string.model_cloud'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               if (this.config.services?.some(saved => saved.provider === m.provider)) {
                 Image($r('app.media.ic_checkcircle')).width(18).height(18)
@@ -430,6 +533,24 @@ export struct ModelSettings {
       Image($r('app.media.ic_chevrondown')).width(16).height(16)
     }.height(36).width('100%').bindMenu(this.useMenu(use))
   }
+  @Builder
+  recognition() {
+    Row({ space: 12 }) {
+      Text($r('app.string.recognition_language')).fontSize(14).fontColor($r('app.color.ink')).layoutWeight(1)
+      Select((this.config.languages || []).map((l: RecognitionLanguage): SelectOption => ({ value: l.name })))
+        .selected((this.config.languages || []).findIndex(l => l.id === this.config.language))
+        .value(this.config.languages?.find(l => l.id === this.config.language)?.name || '')
+        .constraintSize({ maxWidth: '60%' }).height(44).onSelect(i => {
+          const lang = this.config.languages?.[i]
+          if (lang && lang.id !== this.config.language) { this.change('recordingLanguage', { value: lang.id }) }
+        })
+    }.width('100%')
+    if (this.config.asr.url && this.config.languageSupport?.note) { signal(this.config.languageSupport.note, 'info') }
+    if (!LocalSpeech.allows(this.config.language)) {
+      signal(this.config.asr.url ? $r('app.string.no_mandarin_preview') : $r('app.string.mandarin_unsupported'), 'info')
+    } else if (this.config.language !== 'Chinese') { caption($r('app.string.mandarin_only')) }
+    else if (LocalSpeech.supported() && this.config.asr.url) { caption($r('app.string.model_hint')) }
+  }
   build() {
     Column({ space: 16 }) {
       if (this.draftMode) { this.editor() }
@@ -442,27 +563,33 @@ export struct ModelSettings {
           }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(16)
             .backgroundColor(this.config.privacy.local ? $r('app.color.good_soft') : $r('app.color.info_soft')).margin({ bottom: 12 })
         }
-        Row({ space: 8 }) {
-          Image($r('app.media.ic_subtitles')).width(18).height(18)
-          heading($r('app.string.asr_service'))
-        }
-        this.serviceRow(this.config.asr, true, 0)
-        if (LocalSpeech.supported() && this.config.asr.url) { caption($r('app.string.model_hint')) }
-        Row({ space: 8 }) {
-          Image($r('app.media.ic_sparkles')).width(18).height(18)
-          heading($r('app.string.text_service'))
-        }.margin({ top: 20 })
-        if (!this.config.services?.length) {
-          Row({ space: 12 }) {
-            Image($r('app.media.ic_add')).width(18).height(18)
-            Text($r('app.string.add_llm')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).layoutWeight(1)
-            Image($r('app.media.ic_chevronright')).width(18).height(18).margin({ right: 8 })
-          }.width('100%').height(48).padding({ left: 16, right: 12 }).borderRadius(12)
-            .backgroundColor($r('app.color.fill')).onClick(() => this.add())
-        } else {
-          ForEach(this.config.services || [], (m: Model, index: number) => { this.serviceRow(m, false, index) })
-          action($r('app.string.add_llm'), () => this.add())
-        }
+        Column({ space: 16 }) {
+          Row({ space: 8 }) {
+            Image($r('app.media.ic_subtitles')).width(18).height(18)
+            heading($r('app.string.asr_service'))
+          }
+          this.serviceRow(this.config.asr, true, 0)
+          this.recognition()
+        }.width('100%').alignItems(HorizontalAlign.Start)
+          .onAreaChange((_, area: Area) => this.targets.set(6, area))
+        Column({ space: 16 }) {
+          Row({ space: 8 }) {
+            Image($r('app.media.ic_sparkles')).width(18).height(18)
+            heading($r('app.string.text_service'))
+          }
+          if (!this.config.services?.length) {
+            Row({ space: 12 }) {
+              Image($r('app.media.ic_add')).width(18).height(18)
+              Text($r('app.string.add_llm')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).layoutWeight(1)
+              Image($r('app.media.ic_chevronright')).width(18).height(18).margin({ right: 8 })
+            }.width('100%').height(48).padding({ left: 16, right: 12 }).borderRadius(12)
+              .backgroundColor($r('app.color.fill')).onClick(() => this.add())
+          } else {
+            ForEach(this.config.services || [], (m: Model, index: number) => { this.serviceRow(m, false, index) })
+            action($r('app.string.add_llm'), () => this.add())
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 32 })
+          .onAreaChange((_, area: Area) => this.targets.set(7, area))
         if (this.config.liveModel) { signal($r('app.string.model_local'), 'info') }
         if ((this.config.services || []).length > 1) {
           this.route($r('app.string.notes'), 'notes')

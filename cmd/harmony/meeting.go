@@ -105,6 +105,9 @@ func voiceAction(method string, r request) (any, error) {
 		bank = slices.DeleteFunc(bank, func(v core.LiveVoice) bool { return v.Name == name })
 		if method == "voiceAdd" {
 			rec := core.GetRec(r.ID)
+			if rec.IsSilentSample() {
+				return nil, core.ErrSilentSample
+			}
 			if rec == nil || rec.AudioFile != "audio.wav" {
 				return nil, os.ErrInvalid
 			}
@@ -137,5 +140,10 @@ func voiceAction(method string, r request) (any, error) {
 	for _, v := range bank {
 		names = append(names, v.Name)
 	}
-	return core.F{"names": names, "people": append([]core.Person{}, core.PeopleList()...)}, nil
+	people := append([]core.Person{}, core.PeopleList()...)
+	minutes := map[string]string{}
+	for _, person := range people {
+		minutes[person.Name] = core.Minutes(person.Seconds)
+	}
+	return core.F{"names": names, "people": people, "minutes": minutes}, nil
 }

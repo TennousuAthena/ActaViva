@@ -186,7 +186,7 @@
     },
     {
       "name": "rename",
-      "value": "重命名"
+      "value": "改名…"
     },
     {
       "name": "delete_item",
@@ -281,14 +281,6 @@
       "value": "正在处理"
     },
     {
-      "name": "reasons",
-      "value": "结论"
-    },
-    {
-      "name": "questions",
-      "value": "待定问题"
-    },
-    {
       "name": "licenses",
       "value": "第三方许可"
     },
@@ -354,7 +346,7 @@
     },
     {
       "name": "no_records_hint",
-      "value": "点按「录音」或导入文件"
+      "value": "点按「录音」，或将文件拖入窗口"
     },
     {
       "name": "ask_empty",
@@ -366,7 +358,7 @@
     },
     {
       "name": "pending",
-      "value": "待完成"
+      "value": "未完成"
     },
     {
       "name": "done",
@@ -382,7 +374,7 @@
     },
     {
       "name": "empty_map",
-      "value": "发言结束后生成分支"
+      "value": "等待首个议题"
     },
     {
       "name": "speaker",
@@ -434,7 +426,7 @@
     },
     {
       "name": "voice_sample",
-      "value": "添加声纹"
+      "value": "录入声纹"
     },
     {
       "name": "voice_hint",
@@ -446,11 +438,11 @@
     },
     {
       "name": "participants",
-      "value": "录音中的人物"
+      "value": "未录入声纹"
     },
     {
       "name": "voice_empty",
-      "value": "尚未添加声纹"
+      "value": "暂无说话人"
     },
     {
       "name": "choose_record",
@@ -517,10 +509,6 @@
       "value": "更正已有原文"
     },
     {
-      "name": "applied",
-      "value": "已更正段数"
-    },
-    {
       "name": "add",
       "value": "添加"
     },
@@ -542,7 +530,7 @@
     },
     {
       "name": "kind_drop",
-      "value": "现有录音将改用原有基础类型。"
+      "value": "将 %1$s 条录音改为"
     },
     {
       "name": "tag_hint",
@@ -550,7 +538,7 @@
     },
     {
       "name": "agent_permission",
-      "value": "访问权限"
+      "value": "权限"
     },
     {
       "name": "agent_manage",
@@ -562,7 +550,7 @@
     },
     {
       "name": "agent_off",
-      "value": "关闭"
+      "value": "停用"
     },
     {
       "name": "agent_notice",
@@ -570,7 +558,7 @@
     },
     {
       "name": "agent_config",
-      "value": "网络配置"
+      "value": "连接"
     },
     {
       "name": "agent_copy",
@@ -647,10 +635,6 @@
     {
       "name": "model_unset",
       "value": "未设置"
-    },
-    {
-      "name": "folder_remove",
-      "value": "只移除文件夹，保留录音。"
     },
     {
       "name": "sprout",
@@ -987,6 +971,630 @@
     {
       "name": "library_skip_invalid",
       "value": "格式无效"
+    },
+    {
+      "name": "voice_saved",
+      "value": "已录入声纹"
+    },
+    {
+      "name": "other_owners",
+      "value": "所有人"
+    },
+    {
+      "name": "assignee",
+      "value": "负责人"
+    },
+    {
+      "name": "unassigned",
+      "value": "未指定"
+    },
+    {
+      "name": "all_done",
+      "value": "全部已完成"
+    },
+    {
+      "name": "no_done",
+      "value": "暂无已完成事项"
+    },
+    {
+      "name": "dismiss",
+      "value": "移出待办"
+    },
+    {
+      "name": "dismissed",
+      "value": "已移出待办"
+    },
+    {
+      "name": "new_chat",
+      "value": "新对话"
+    },
+    {
+      "name": "copy_notes",
+      "value": "复制纪要"
+    },
+    {
+      "name": "markdown",
+      "value": "存储为 Markdown…"
+    },
+    {
+      "name": "again_notes",
+      "value": "重新生成纪要？"
+    },
+    {
+      "name": "replace_notes",
+      "value": "将替换现有纪要，已完成的待办不受影响"
+    },
+    {
+      "name": "regenerate",
+      "value": "重新生成"
+    },
+    {
+      "name": "again_insight",
+      "value": "再生成一份？"
+    },
+    {
+      "name": "previous_insight",
+      "value": "查看已有洞察"
+    },
+    {
+      "name": "polished",
+      "value": "整理稿"
+    },
+    {
+      "name": "topics",
+      "value": "议题"
+    },
+    {
+      "name": "analysis",
+      "value": "拆解"
+    },
+    {
+      "name": "terms",
+      "value": "术语和人名"
+    },
+    {
+      "name": "misheard",
+      "value": "误识为 %1$s"
+    },
+    {
+      "name": "correct",
+      "value": "更正原文"
+    },
+    {
+      "name": "more",
+      "value": "更多"
+    },
+    {
+      "name": "edit_line",
+      "value": "修改本段"
+    },
+    {
+      "name": "undo_edit",
+      "value": "撤销上次修改"
+    },
+    {
+      "name": "discard",
+      "value": "放弃修改？"
+    },
+    {
+      "name": "discard_action",
+      "value": "放弃"
+    },
+    {
+      "name": "forward",
+      "value": "前进 15 秒"
+    },
+    {
+      "name": "rewind",
+      "value": "后退 15 秒"
+    },
+    {
+      "name": "find_text",
+      "value": "在原文里找"
+    },
+    {
+      "name": "previous",
+      "value": "上一个"
+    },
+    {
+      "name": "next",
+      "value": "下一个"
+    },
+    {
+      "name": "close",
+      "value": "关闭"
+    },
+    {
+      "name": "match_count",
+      "value": "%1$s / %2$s"
+    },
+    {
+      "name": "no_result",
+      "value": "未找到「%1$s」"
+    },
+    {
+      "name": "find_ai",
+      "value": "AI 查找"
+    },
+    {
+      "name": "summary",
+      "value": "实时总结"
+    },
+    {
+      "name": "points",
+      "value": "要点"
+    },
+    {
+      "name": "decision",
+      "value": "决定"
+    },
+    {
+      "name": "question_group",
+      "value": "问题"
+    },
+    {
+      "name": "speaker_timeline",
+      "value": "发言时间轴"
+    },
+    {
+      "name": "root_folder",
+      "value": "最外层"
+    },
+    {
+      "name": "subfolder",
+      "value": "新建子文件夹…"
+    },
+    {
+      "name": "add_records",
+      "value": "添加录音"
+    },
+    {
+      "name": "open_record",
+      "value": "打开"
+    },
+    {
+      "name": "search_terms",
+      "value": "搜索词表"
+    },
+    {
+      "name": "paste_words",
+      "value": "粘贴导入"
+    },
+    {
+      "name": "preview_words",
+      "value": "预览"
+    },
+    {
+      "name": "word_summary",
+      "value": "新增 %1$s · 补充 %2$s · 跳过 %3$s"
+    },
+    {
+      "name": "word_count",
+      "value": "已更正 %1$s 处"
+    },
+    {
+      "name": "failed_test",
+      "value": "测试失败，仍要保存？"
+    },
+    {
+      "name": "wrong_key",
+      "value": "此 Key 可能属于 %1$s"
+    },
+    {
+      "name": "json_limit",
+      "value": "原文文件不能超过 32 MB"
+    },
+    {
+      "name": "import_result",
+      "value": "已导入 %1$s · 已存在 %2$s · 失败 %3$s"
+    },
+    {
+      "name": "folder_removed",
+      "value": "文件夹已删除"
+    },
+    {
+      "name": "speaker_label",
+      "value": "说话人 %1$s"
+    },
+    {
+      "name": "copy",
+      "value": "复制"
+    },
+    {
+      "name": "changed",
+      "value": "原文已修改"
+    },
+    {
+      "name": "effort",
+      "value": "思考深度"
+    },
+    {
+      "name": "low",
+      "value": "低"
+    },
+    {
+      "name": "high",
+      "value": "高"
+    },
+    {
+      "name": "maximum",
+      "value": "最高"
+    },
+    {
+      "name": "auto_kind",
+      "value": "由 AI 判断"
+    },
+    {
+      "name": "already_imported",
+      "value": "已在录音库中"
+    },
+    {
+      "name": "all_known",
+      "value": "均已在录音库中 · %1$s 条"
+    },
+    {
+      "name": "import_some",
+      "value": "已导入 %1$s 个文件 · %2$s 个已存在"
+    },
+    {
+      "name": "imported",
+      "value": "已导入 %1$s 个文件"
+    },
+    {
+      "name": "merge_to",
+      "value": "合并到"
+    },
+    {
+      "name": "merge",
+      "value": "合并"
+    },
+    {
+      "name": "merge_title",
+      "value": "将「%1$s」合并到「%2$s」？"
+    },
+    {
+      "name": "merge_warning",
+      "value": "录音、纪要和待办将统一改为「%1$s」，合并后无法拆分"
+    },
+    {
+      "name": "sample_import",
+      "value": "导入示例"
+    },
+    {
+      "name": "guide_start",
+      "value": "新手引导"
+    },
+    {
+      "name": "sample_question",
+      "value": "导入示例录音？"
+    },
+    {
+      "name": "sample_decline",
+      "value": "暂不导入"
+    },
+    {
+      "name": "silent_sample",
+      "value": "示例录音无声"
+    },
+    {
+      "name": "sample_error",
+      "value": "示例录音导入失败"
+    },
+    {
+      "name": "guide_record",
+      "value": "从这里开始录音"
+    },
+    {
+      "name": "guide_sample",
+      "value": "从示例录音开始"
+    },
+    {
+      "name": "guide_play",
+      "value": "点按时间跳转"
+    },
+    {
+      "name": "guide_name",
+      "value": "点按头像，为说话人命名"
+    },
+    {
+      "name": "guide_task",
+      "value": "在「待办」查看任务"
+    },
+    {
+      "name": "guide_skip",
+      "value": "跳过"
+    },
+    {
+      "name": "guide_next",
+      "value": "下一步"
+    },
+    {
+      "name": "guide_end",
+      "value": "完成"
+    },
+    {
+      "name": "guide_ai",
+      "value": "设置大模型"
+    },
+    {
+      "name": "silence_stop",
+      "value": "10 分钟无人发言，%1$s 秒后停止录音"
+    },
+    {
+      "name": "keep_recording",
+      "value": "继续录音"
+    },
+    {
+      "name": "fix_selection",
+      "value": "更正文字…"
+    },
+    {
+      "name": "fix_title",
+      "value": "将「%1$s」更正为"
+    },
+    {
+      "name": "fix_recording",
+      "value": "本条录音"
+    },
+    {
+      "name": "fix_all",
+      "value": "全部更正"
+    },
+    {
+      "name": "fix_ask",
+      "value": "更正全部录音中的「%1$s」？"
+    },
+    {
+      "name": "fix_count",
+      "value": "已更正 %1$s 处 · %2$s 条录音"
+    },
+    {
+      "name": "learn_word",
+      "value": "加入词表"
+    },
+    {
+      "name": "heard_owner",
+      "value": "「%1$s」已归入 %2$s"
+    },
+    {
+      "name": "heard_move",
+      "value": "移到 %1$s"
+    },
+    {
+      "name": "heard_both",
+      "value": "同时保留"
+    },
+    {
+      "name": "pick_look",
+      "value": "图标和颜色"
+    },
+    {
+      "name": "no_audio",
+      "value": "无音频"
+    },
+    {
+      "name": "as_me",
+      "value": "设为我"
+    },
+    {
+      "name": "merge_speaker",
+      "value": "合并到"
+    },
+    {
+      "name": "look_users",
+      "value": "会议"
+    },
+    {
+      "name": "look_teacher",
+      "value": "课堂"
+    },
+    {
+      "name": "look_note",
+      "value": "速记"
+    },
+    {
+      "name": "look_call",
+      "value": "通话"
+    },
+    {
+      "name": "look_mic",
+      "value": "访谈"
+    },
+    {
+      "name": "look_film",
+      "value": "视频"
+    },
+    {
+      "name": "look_podcast",
+      "value": "播客"
+    },
+    {
+      "name": "look_headphones",
+      "value": "收听"
+    },
+    {
+      "name": "look_chat",
+      "value": "聊天"
+    },
+    {
+      "name": "look_book",
+      "value": "读书"
+    },
+    {
+      "name": "look_pen",
+      "value": "写作"
+    },
+    {
+      "name": "look_briefcase",
+      "value": "工作"
+    },
+    {
+      "name": "look_bulb",
+      "value": "想法"
+    },
+    {
+      "name": "look_code",
+      "value": "技术"
+    },
+    {
+      "name": "look_chart",
+      "value": "数据"
+    },
+    {
+      "name": "look_flag",
+      "value": "目标"
+    },
+    {
+      "name": "look_star",
+      "value": "重要"
+    },
+    {
+      "name": "look_heart",
+      "value": "生活"
+    },
+    {
+      "name": "look_globe",
+      "value": "外出"
+    },
+    {
+      "name": "look_folder",
+      "value": "其他"
+    },
+    {
+      "name": "look_blue",
+      "value": "蓝"
+    },
+    {
+      "name": "look_green",
+      "value": "绿"
+    },
+    {
+      "name": "look_yellow",
+      "value": "黄"
+    },
+    {
+      "name": "look_orange",
+      "value": "橙"
+    },
+    {
+      "name": "look_purple",
+      "value": "紫"
+    },
+    {
+      "name": "look_pink",
+      "value": "粉"
+    },
+    {
+      "name": "look_teal",
+      "value": "青"
+    },
+    {
+      "name": "look_red",
+      "value": "红"
+    },
+    {
+      "name": "look_gray",
+      "value": "灰"
+    },
+    {
+      "name": "voice_rec_one",
+      "value": "1 条录音"
+    },
+    {
+      "name": "voice_recs",
+      "value": "%1$s 条录音"
+    },
+    {
+      "name": "voice_time",
+      "value": "发言 %1$s"
+    },
+    {
+      "name": "voice_recent",
+      "value": "最近 %1$s"
+    },
+    {
+      "name": "voice_need_audio",
+      "value": "请先录音或导入音频"
+    },
+    {
+      "name": "results_heading",
+      "value": "含「%1$s」"
+    },
+    {
+      "name": "more_hits",
+      "value": "更多结果"
+    },
+    {
+      "name": "new_recording",
+      "value": "新录音"
+    },
+    {
+      "name": "live_finish",
+      "value": "结束录音"
+    },
+    {
+      "name": "transcribing",
+      "value": "转写中"
+    },
+    {
+      "name": "system_transcription",
+      "value": "系统转写"
+    },
+    {
+      "name": "live_extract",
+      "value": "本机提取"
+    },
+    {
+      "name": "expand_map",
+      "value": "展开导图"
+    },
+    {
+      "name": "restore_layout",
+      "value": "还原布局"
+    },
+    {
+      "name": "zoom_in",
+      "value": "放大"
+    },
+    {
+      "name": "zoom_out",
+      "value": "缩小"
+    },
+    {
+      "name": "recognition_language",
+      "value": "识别语言"
+    },
+    {
+      "name": "mandarin_only",
+      "value": "系统转写和实时转写仅支持普通话，无法自动检测语言。"
+    },
+    {
+      "name": "mandarin_unsupported",
+      "value": "系统转写不支持此语言。请选择转写服务，实时转写仅支持普通话。"
+    },
+    {
+      "name": "no_mandarin_preview",
+      "value": "系统转写和实时转写仅支持普通话，已停用。"
+    },
+    {
+      "name": "text_relay",
+      "value": "文字会转发至云端"
+    },
+    {
+      "name": "manual_asr",
+      "value": "此服务未提供模型列表，可手动填写模型名。"
+    },
+    {
+      "name": "model_manual",
+      "value": "可手动填写模型名。"
+    },
+    {
+      "name": "preview_unavailable",
+      "value": "实时转写仅支持普通话"
+    },
+    {
+      "name": "language_unsupported",
+      "value": "不支持此语言"
     }
   ]
 }

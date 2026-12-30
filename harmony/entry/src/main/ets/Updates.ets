@@ -1,6 +1,6 @@
 import { Store } from './Store'
 
-interface UpdateChecks { enabled: boolean; ask: boolean }
+interface UpdateChecks { enabled: boolean; answered: boolean }
 interface UpdateResult { state: string; text: string; version: string }
 
 // A single session for the sidebar and About. Leaving Settings keeps the check alive.
@@ -11,6 +11,7 @@ export class Updates {
   private request: number = 0
   private closed: boolean = false
   enabled: boolean = false
+  answered: boolean = false
   ready: boolean = false
   saving: boolean = false
   busy: boolean = false
@@ -18,14 +19,14 @@ export class Updates {
   result: UpdateResult | null = null
   notify: (text: ResourceStr) => void = () => {}
   constructor(store: Store) { this.store = store }
-  async start(ask: () => void): Promise<void> {
+  async start(): Promise<void> {
     this.closed = false
     try {
       const pref = await this.store.call<UpdateChecks>('updateChecks')
       if (this.closed) { return }
       this.ready = true
       this.configure(pref.enabled)
-      if (pref.ask) { ask() }
+      this.answered = pref.answered
     } catch (_) { this.notify($r('app.string.failed')) }
   }
   private configure(enabled: boolean): void {
@@ -45,7 +46,7 @@ export class Updates {
     this.saving = true
     try {
       await this.store.call<boolean>('setUpdateChecks', { enabled: enabled })
-      if (!this.closed) { this.configure(enabled) }
+      if (!this.closed) { this.answered = true; this.configure(enabled) }
     } catch (_) { this.notify($r('app.string.failed')) }
     finally { this.saving = false }
   }

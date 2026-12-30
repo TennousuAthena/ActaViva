@@ -516,7 +516,18 @@ func insertRec(f F, lines []Line) (string, error) {
 			if _, err := TxX(tx, stmt, vals...); err != nil {
 				return err
 			}
-			return replaceLines(tx, id, lines)
+			if err := replaceLines(tx, id, lines); err != nil {
+				return err
+			}
+			// A ready recording with notes must also appear in search and to-dos
+			// in this transaction, even if the app quits during import.
+			if n, ok := f["notes"].(*Notes); ok && n != nil {
+				if err := indexNotes(tx, id, n); err != nil {
+					return err
+				}
+				return syncTodos(tx, id, n)
+			}
+			return nil
 		})
 	}
 	if err == nil {

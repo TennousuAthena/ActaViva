@@ -70,12 +70,12 @@ export struct AgentSettings {
     Column({ space: 16 }) {
       heading($r('app.string.agent_permission'))
       Row() {
-        this.permission($r('app.string.agent_off'), 'off')
-        this.permission($r('app.string.agent_read'), 'read')
         this.permission($r('app.string.agent_manage'), 'manage')
+        this.permission($r('app.string.agent_read'), 'read')
+        this.permission($r('app.string.agent_off'), 'off')
       }.padding(4).backgroundColor($r('app.color.fill')).borderRadius(12)
-      signal($r('app.string.agent_notice'), 'info')
       if (this.info.mode !== 'off') {
+        signal($r('app.string.agent_notice'), 'info')
         heading($r('app.string.agent_config'))
         Text(this.info.url).fontSize(14).fontColor($r('app.color.ink')).copyOption(CopyOptions.InApp)
         Row({ space: 8 }) {

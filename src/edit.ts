@@ -239,7 +239,7 @@ export function ParagraphEditor({ rec, at, voices, close, reload, play, ask }: {
             onClick=${(e: MouseEvent) => setMenu(menu?.key === p.key ? null : { key: p.key, el: e.currentTarget as HTMLElement })}>
             ${name === UNKNOWN ? html`<${Icon} of=${I.user} />` : html`<${Avatar} name=${name} size=${20} />`}${name}
             <${Icon} of=${busy === "guess" && !p.chosen ? I.loader : I.down} spin=${busy === "guess" && !p.chosen} /></button>
-          ${rec.has_audio && html`<button class="ibtn" aria-label=${tr("试听")} title=${tr("试听")} onClick=${() => hear(i)}><${Icon} of=${I.play} /></button>`}
+          ${rec.has_audio && !rec.silent_sample && html`<button class="ibtn" aria-label=${tr("试听")} title=${tr("试听")} onClick=${() => hear(i)}><${Icon} of=${I.play} /></button>`}
         </div>`}
         <textarea class="ed-text" rows="1" spellcheck=${false} aria-label=${tr("原文")} value=${p.text}
           ref=${(el: HTMLTextAreaElement | null) => { if (el) boxes.current.set(p.key, el); else boxes.current.delete(p.key); }}

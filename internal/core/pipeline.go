@@ -65,6 +65,9 @@ func logf(format string, a ...any) { log.Printf(format, a...) }
 // NextStage is the first stage not yet finished, or "".
 func NextStage(rec *Recording) string {
 	for _, s := range Stages {
+		if rec.IsSilentSample() && mediaStage[s] {
+			continue
+		}
 		if !finished(rec.Stages[s]) {
 			return s
 		}
@@ -286,6 +289,9 @@ func RelinkSource(ctx context.Context, id, path string) error {
 	rec := GetRec(id)
 	if rec == nil {
 		return errNoRec
+	}
+	if rec.IsSilentSample() {
+		return ErrSilentSample
 	}
 	if rec.Status == "processing" {
 		return errBusy
@@ -1225,6 +1231,9 @@ func Requeue(id, from string) error {
 	rec := GetRec(id)
 	if rec == nil {
 		return i18n.Error("录音不存在")
+	}
+	if rec.IsSilentSample() && mediaStage[from] {
+		return ErrSilentSample
 	}
 	retranscribe := from == "transcribe" && rec.Stages[from] == "imported"
 	if mediaStage[from] && rec.Stages[from] == "imported" &&

@@ -87,7 +87,7 @@ func (Library) Speakers() []SpeakerRow {
 	}
 	out := []SpeakerRow{}
 	for _, rec := range core.AllRecs("ORDER BY recorded_at DESC") {
-		if !fileExists(filepath.Join(core.RecDir(rec.ID), "audio.m4a")) {
+		if rec.IsSilentSample() || !fileExists(filepath.Join(core.RecDir(rec.ID), "audio.m4a")) {
 			continue
 		}
 		voices := []SpeakerRow{}
@@ -233,7 +233,11 @@ func (Library) Loudness(kind, id string) (string, error) {
 	var src, cache string
 	switch kind {
 	case "rec":
-		src, cache = filepath.Join(core.RecDir(id), "audio.m4a"), filepath.Join(core.RecDir(id), "loudness.bin")
+		rec := core.GetRec(id)
+		if rec.IsSilentSample() {
+			return "", nil
+		}
+		src, cache = filepath.Join(core.RecDir(id), playbackFile(rec)), filepath.Join(core.RecDir(id), "loudness.bin")
 	case "sample":
 		src = core.SamplePath(id)
 	case "voice":

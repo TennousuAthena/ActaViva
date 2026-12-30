@@ -5,11 +5,11 @@ package main
 import (
 	"context"
 	"log"
-	"path/filepath"
 
 	"github.com/egoist/mygo"
 
 	"actaviva/internal/core"
+	"actaviva/internal/i18n"
 )
 
 // GuideInfo says whether to show the guide, and on which recording.
@@ -22,16 +22,12 @@ type GuideInfo struct {
 	HasAudio bool   `json:"has_audio"`
 }
 
-// GuideChanged is sent when the guide is asked for, and when its sample is there.
+// GuideChanged is sent when Help requests a fresh walkthrough.
 var GuideChanged = mygo.NewEvent[GuideInfo]("guide:changed")
 
-// firstRun sets a new library up: the guide, the sample recording, and the
-// user's oMLX for transcribing when it is running.
+// firstRun starts the guide and looks for a local transcription service.
 func firstRun() {
 	if !core.FreshLibrary() {
-		if core.LoadSettings().Guide == "new" {
-			go makeSample()
-		}
 		return
 	}
 	if err := core.BeginGuide(); err != nil {
@@ -39,19 +35,22 @@ func firstRun() {
 		return
 	}
 	go core.PreferOMLX(context.Background())
-	go makeSample()
 }
 
-func makeSample() {
-	if _, err := core.AddSample(context.Background()); err != nil {
-		log.Printf("guide: no sample: %v", err)
+// ImportSample is called only after the user chooses Import in the guide.
+func (Library) ImportSample(ctx context.Context) (GuideInfo, error) {
+	id, err := core.AddSample(ctx)
+	if err != nil {
+		log.Printf("guide: import sample: %v", err)
+		return GuideInfo{}, i18n.Error("示例录音导入失败")
 	}
-	_ = GuideChanged.Broadcast(guideInfo())
+	return guideInfoFor(id), nil
 }
 
-func guideInfo() GuideInfo {
-	id := core.SampleID()
-	return GuideInfo{Show: core.LoadSettings().Guide == "new", Sample: id, HasAudio: id != "" && fileExists(filepath.Join(core.RecDir(id), "audio.m4a"))}
+func guideInfo() GuideInfo { return guideInfoFor(core.SampleID()) }
+
+func guideInfoFor(id string) GuideInfo {
+	return GuideInfo{Show: core.LoadSettings().Guide == "new", Sample: id, HasAudio: id != "" && playbackFile(core.GetRec(id)) != ""}
 }
 
 // Guide says whether to show the first-run guide.
@@ -60,7 +59,7 @@ func (Library) Guide() GuideInfo { return guideInfo() }
 // EndGuide is called when the guide was seen or skipped.
 func (Library) EndGuide() error { return core.EndGuide() }
 
-// showGuide shows the guide again, with a sample if that was deleted.
+// showGuide starts over, reusing an existing sample if present.
 func showGuide() {
 	openMainWindow()
 	if err := core.BeginGuide(); err != nil {
@@ -68,5 +67,4 @@ func showGuide() {
 		return
 	}
 	_ = GuideChanged.Broadcast(guideInfo())
-	go makeSample()
 }

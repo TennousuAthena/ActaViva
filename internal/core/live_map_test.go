@@ -432,3 +432,12 @@ func TestShortReplyOnlyMatchesKnownCluster(t *testing.T) {
 		t.Fatal("guessed between two similar voices")
 	}
 }
+
+func TestMergeLiveWindow(t *testing.T) {
+	previous := []LiveBranch{{Title: "First", Points: []LivePoint{{Index: 1}, {Index: 3}}}, {Title: "Last", Points: []LivePoint{{Index: 4}}}}
+	next := []LiveBranch{{Title: "Next", Points: []LivePoint{{Index: 3, Text: "Revised"}}}}
+	got := MergeLiveWindow(previous, next, 3)
+	if len(got) != 2 || len(got[0].Points) != 1 || got[0].Points[0].Index != 1 || got[1].Points[0].Text != "Revised" || len(previous[0].Points) != 2 {
+		t.Fatalf("overlap: %+v", got)
+	}
+}

@@ -7,13 +7,21 @@ root = pathlib.Path(sys.argv[1])
 for name in ('Microphone', 'Playlist', 'Soundwave', 'CheckCircle', 'InfoCircle', 'XCircle', 'Settings2',
              'ChatRoundDots', 'Checklist', 'ChevronDown', 'VolumeHigh', 'Globe', 'Github', 'History',
              'ShieldCheck', 'DocumentText', 'ArrowUpRight', 'Copy',
-             'Cpu', 'BookOpen', 'Category', 'Plug', 'User', 'Laptop', 'Link', 'Subtitles', 'Sparkles', 'ChevronRight', 'Restart', 'More', 'Tag', 'ArrowLeft', 'Folder', 'Play', 'Pause', 'DocumentDownload', 'Add'):
+             'Cpu', 'BookOpen', 'Category', 'Plug', 'User', 'Laptop', 'Link', 'Subtitles', 'Sparkles', 'ChevronRight', 'Restart', 'More', 'Tag', 'ArrowLeft', 'Folder', 'Play', 'Pause', 'DocumentDownload', 'Add',
+             'Users', 'Teacher', 'Note', 'Call', 'Microphone2', 'Film', 'Podcast', 'Headphones',
+             'ChatRound', 'Pen', 'Briefcase', 'Bulb2', 'Code', 'Chart', 'Flag', 'Star', 'Heart', 'ChevronLeft', 'Hierarchy2',
+             'Backward15Seconds', 'Forward15Seconds', 'Search', 'Minus', 'Maximize', 'ExitFullscreen', 'ChevronUp', 'X', 'Undo'):
     source = pathlib.Path('node_modules/reicon-preact/icons', name + '.js').read_text()
     outline = re.search(r'O: `([^`]+)`', source).group(1)
     for mode, ink, page in [('base', '#181818', '#FFFFFF'), ('dark', '#F3F3F3', '#181818')]:
         output = root / mode / 'media'
         output.mkdir(parents=True, exist_ok=True)
-        for variant, color in [('', ink), ('_inverse', page)] if name in ('Microphone', 'ChevronDown') else [('', ink)]:
+        if name in ('Play', 'Pause'):
+            solid = re.search(r'F: `([^`]+)`', source).group(1)
+            (output / ('ic_' + name.lower() + '_solid.svg')).write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">'
+                + solid.replace('currentColor', '#FFFFFF') + '</svg>\n')
+        for variant, color in [('', ink), ('_inverse', '#FFFFFF')] if name in ('Microphone', 'ChevronDown') else [('', ink)]:
             (output / ('ic_' + name.lower() + variant + '.svg')).write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">'
                 + outline.replace('currentColor', color) + '</svg>\n')

@@ -18,6 +18,14 @@ import (
 	"time"
 )
 
+// The silence policy shared by native recorders. Levels are RMS fractions
+// of full scale. Time excludes pauses.
+const (
+	SilenceAfter     = 10 * time.Minute
+	SilenceCountdown = 60 * time.Second
+	SpeechLevel      = 0.02
+)
+
 // LiveMeta is what a live folder says about its recording.
 type LiveMeta struct {
 	// PCM16 marks a native 16 kHz mono recorder. Desktop tracks are AAC.

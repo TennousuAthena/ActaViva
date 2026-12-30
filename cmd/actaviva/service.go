@@ -26,25 +26,26 @@ type Library struct{}
 
 // Brief is a recording in the list.
 type Brief struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Kind        string   `json:"kind"`
-	Status      string   `json:"status"`
-	Stage       string   `json:"stage"`
-	StageLabel  string   `json:"stage_label"`
-	Progress    float64  `json:"progress"`
-	Error       string   `json:"error"`
-	Duration    float64  `json:"duration"`
-	RecordedAt  string   `json:"recorded_at"`
-	CreatedAt   string   `json:"created_at"`
-	Summary     string   `json:"summary"`
-	People      []string `json:"people"`
-	NotesStatus string   `json:"notes_status"`
-	TodosOpen   int      `json:"todos_open"`
-	HasAudio    bool     `json:"has_audio"`
-	Tags        []string `json:"tags"`
-	Folder      string   `json:"folder"`
-	SourceName  string   `json:"source_name"`
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	Kind         string   `json:"kind"`
+	Status       string   `json:"status"`
+	Stage        string   `json:"stage"`
+	StageLabel   string   `json:"stage_label"`
+	Progress     float64  `json:"progress"`
+	Error        string   `json:"error"`
+	Duration     float64  `json:"duration"`
+	RecordedAt   string   `json:"recorded_at"`
+	CreatedAt    string   `json:"created_at"`
+	Summary      string   `json:"summary"`
+	People       []string `json:"people"`
+	NotesStatus  string   `json:"notes_status"`
+	TodosOpen    int      `json:"todos_open"`
+	SilentSample bool     `json:"silent_sample"`
+	HasAudio     bool     `json:"has_audio"`
+	Tags         []string `json:"tags"`
+	Folder       string   `json:"folder"`
+	SourceName   string   `json:"source_name"`
 }
 
 func stageLabel(rec *core.Recording) string {
@@ -67,8 +68,23 @@ func brief(rec *core.Recording, todos map[string]int) Brief {
 	return Brief{ID: rec.ID, Title: rec.Title, Kind: rec.Kind, Status: rec.Status, Stage: rec.Stage, StageLabel: stageLabel(rec),
 		Progress: rec.Progress, Error: rec.Error, Duration: rec.Duration, RecordedAt: rec.RecordedAt, CreatedAt: rec.CreatedAt,
 		Summary: core.UnquoteMeIn(rec.Summary), People: core.Names(rec), NotesStatus: rec.NotesStatus, TodosOpen: todos[rec.ID],
-		HasAudio: rec.AudioFile != "" && fileExists(filepath.Join(core.RecDir(rec.ID), "audio.m4a")), Tags: rec.Tags,
+		SilentSample: rec.IsSilentSample(), HasAudio: playbackFile(rec) != "", Tags: rec.Tags,
 		Folder: rec.Folder, SourceName: rec.SourceName}
+}
+
+// Only expose the two playback filenames served by the local media handler.
+func playbackFile(rec *core.Recording) string {
+	if rec == nil {
+		return ""
+	}
+	name := "audio.m4a"
+	if rec.AudioFile == "audio.wav" {
+		name = rec.AudioFile
+	}
+	if fileExists(filepath.Join(core.RecDir(rec.ID), name)) {
+		return name
+	}
+	return ""
 }
 
 func fileExists(p string) bool {
@@ -264,6 +280,7 @@ type Detail struct {
 	Language     string            `json:"language"`
 	Notes        *core.Notes       `json:"notes"`
 	NotesStatus  string            `json:"notes_status"`
+	SilentSample bool              `json:"silent_sample"`
 	NotesModel   string            `json:"notes_model"`
 	NotesAt      string            `json:"notes_at"`
 	Tags         []string          `json:"tags"`
@@ -307,7 +324,7 @@ func (Library) Recording(id string) (Detail, error) {
 	out := Detail{ID: rec.ID, Title: rec.Title, TitleLocked: rec.TitleLocked, Kind: rec.Kind, Status: rec.Status,
 		Stage: rec.Stage, StageLabel: stageLabel(rec), Progress: rec.Progress, Error: rec.Error, Duration: rec.Duration,
 		RecordedAt: rec.RecordedAt, CreatedAt: rec.CreatedAt, Language: rec.Language, Notes: core.UnquoteMe(rec.Notes),
-		NotesStatus: rec.NotesStatus, NotesModel: rec.NotesModel, NotesAt: rec.NotesAt, Tags: rec.Tags, Summary: core.UnquoteMeIn(rec.Summary),
+		NotesStatus: rec.NotesStatus, SilentSample: rec.IsSilentSample(), NotesModel: rec.NotesModel, NotesAt: rec.NotesAt, Tags: rec.Tags, Summary: core.UnquoteMeIn(rec.Summary),
 		SourceName: rec.SourceName, SourcePath: rec.SourcePath, ExportError: rec.ExportError, AudioTrack: rec.AudioTrack, TrackCount: rec.TrackCount, Stages: rec.Stages, People: core.Names(rec),
 		Lines: make([]DetailLine, len(lines)), Speakers: []SpeakerInfo{}, Todos: core.TodosOf(id), Insights: core.InsightsOf(id),
 		Corrections: []CorrectionInfo{}}
@@ -345,15 +362,15 @@ func (Library) Recording(id string) (Detail, error) {
 	for _, r := range rows {
 		out.Corrections = append(out.Corrections, CorrectionInfo{ID: r.I("id"), Heard: r.S("heard"), Word: r.S("word"), CreatedAt: r.S("created_at")})
 	}
-	if fileExists(filepath.Join(core.RecDir(id), "audio.m4a")) {
+	if name := playbackFile(rec); name != "" {
 		out.HasAudio = true
-		out.AudioURL = mediaBase + id + "/audio.m4a"
+		out.AudioURL = mediaBase + id + "/" + name
 	}
 	out.AutoFixed, out.AutoFixes = core.AutoFixes(id)
 	out.Folder = rec.Folder
 	out.Undoable = core.LastEdit(id)
 	out.NotesStale = rec.Notes != nil && rec.EditedAt > rec.NotesAt
-	out.Guesses = out.HasAudio && core.Speech != nil
+	out.Guesses = out.HasAudio && !out.SilentSample && core.Speech != nil
 	out.GuessReady = out.Guesses && voicesReady()
 	return out, nil
 }
@@ -839,8 +856,8 @@ func (Library) Reveal(id string) error {
 	if fileExists(rec.SourcePath) {
 		return mygo.Shell.RevealItem(rec.SourcePath)
 	}
-	if p := filepath.Join(core.RecDir(id), "audio.m4a"); fileExists(p) {
-		return mygo.Shell.RevealItem(p)
+	if name := playbackFile(rec); name != "" {
+		return mygo.Shell.RevealItem(filepath.Join(core.RecDir(id), name))
 	}
 	return i18n.Error("找不到原文件")
 }

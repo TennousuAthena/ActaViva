@@ -976,6 +976,9 @@ var errCantGuess = i18n.Error("此录音无法按声音识别")
 // each is spoken. It learns each voice from the recording outside the edited
 // lines, where the voices may be mixed up.
 func hearVoices(ctx context.Context, id string, from, count int, parts []EditPart) (*guesser, [][]turn, error) {
+	if GetRec(id).IsSilentSample() {
+		return nil, nil, ErrSilentSample
+	}
 	all := GetLines(id)
 	if from < 0 || count <= 0 || from+count > len(all) {
 		return nil, nil, errStale

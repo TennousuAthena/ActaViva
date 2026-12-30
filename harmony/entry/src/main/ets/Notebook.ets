@@ -91,22 +91,29 @@ export class Notebook {
   }
   private combine(): void {
     if (!this.summarized) { this.topics = this.offline; return }
-    const from = Math.max(0, this.summarized - 28)
-    const before: Branch[] = []
     const after: Branch[] = []
     this.offline.forEach((item: Branch) => {
-      const first = item.points.filter(p => p.index < from)
       const last = item.points.filter(p => p.index >= this.summarized)
-      if (first.length) { before.push({ title: item.title, points: first }) }
       if (last.length) { after.push({ title: item.title, points: last }) }
     })
-    this.topics = before.concat(this.refined).concat(after)
+    this.topics = this.refined.concat(after)
+  }
+  title: string = ''
+  private naming: Promise<void> = Promise.resolve()
+  rename(value: string): Promise<void> {
+    const name = value.trim()
+    this.naming = this.naming.catch(() => {}).then(async () => {
+      await this.store.call<boolean>('nameLive', { value: this.dir, was: name })
+      this.title = name
+    })
+    return this.naming
   }
   select(model: string): void {
     clearTimeout(this.timer)
     this.version++
     this.timer = -1
     this.summarized = this.next = 0
+    this.refined = []
     this.ai = model
     this.updating = this.failed = false
     this.combine()
@@ -120,9 +127,11 @@ export class Notebook {
   private async refine(version: number): Promise<void> {
     if (this.closed || version !== this.version) { return }
     this.updating = true
+    await this.store.waitForNotes(this.ai)
+    if (this.closed || version !== this.version) { return }
     const count = this.turns.length
     try {
-      const result = await this.store.call<Branch[]>('liveMap', { turns: this.turns.slice(-28), model: this.ai })
+      const result = await this.store.call<Branch[]>('liveMap', { turns: this.turns.slice(-28), model: this.ai, topics: this.topics })
       if (version !== this.version) { return }
       this.summarized = count
       this.refined = result
@@ -131,7 +140,10 @@ export class Notebook {
       this.next = Date.now() + 15000
       this.schedule()
     } catch (_) {
-      if (version === this.version) { this.select(''); this.failed = true }
+      if (version === this.version) {
+        // Keep the last verified map. Later speech uses local extraction.
+        this.ai = ''; this.updating = false; this.failed = true; this.combine()
+      }
     }
   }
   close(): void { this.closed = true; this.version++; clearTimeout(this.timer) }
@@ -139,6 +151,7 @@ export class Notebook {
     clearTimeout(this.timer)
     this.version++
     await this.queue
+    await this.naming.catch(() => {})
     this.close()
     return this.store.call<string>('finish', { value: this.dir, turns: this.turns, topics: this.topics, enabled: !this.interrupted })
   }

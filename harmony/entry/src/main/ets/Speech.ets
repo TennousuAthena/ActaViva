@@ -23,6 +23,7 @@ export class LocalSpeech {
     this.preview = preview
     this.committed = committed
   }
+  static allows(language?: string): boolean { return language === 'auto' || language === 'Chinese' }
   static supported(): boolean { return canIUse('SystemCapability.AI.SpeechRecognizer') }
   async start(): Promise<void> {
     if (!LocalSpeech.supported()) { throw new Error('unsupported') }

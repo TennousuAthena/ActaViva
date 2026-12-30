@@ -2,10 +2,29 @@ import { LengthMetrics } from '@kit.ArkUI'
 import { abilityAccessCtrl, common } from '@kit.AbilityKit'
 import { Track } from './Audio'
 import { Notebook, Mixer } from './Notebook'
-import { Store, clock, Line } from './Store'
+import { Store, clock, Line, Silence } from './Store'
 import { LocalSpeech } from './Speech'
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { caption } from './Controls'
+
+// Times are measured in captured samples, independent of timer throttling.
+// A negative result means the user has had the full countdown to intervene.
+export class SilenceWatch {
+  private lastSound: number = 0
+  reset(time: number): void { this.lastSound = time }
+  tick(policy: Silence, data: ArrayBuffer, time: number, through: number): number {
+    const pcm = new Int16Array(data)
+    let sum = 0
+    for (let i = 0; i < pcm.length; i++) { sum += pcm[i] * pcm[i] }
+    if (Math.sqrt(sum / Math.max(1, pcm.length)) / 32768 >= policy.level) {
+      this.lastSound = Math.max(this.lastSound, time)
+      return 0
+    }
+    const silent = through - this.lastSound - policy.after
+    if (silent < 0) { return 0 }
+    return silent >= policy.countdown ? -1 : Math.ceil(policy.countdown - silent)
+  }
+}
 
 // The window owns the tracks. Navigating away only removes the card.
 @Observed
@@ -24,6 +43,9 @@ export class RecordingSession {
   mic: boolean = true
   system: boolean = false
   live: boolean = LocalSpeech.supported()
+  // Keep the user's live preference separate from the current recording.
+  language: string = ''
+  preview: boolean = false
   active: boolean = false
   paused: boolean = false
   busy: boolean = false
@@ -32,6 +54,12 @@ export class RecordingSession {
   elapsed: number = 0
   micLevel: number = 0
   systemLevel: number = 0
+  micHistory: number[] = []
+  systemHistory: number[] = []
+  silence?: Silence
+  remaining: number = 0
+  private watch: SilenceWatch = new SilenceWatch()
+  keepRecording(): void { this.remaining = 0; this.watch.reset(this.elapsed) }
   private closed: boolean = false
   private lastMic: number = 0
   private lastSystem: number = 0
@@ -64,16 +92,28 @@ export class RecordingSession {
   }
   private samples(data: ArrayBuffer, time: number, system: boolean): void {
     if (this.closed || this.paused) { return }
+    if (this.silence && this.active && !this.busy) {
+      // Count only audio that has arrived from both tracks.
+      const end = this.system && this.mic ? Math.min(this.lastSystem, this.lastMic) : time
+      const left = this.watch.tick(this.silence, data, time, end)
+      if (left < 0) { this.finish(); return }
+      if (left !== this.remaining) { this.remaining = left }
+    }
     if (time >= (system ? this.lastSystem : this.lastMic) + 0.08) {
       this.elapsed = Math.max(this.elapsed, time)
       const v = new Int16Array(data)
       let peak = 0
       for (let i = 0; i < v.length; i += 4) { peak = Math.max(peak, Math.abs(v[i])) }
       const level = Math.max(0, Math.min(1, (20 * Math.log10(Math.max(1, peak) / 32768) + 55) / 45))
-      if (system) { this.lastSystem = time; this.systemLevel = level }
-      else { this.lastMic = time; this.micLevel = level }
+      if (system) {
+        this.lastSystem = time; this.systemLevel = level
+        this.systemHistory = this.systemHistory.slice(-19).concat([level])
+      } else {
+        this.lastMic = time; this.micLevel = level
+        this.micHistory = this.micHistory.slice(-19).concat([level])
+      }
     }
-    if (this.live) { this.send(this.mixer.feed(data, time, system, this.system && this.mic)) }
+    if (this.preview) { this.send(this.mixer.feed(data, time, system, this.system && this.mic)) }
   }
   private send(data: ArrayBuffer): void {
     if (!data.byteLength) { return }
@@ -81,7 +121,7 @@ export class RecordingSession {
     try { this.speech?.append(data) } catch (_) { this.noPreview() }
   }
   retry(): void {
-    if (this.closed || this.paused || this.saving || this.speech || !this.live) { return }
+    if (this.closed || this.paused || this.saving || this.speech || !this.preview) { return }
     const offset = this.position
     const book = this.book
     this.message = ''
@@ -100,12 +140,15 @@ export class RecordingSession {
   async start(ctx: common.UIAbilityContext, folder: string): Promise<void> {
     if (this.closed || this.busy || this.active || (!this.mic && !this.system)) { return }
     this.busy = true
+    this.micHistory = []; this.systemHistory = []
     this.lastMic = this.lastSystem = this.micLevel = this.systemLevel = 0
     this.paused = false
+    this.preview = this.live && LocalSpeech.allows(this.language)
     this.message = ''
     this.mixer = new Mixer()
     this.position = 0
     this.elapsed = 0
+    this.keepRecording()
     try {
       if (this.mic) {
         const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE'])
@@ -114,7 +157,7 @@ export class RecordingSession {
       if (this.closed) { return }
       this.directory = await this.store.call<string>('start', { folder: folder, mic: this.mic, system: this.system })
       this.book = new Notebook(this.store, this.directory)
-      if (this.live) { this.retry() }
+      if (this.preview) { this.retry() }
       // Ask for system capture first, so no mic samples are collected while
       // the permission dialog is on the screen.
       for (const system of [true, false]) {
@@ -161,7 +204,8 @@ export class RecordingSession {
       for (const track of this.tracks) {
         if (this.paused) { await track.resume() } else { await track.pause() }
       }
-      if (!this.paused && this.live) { this.send(this.mixer.flush()) }
+      if (!this.paused && this.preview) { this.send(this.mixer.flush()) }
+      this.keepRecording()
       this.paused = !this.paused
     } catch (_) { this.busy = false; this.interrupt(); return }
     this.busy = false
@@ -169,12 +213,13 @@ export class RecordingSession {
   async finish(): Promise<void> {
     if (this.busy || !this.active) { return }
     this.busy = true
+    this.keepRecording()
     this.saving = true
     this.message = ''
     this.active = false
     try {
       this.paused = true
-      if (this.live) { this.send(this.mixer.flush()) }
+      if (this.preview) { this.send(this.mixer.flush()) }
       const speech = this.speech
       this.speech = undefined
       await this.release()
@@ -205,7 +250,8 @@ export struct RecordButton {
           .onClick(() => this.session.select(false, true, this.session.live))
       }
       if (LocalSpeech.supported()) {
-        MenuItem({ content: $r('app.string.preview') }).selected(this.session.live)
+        MenuItem({ content: LocalSpeech.allows(this.session.language) ? $r('app.string.preview') : $r('app.string.preview_unavailable') })
+          .selected(this.session.live && LocalSpeech.allows(this.session.language)).enabled(LocalSpeech.allows(this.session.language))
           .onClick(() => this.session.select(this.session.mic, this.session.system, !this.session.live))
       }
     }
@@ -222,7 +268,7 @@ export struct RecordButton {
           Circle().width(10).height(10).fill(this.session.paused ? $r('app.color.dim') : $r('app.color.accent'))
           Text(this.session.paused ? $r('app.string.paused') : $r('app.string.recording')).fontSize(14)
             .fontColor(this.session.paused ? $r('app.color.dim') : $r('app.color.accent'))
-          Text(clock(this.session.elapsed)).fontFamily('Geist').fontSize(14)
+          Text(clock(this.session.elapsed)).fontFamily('Geist').fontFeature('"tnum" 1').fontSize(14)
             .fontColor(this.session.paused ? $r('app.color.dim') : $r('app.color.accent'))
         }
       }.width('100%').height(40).borderRadius(8).padding(0).onClick(this.show)
@@ -232,14 +278,14 @@ export struct RecordButton {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 8 }) {
             Image($r('app.media.ic_microphone_inverse')).width(18).height(18)
-            Text($r('app.string.record')).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.page'))
+            Text($r('app.string.record')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(Color.White)
           }
         }.height(40).layoutWeight(1).padding({ left: 40 }).backgroundColor(Color.Transparent).onClick(this.start)
         Button({ type: ButtonType.Normal }) {
           Image($r('app.media.ic_chevrondown_inverse')).width(18).height(18)
         }.height(40).width(40).padding(0).backgroundColor(Color.Transparent).accessibilityText($r('app.string.sources'))
           .bindMenu(this.sources)
-      }.width('100%').height(40).backgroundColor($r('app.color.accent')).borderRadius(8).clip(true).enabled(!this.session.busy)
+      }.width('100%').height(40).backgroundColor('#0071E3').borderRadius(12).clip(true).enabled(!this.session.busy)
     }
   }
 }
@@ -252,13 +298,13 @@ export struct RecordingControls {
       Circle().width(10).height(10).fill(this.session.paused ? $r('app.color.dim') : $r('app.color.accent'))
       Text(this.session.paused ? $r('app.string.paused') : $r('app.string.recording'))
         .fontWeight(FontWeight.Medium).fontSize(16).fontColor($r('app.color.ink'))
-      Text(clock(this.session.elapsed)).fontFamily('Geist').fontSize(16).fontColor($r('app.color.dim'))
+      Text(clock(this.session.elapsed)).fontFamily('Geist').fontFeature('"tnum" 1').fontSize(16).fontColor($r('app.color.dim'))
       Blank()
       Button(this.session.paused ? $r('app.string.resume') : $r('app.string.pause'), { type: ButtonType.Normal })
         .height(36).borderRadius(8).fontSize(14).fontColor($r('app.color.ink')).backgroundColor($r('app.color.page'))
         .onClick(() => this.session.pause())
       Button($r('app.string.finish'), { type: ButtonType.Normal }).height(36).borderRadius(8).fontSize(14)
-        .fontColor($r('app.color.page')).backgroundColor($r('app.color.accent')).onClick(() => this.session.finish())
+        .fontColor(Color.White).backgroundColor('#0071E3').onClick(() => this.session.finish())
     }.width('100%').enabled(!this.session.busy)
   }
 }
@@ -266,7 +312,6 @@ export struct RecordingControls {
 @Component
 export struct LiveCard {
   @ObjectLink session: RecordingSession
-  full: boolean = false
   show: () => void = () => {}
   @Builder
   meter(symbol: Resource, label: Resource, level: () => number) {
@@ -284,7 +329,8 @@ export struct LiveCard {
         if (this.session.mic) { this.meter($r('app.media.ic_microphone'), $r('app.string.mic'), () => this.session.micLevel) }
         if (this.session.system) { this.meter($r('app.media.ic_volumehigh'), $r('app.string.system_audio'), () => this.session.systemLevel) }
       }.width('100%')
-      if (this.session.live && !this.full) {
+      if (this.session.live && !this.session.preview) { caption($r('app.string.preview_unavailable')) }
+      if (this.session.preview) {
         Text($r('app.string.show_live')).fontSize(14).fontColor($r('app.color.accent')).onClick(this.show)
       }
     }.width('100%').padding(16).alignItems(HorizontalAlign.Start).backgroundColor($r('app.color.fill')).borderRadius(16)

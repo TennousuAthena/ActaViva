@@ -1,3 +1,4 @@
+import { GuideTargets } from './Guide'
 import { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
 import { pasteboard } from '@kit.BasicServicesKit'
@@ -13,6 +14,7 @@ interface ProjectInfo {
 
 @Component
 export struct About {
+  @Consume targets: GuideTargets
   store: Store = new Store()
   @State project: ProjectInfo = { version: '', commit: '', build: '', development: false, website: '', github: '', releases: '' }
   @ObjectLink updates: Updates
@@ -137,7 +139,7 @@ export struct About {
             }
             if (this.updates.result && !this.updates.busy && !this.updates.failed &&
               (this.updates.result.state === 'available' || this.checkedHere)) {
-              caption(this.updates.result.text)
+              caption(() => this.updates.result!.text)
             }
           }.alignItems(HorizontalAlign.End)
         }.width('100%')
@@ -152,6 +154,7 @@ export struct About {
             .accessibilityText($r('app.string.auto_updates')).enabled(this.updates.ready && !this.updates.saving)
             .onChange(v => this.updates.save(v))
         }.width('100%').height(48).padding({ left: 12, right: 12 }).margin({ top: 20 })
+          .onAreaChange((_, area: Area) => this.targets.set(8, area))
         this.site($r('app.media.ic_globe'), $r('app.string.project_site'), 'website')
         this.site($r('app.media.ic_github'), 'GitHub', 'github')
         this.link($r('app.media.ic_history'), $r('app.string.releases'), 'releases')

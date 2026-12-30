@@ -131,5 +131,10 @@ export class Player {
     if (!av) { return }
     if (av.state === 'playing') { await av.pause() } else { await av.play() }
   }
+  speed(rate: number): void {
+    const options = [media.PlaybackSpeed.SPEED_FORWARD_1_00_X, media.PlaybackSpeed.SPEED_FORWARD_1_25_X,
+      media.PlaybackSpeed.SPEED_FORWARD_1_50_X, media.PlaybackSpeed.SPEED_FORWARD_2_00_X]
+    this.av?.setSpeed(options[[1, 1.25, 1.5, 2].indexOf(rate)])
+  }
   seek(seconds: number): void { this.av?.seek(Math.round(seconds * 1000), media.SeekMode.SEEK_CLOSEST) }
 }

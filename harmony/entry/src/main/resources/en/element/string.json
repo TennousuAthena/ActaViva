@@ -186,7 +186,7 @@
     },
     {
       "name": "rename",
-      "value": "Rename"
+      "value": "Rename…"
     },
     {
       "name": "delete_item",
@@ -281,14 +281,6 @@
       "value": "Working…"
     },
     {
-      "name": "reasons",
-      "value": "Decisions"
-    },
-    {
-      "name": "questions",
-      "value": "Open questions"
-    },
-    {
       "name": "licenses",
       "value": "Third-party licenses"
     },
@@ -354,7 +346,7 @@
     },
     {
       "name": "no_records_hint",
-      "value": "Choose Record or import a file"
+      "value": "Click Record or drag files into the window"
     },
     {
       "name": "ask_empty",
@@ -382,7 +374,7 @@
     },
     {
       "name": "empty_map",
-      "value": "Branches appear after a statement."
+      "value": "Waiting for a topic"
     },
     {
       "name": "speaker",
@@ -434,7 +426,7 @@
     },
     {
       "name": "voice_sample",
-      "value": "Add voice"
+      "value": "Save voiceprint"
     },
     {
       "name": "voice_hint",
@@ -446,11 +438,11 @@
     },
     {
       "name": "participants",
-      "value": "People in recordings"
+      "value": "Without a voiceprint"
     },
     {
       "name": "voice_empty",
-      "value": "No voices enrolled"
+      "value": "No speakers yet"
     },
     {
       "name": "choose_record",
@@ -517,10 +509,6 @@
       "value": "Correct past transcripts"
     },
     {
-      "name": "applied",
-      "value": "Paragraphs corrected"
-    },
-    {
       "name": "add",
       "value": "Add"
     },
@@ -542,7 +530,7 @@
     },
     {
       "name": "kind_drop",
-      "value": "Recordings will revert to the base type."
+      "value": "Change type for %1$s recordings to"
     },
     {
       "name": "tag_hint",
@@ -570,7 +558,7 @@
     },
     {
       "name": "agent_config",
-      "value": "Network configuration"
+      "value": "Connect"
     },
     {
       "name": "agent_copy",
@@ -647,10 +635,6 @@
     {
       "name": "model_unset",
       "value": "Not set"
-    },
-    {
-      "name": "folder_remove",
-      "value": "Remove the folder and keep its recordings."
     },
     {
       "name": "sprout",
@@ -987,6 +971,630 @@
     {
       "name": "library_skip_invalid",
       "value": "Invalid format"
+    },
+    {
+      "name": "voice_saved",
+      "value": "With a voiceprint"
+    },
+    {
+      "name": "other_owners",
+      "value": "Everyone"
+    },
+    {
+      "name": "assignee",
+      "value": "Owner"
+    },
+    {
+      "name": "unassigned",
+      "value": "Nobody"
+    },
+    {
+      "name": "all_done",
+      "value": "All done"
+    },
+    {
+      "name": "no_done",
+      "value": "Nothing done yet"
+    },
+    {
+      "name": "dismiss",
+      "value": "Remove from to-dos"
+    },
+    {
+      "name": "dismissed",
+      "value": "Removed from to-dos"
+    },
+    {
+      "name": "new_chat",
+      "value": "New chat"
+    },
+    {
+      "name": "copy_notes",
+      "value": "Copy notes"
+    },
+    {
+      "name": "markdown",
+      "value": "Save as Markdown…"
+    },
+    {
+      "name": "again_notes",
+      "value": "Regenerate the notes?"
+    },
+    {
+      "name": "replace_notes",
+      "value": "The current notes are replaced. Finished to-dos stay."
+    },
+    {
+      "name": "regenerate",
+      "value": "Regenerate"
+    },
+    {
+      "name": "previous_insight",
+      "value": "Show existing insight"
+    },
+    {
+      "name": "polished",
+      "value": "Polished text"
+    },
+    {
+      "name": "topics",
+      "value": "Topics"
+    },
+    {
+      "name": "analysis",
+      "value": "Breakdown"
+    },
+    {
+      "name": "terms",
+      "value": "Terms and names"
+    },
+    {
+      "name": "misheard",
+      "value": "Misheard as %1$s"
+    },
+    {
+      "name": "correct",
+      "value": "Correct the transcript"
+    },
+    {
+      "name": "more",
+      "value": "More"
+    },
+    {
+      "name": "edit_line",
+      "value": "Edit paragraph"
+    },
+    {
+      "name": "undo_edit",
+      "value": "Undo the last change"
+    },
+    {
+      "name": "discard",
+      "value": "Discard changes?"
+    },
+    {
+      "name": "discard_action",
+      "value": "Discard"
+    },
+    {
+      "name": "forward",
+      "value": "Forward 15 seconds"
+    },
+    {
+      "name": "rewind",
+      "value": "Back 15 seconds"
+    },
+    {
+      "name": "find_text",
+      "value": "Find in transcript"
+    },
+    {
+      "name": "close",
+      "value": "Close"
+    },
+    {
+      "name": "match_count",
+      "value": "%1$s / %2$s"
+    },
+    {
+      "name": "no_result",
+      "value": "No results for “%1$s”"
+    },
+    {
+      "name": "find_ai",
+      "value": "Search with AI"
+    },
+    {
+      "name": "summary",
+      "value": "Live summary"
+    },
+    {
+      "name": "points",
+      "value": "Highlights"
+    },
+    {
+      "name": "speaker_timeline",
+      "value": "Speaker timeline"
+    },
+    {
+      "name": "root_folder",
+      "value": "Top level"
+    },
+    {
+      "name": "subfolder",
+      "value": "New subfolder…"
+    },
+    {
+      "name": "add_records",
+      "value": "Add recordings"
+    },
+    {
+      "name": "open_record",
+      "value": "Open"
+    },
+    {
+      "name": "search_terms",
+      "value": "Search vocabulary"
+    },
+    {
+      "name": "paste_words",
+      "value": "Paste to import"
+    },
+    {
+      "name": "word_summary",
+      "value": "%1$s new · %2$s updated · %3$s skipped"
+    },
+    {
+      "name": "word_count",
+      "value": "%1$s corrections"
+    },
+    {
+      "name": "failed_test",
+      "value": "Test failed. Save anyway?"
+    },
+    {
+      "name": "wrong_key",
+      "value": "This key may belong to %1$s"
+    },
+    {
+      "name": "json_limit",
+      "value": "Transcript files cannot exceed 32 MB"
+    },
+    {
+      "name": "import_result",
+      "value": "%1$s imported · %2$s already in library · %3$s failed"
+    },
+    {
+      "name": "folder_removed",
+      "value": "Folder deleted"
+    },
+    {
+      "name": "speaker_label",
+      "value": "Speaker %1$s"
+    },
+    {
+      "name": "copy",
+      "value": "Copy"
+    },
+    {
+      "name": "again_insight",
+      "value": "Generate another?"
+    },
+    {
+      "name": "previous",
+      "value": "Previous"
+    },
+    {
+      "name": "next",
+      "value": "Next"
+    },
+    {
+      "name": "decision",
+      "value": "Decisions"
+    },
+    {
+      "name": "question_group",
+      "value": "Questions"
+    },
+    {
+      "name": "preview_words",
+      "value": "Preview"
+    },
+    {
+      "name": "changed",
+      "value": "The transcript was edited"
+    },
+    {
+      "name": "effort",
+      "value": "Reasoning"
+    },
+    {
+      "name": "low",
+      "value": "Low"
+    },
+    {
+      "name": "high",
+      "value": "High"
+    },
+    {
+      "name": "maximum",
+      "value": "Highest"
+    },
+    {
+      "name": "auto_kind",
+      "value": "Let AI decide"
+    },
+    {
+      "name": "already_imported",
+      "value": "Already in library"
+    },
+    {
+      "name": "all_known",
+      "value": "All %1$s already in library"
+    },
+    {
+      "name": "import_some",
+      "value": "%1$s imported · %2$s already in library"
+    },
+    {
+      "name": "imported",
+      "value": "Imported · %1$s"
+    },
+    {
+      "name": "merge_to",
+      "value": "Merge into"
+    },
+    {
+      "name": "merge",
+      "value": "Merge"
+    },
+    {
+      "name": "merge_title",
+      "value": "Merge “%1$s” into “%2$s”?"
+    },
+    {
+      "name": "merge_warning",
+      "value": "Recordings, notes and to-dos will use “%1$s”. This cannot be undone."
+    },
+    {
+      "name": "sample_import",
+      "value": "Import sample"
+    },
+    {
+      "name": "guide_start",
+      "value": "Getting Started"
+    },
+    {
+      "name": "sample_question",
+      "value": "Import a sample recording?"
+    },
+    {
+      "name": "sample_decline",
+      "value": "Not now"
+    },
+    {
+      "name": "silent_sample",
+      "value": "Silent sample recording"
+    },
+    {
+      "name": "sample_error",
+      "value": "Couldn’t import the sample recording"
+    },
+    {
+      "name": "guide_record",
+      "value": "Start recording here"
+    },
+    {
+      "name": "guide_sample",
+      "value": "Start with the sample recording"
+    },
+    {
+      "name": "guide_play",
+      "value": "Click a timestamp to jump"
+    },
+    {
+      "name": "guide_name",
+      "value": "Click an avatar to name the speaker"
+    },
+    {
+      "name": "guide_task",
+      "value": "Find action items in To-dos"
+    },
+    {
+      "name": "guide_skip",
+      "value": "Skip"
+    },
+    {
+      "name": "guide_next",
+      "value": "Next"
+    },
+    {
+      "name": "guide_end",
+      "value": "Done"
+    },
+    {
+      "name": "guide_ai",
+      "value": "Set up an AI model"
+    },
+    {
+      "name": "silence_stop",
+      "value": "No speech for 10 minutes. Recording stops in %1$s s."
+    },
+    {
+      "name": "keep_recording",
+      "value": "Keep recording"
+    },
+    {
+      "name": "fix_selection",
+      "value": "Correct text…"
+    },
+    {
+      "name": "fix_title",
+      "value": "Replace “%1$s” with"
+    },
+    {
+      "name": "fix_recording",
+      "value": "This recording"
+    },
+    {
+      "name": "fix_all",
+      "value": "Correct all"
+    },
+    {
+      "name": "fix_ask",
+      "value": "Replace “%1$s” in all recordings?"
+    },
+    {
+      "name": "fix_count",
+      "value": "Replacements: %1$s · Recordings: %2$s"
+    },
+    {
+      "name": "learn_word",
+      "value": "Add to word list"
+    },
+    {
+      "name": "heard_owner",
+      "value": "“%1$s” already belongs to %2$s"
+    },
+    {
+      "name": "heard_move",
+      "value": "Move to %1$s"
+    },
+    {
+      "name": "heard_both",
+      "value": "Keep both"
+    },
+    {
+      "name": "pick_look",
+      "value": "Icon and color"
+    },
+    {
+      "name": "no_audio",
+      "value": "No audio"
+    },
+    {
+      "name": "as_me",
+      "value": "This is me"
+    },
+    {
+      "name": "merge_speaker",
+      "value": "Merge into"
+    },
+    {
+      "name": "look_users",
+      "value": "Meeting"
+    },
+    {
+      "name": "look_teacher",
+      "value": "Class"
+    },
+    {
+      "name": "look_note",
+      "value": "Memo"
+    },
+    {
+      "name": "look_call",
+      "value": "Call"
+    },
+    {
+      "name": "look_mic",
+      "value": "Interview"
+    },
+    {
+      "name": "look_film",
+      "value": "Video"
+    },
+    {
+      "name": "look_podcast",
+      "value": "Podcast"
+    },
+    {
+      "name": "look_headphones",
+      "value": "Listening"
+    },
+    {
+      "name": "look_chat",
+      "value": "Chat"
+    },
+    {
+      "name": "look_book",
+      "value": "Reading"
+    },
+    {
+      "name": "look_pen",
+      "value": "Writing"
+    },
+    {
+      "name": "look_briefcase",
+      "value": "Work"
+    },
+    {
+      "name": "look_bulb",
+      "value": "Idea"
+    },
+    {
+      "name": "look_code",
+      "value": "Tech"
+    },
+    {
+      "name": "look_chart",
+      "value": "Data"
+    },
+    {
+      "name": "look_flag",
+      "value": "Goal"
+    },
+    {
+      "name": "look_star",
+      "value": "Important"
+    },
+    {
+      "name": "look_heart",
+      "value": "Life"
+    },
+    {
+      "name": "look_globe",
+      "value": "Travel"
+    },
+    {
+      "name": "look_folder",
+      "value": "Other"
+    },
+    {
+      "name": "look_blue",
+      "value": "Blue"
+    },
+    {
+      "name": "look_green",
+      "value": "Green"
+    },
+    {
+      "name": "look_yellow",
+      "value": "Yellow"
+    },
+    {
+      "name": "look_orange",
+      "value": "Orange"
+    },
+    {
+      "name": "look_purple",
+      "value": "Purple"
+    },
+    {
+      "name": "look_pink",
+      "value": "Pink"
+    },
+    {
+      "name": "look_teal",
+      "value": "Teal"
+    },
+    {
+      "name": "look_red",
+      "value": "Red"
+    },
+    {
+      "name": "look_gray",
+      "value": "Gray"
+    },
+    {
+      "name": "voice_rec_one",
+      "value": "1 recording"
+    },
+    {
+      "name": "voice_recs",
+      "value": "%1$s recordings"
+    },
+    {
+      "name": "voice_time",
+      "value": "Spoke for %1$s"
+    },
+    {
+      "name": "voice_recent",
+      "value": "Last %1$s"
+    },
+    {
+      "name": "voice_need_audio",
+      "value": "Record or import audio first"
+    },
+    {
+      "name": "results_heading",
+      "value": "Matches for “%1$s”"
+    },
+    {
+      "name": "more_hits",
+      "value": "More results"
+    },
+    {
+      "name": "new_recording",
+      "value": "New recording"
+    },
+    {
+      "name": "live_finish",
+      "value": "End recording"
+    },
+    {
+      "name": "transcribing",
+      "value": "Transcribing"
+    },
+    {
+      "name": "system_transcription",
+      "value": "System transcription"
+    },
+    {
+      "name": "live_extract",
+      "value": "Local extraction"
+    },
+    {
+      "name": "expand_map",
+      "value": "Expand mind map"
+    },
+    {
+      "name": "restore_layout",
+      "value": "Restore layout"
+    },
+    {
+      "name": "zoom_in",
+      "value": "Zoom in"
+    },
+    {
+      "name": "zoom_out",
+      "value": "Zoom out"
+    },
+    {
+      "name": "recognition_language",
+      "value": "Recognition language"
+    },
+    {
+      "name": "mandarin_only",
+      "value": "System and live transcription support Mandarin only. They cannot detect the language."
+    },
+    {
+      "name": "mandarin_unsupported",
+      "value": "System transcription does not support this language. Choose a transcription service. Live transcription supports Mandarin only."
+    },
+    {
+      "name": "no_mandarin_preview",
+      "value": "System and live transcription are off. They support Mandarin only."
+    },
+    {
+      "name": "text_relay",
+      "value": "Text will be forwarded to the cloud"
+    },
+    {
+      "name": "manual_asr",
+      "value": "This service does not list models. Enter the model name manually."
+    },
+    {
+      "name": "model_manual",
+      "value": "You can enter a model name manually."
+    },
+    {
+      "name": "preview_unavailable",
+      "value": "Live transcription supports Mandarin only"
+    },
+    {
+      "name": "language_unsupported",
+      "value": "Language not supported"
     }
   ]
 }

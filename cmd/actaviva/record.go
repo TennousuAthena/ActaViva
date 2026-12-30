@@ -116,9 +116,9 @@ var (
 // Auto-stopping, after Cicada's MeetingEndWatch.
 const (
 	appGrace         = 30 * time.Second // after the meeting app lets the microphone go
-	silenceAfter     = 10 * time.Minute // with nobody speaking, and no meeting going
-	silenceCountdown = 60 * time.Second
-	speechLevel      = 0.02 // RMS: someone speaking, not a room's hum
+	silenceAfter     = core.SilenceAfter
+	silenceCountdown = core.SilenceCountdown
+	speechLevel      = core.SpeechLevel
 )
 
 var live = struct {

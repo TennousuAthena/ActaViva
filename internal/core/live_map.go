@@ -376,6 +376,17 @@ func liveModel(s Settings) (string, LLMSettings) {
 }
 func LiveModel() string { name, _ := liveModel(LoadSettings()); return name }
 
+// LiveNotesModel identifies contention between ArkUI's separate Go processes.
+// The host waits only when both requests target the same local model.
+func LiveNotesModel(s Settings) string {
+	name, local := liveModel(s)
+	notes := s.route(UseNotes)
+	if name != "" && notes.Ready() && addressOf(notes.list[0]) == addressOf(local) {
+		return name
+	}
+	return ""
+}
+
 func RefineLiveMap(ctx context.Context, selected string, lines []LiveLine) ([]LiveBranch, error) {
 	name, m := liveModel(LoadSettings())
 	if selected == "" || selected != name {
@@ -524,4 +535,22 @@ func SavedLiveOutline(id string) []LiveBranch {
 		_ = json.Unmarshal(raw, &out)
 	}
 	return out
+}
+
+// MergeLiveWindow keeps earlier evidence (including local excerpts when a
+// batch was skipped) and replaces only the part covered by this response.
+func MergeLiveWindow(previous, current []LiveBranch, first int) []LiveBranch {
+	out := make([]LiveBranch, 0, len(previous)+len(current))
+	for _, branch := range previous {
+		kept := LiveBranch{Title: branch.Title}
+		for _, p := range branch.Points {
+			if p.Index < first {
+				kept.Points = append(kept.Points, p)
+			}
+		}
+		if len(kept.Points) > 0 {
+			out = append(out, kept)
+		}
+	}
+	return append(out, current...)
 }

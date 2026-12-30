@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"actaviva/internal/core"
@@ -20,6 +21,8 @@ func preferences(method string, r request) (any, error) {
 	value := strings.TrimSpace(r.Value)
 	var err error
 	affected := 0
+	var removed core.VocabEntry
+	var corrections []int64
 	switch method {
 	case "words":
 	case "owner":
@@ -36,14 +39,43 @@ func preferences(method string, r request) (any, error) {
 		return config(), err
 	case "autofix":
 		_, err = core.UpdateSettings(func(s *core.Settings) { s.VocabAutofix = &r.Enabled })
+	case "kindLook":
+		err = core.SetKindLook(r.ID, r.Was, value)
+	case "tagColor":
+		err = core.SetTagColor(r.ID, value)
+	case "forgetHeard":
+		err = core.ForgetHeard(value, r.Was)
 	case "addWord":
 		err = core.AddVocab(value, r.Values, r.Was, "user", 0)
+		// Forget only assignments shown in the confirmation. A new owner
+		// added in the meantime must not lose their entry.
+		if err == nil && value != "" {
+			for h, owners := range r.MoveHeard {
+				if !slices.Contains(r.Values, h) {
+					continue
+				}
+				for _, owner := range core.HeardOwners(h, value) {
+					if slices.Contains(owners, owner) {
+						if err = core.ForgetHeard(owner, h); err != nil {
+							return nil, err
+						}
+					}
+				}
+			}
+		}
 	case "dropWord":
-		_, err = core.DeleteVocab(value)
+		removed, err = core.DeleteVocab(value)
+	case "restoreWord":
+		err = core.RestoreVocab(r.Word)
+	case "undoWords":
+		affected, err = core.UndoCorrections(r.Corrections)
+	case "moveKind":
+		err = core.MoveKind(r.ID, r.Index)
 	case "applyWord":
 		var result core.ApplyResult
 		result, err = core.ApplyVocab(value)
 		affected = result.Lines
+		corrections = result.Corrections
 	case "addKind":
 		_, err = core.AddKind(value, r.ID, r.Was)
 	case "updateKind":
@@ -65,6 +97,6 @@ func preferences(method string, r request) (any, error) {
 		"kinds":    core.KindInfos(),
 		"tags":     append([]core.TagInfo{}, core.TagInfos()...),
 		"autofix":  core.LoadSettings().Autofix(),
-		"affected": affected,
+		"affected": affected, "removed": removed, "corrections": corrections,
 	}, nil
 }

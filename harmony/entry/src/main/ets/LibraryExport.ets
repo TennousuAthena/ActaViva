@@ -148,7 +148,7 @@ export struct LibraryExport {
       if (this.running) {
         Row({ space: 12 }) {
           Progress({ value: this.percent, total: 100, type: ProgressType.Linear }).color($r('app.color.accent')).layoutWeight(1)
-          caption(this.percent.toString() + '%')
+          caption(() => this.percent.toString() + '%')
           action($r('app.string.cancel'), () => this.cancel(), false, () => !this.stopping)
         }.width('100%')
       } else {

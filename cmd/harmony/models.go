@@ -16,6 +16,7 @@ import (
 )
 
 type service struct {
+	Effort       string             `json:"effort,omitempty"`
 	Consent      string             `json:"consent,omitempty"`
 	ID           string             `json:"id,omitempty"`
 	Provider     string             `json:"provider,omitempty"`
@@ -48,6 +49,25 @@ func textNotice(v core.LLMService) core.ModelNotice {
 	return n
 }
 
+// A new key for a preset is checked locally, before even a model-list request.
+// An explicitly custom endpoint may use keys issued by another service.
+func otherProviders(m service) []string {
+	if !core.ProviderOf(m.Provider).Main || m.Key == "" {
+		return nil
+	}
+	guesses := core.GuessKey(m.Key)
+	if slices.Contains(guesses, m.Provider) {
+		return nil
+	}
+	var names []string
+	for _, id := range guesses {
+		if p := core.ProviderOf(id); p.Main {
+			names = append(names, p.ChatTitle())
+		}
+	}
+	return names
+}
+
 func draftNotice(r request) core.ModelNotice {
 	if r.Value == "asr" {
 		a := r.ASR
@@ -57,13 +77,39 @@ func draftNotice(r request) core.ModelNotice {
 	return textNotice(core.LLMService{Provider: m.Provider, API: m.API, BaseURL: strings.TrimRight(strings.TrimSpace(m.URL), "/"), Model: strings.TrimSpace(m.Model)})
 }
 
+// Compare only the shape of a pasted key and the host typed into the editor.
+// This never contacts any service or exposes a saved key.
+func modelHints(r request) core.F {
+	v := r.LLM
+	if r.Value == "asr" {
+		v = r.ASR
+	}
+	host := core.GuessURL(v.URL)
+	recipient := v.Provider
+	if recipient == "custom" {
+		recipient = host
+	}
+	guesses := core.GuessKey(v.Key)
+	if recipient == "" || slices.Contains(guesses, recipient) {
+		guesses = nil
+	}
+	p := core.ProviderOf(v.Provider)
+	info := core.F{"guesses": append([]string{}, guesses...), "host": host, "keyPage": core.ProviderOf(recipient).KeyURL, "needKey": p.NeedKey}
+	if r.Value == "asr" {
+		a := core.ASRSettings{Provider: v.Provider, BaseURL: v.URL, Model: strings.TrimSpace(v.Model)}
+		info["languageSupport"] = core.ASRLanguageSupport(a, core.LoadSettings().Language)
+		info["manualASR"] = p.ManualASR != "" && p.AtDefault(v.URL)
+	}
+	return info
+}
+
 func config() core.F {
 	s := core.LoadSettings()
 	asr := viewService("", "", "")
 	audioPresets := []service{}
 	for _, p := range core.Providers() {
-		if p.ASR && p.Where == "cloud" && len(p.ASRModels) > 0 {
-			audioPresets = append(audioPresets, service{Provider: p.ID, Title: p.Name, URL: p.BaseURL, Model: p.ASRModels[0], Choices: p.ASRModels})
+		if p.ASR && p.Where == "cloud" {
+			audioPresets = append(audioPresets, service{Provider: p.ID, Title: p.Name, URL: p.BaseURL, Model: p.ManualASR, Reach: core.ReachOf(p, p.BaseURL, "")})
 		}
 	}
 	if p := core.ProviderOf(s.ASR.Provider); s.ASR.Provider == "custom" || (p.Where == "cloud" && p.ASR) {
@@ -71,8 +117,8 @@ func config() core.F {
 		if base == "" {
 			base = p.BaseURL
 		}
-		asr = viewService(base, s.ASR.Model, s.ASR.APIKey)
-		asr.Provider, asr.Title, asr.Choices = p.ID, core.ASRName(s.ASR), p.ASRModels
+		asr = viewService(base, core.ASRModel(s.ASR), s.ASR.APIKey)
+		asr.Provider, asr.Title = p.ID, core.ASRName(s.ASR)
 		n := s.ASR.Notice()
 		asr.Reach, asr.Consent = n.Reach, n.Accepted(s.ASR.Consent)
 	}
@@ -81,6 +127,7 @@ func config() core.F {
 	for _, v := range s.LLMs {
 		m := s.With(v)
 		item := viewService(m.BaseURL, m.Model, m.APIKey)
+		item.Effort = v.ReasoningEffort
 		item.ID, item.Provider, item.Name, item.Title, item.API = v.ID, v.Provider, v.Name, v.Title(), v.API
 		n := textNotice(v)
 		item.Reach, item.Consent = n.Reach, n.Accepted(v.Consent)
@@ -116,24 +163,28 @@ func config() core.F {
 	presets := []service{}
 	for _, id := range []string{"openai", "gemini", "anthropic", "deepseek"} {
 		p := core.ProviderOf(id)
-		presets = append(presets, service{Provider: id, Title: p.ChatTitle(), Maker: p.Maker, URL: p.BaseURL, Model: p.Models[0], Choices: p.Models})
+		presets = append(presets, service{Provider: id, Title: p.ChatTitle(), Maker: p.Maker, URL: p.BaseURL, Reach: core.ReachOf(p, p.BaseURL, "")})
 	}
 	return core.F{
-		"asrPresets":    audioPresets,
-		"asr":           asr,
-		"privacy":       s.ModelPrivacy(),
-		"disableSystem": s.ASR.DisableSystem,
-		"llm":           forUse(core.UseNotes),
-		"ask":           forUse(core.UseAsk),
-		"insight":       forUse(core.UseInsight),
-		"services":      list,
-		"presets":       presets,
-		"uses":          s.LLMUses,
-		"backup":        s.LLMBackup,
-		"liveModel":     core.LiveModel(),
-		"owner":         s.OwnerName,
-		"aliases":       s.OwnerAliases,
-		"autofix":       s.Autofix(),
+		"asrPresets":      audioPresets,
+		"language":        core.CanonicalLanguage(s.Language),
+		"languages":       core.RecognitionLanguages(),
+		"languageSupport": core.ASRLanguageSupport(s.ASR, s.Language),
+		"asr":             asr,
+		"privacy":         s.ModelPrivacy(),
+		"disableSystem":   s.ASR.DisableSystem,
+		"llm":             forUse(core.UseNotes),
+		"ask":             forUse(core.UseAsk),
+		"insight":         forUse(core.UseInsight),
+		"services":        list,
+		"presets":         presets,
+		"uses":            s.LLMUses,
+		"backup":          s.LLMBackup,
+		"liveNotesModel":  core.LiveNotesModel(s),
+		"liveModel":       core.LiveModel(),
+		"owner":           s.OwnerName,
+		"aliases":         s.OwnerAliases,
+		"autofix":         s.Autofix(),
 	}
 }
 
@@ -147,6 +198,11 @@ func modelAction(ctx context.Context, method string, r request) (any, error) {
 		// for discovery. Picking a result opens the ordinary custom editor.
 		found := core.DetectLocal(ctx, "ollama", "llamacpp", "lmstudio")
 		return nearbyModels(found), nil
+	case "recordingLanguage":
+		if !slices.ContainsFunc(core.RecognitionLanguages(), func(l core.RecognitionLanguage) bool { return l.ID == r.Value }) {
+			return nil, os.ErrInvalid
+		}
+		s.Language = r.Value
 	case "llmMove":
 		i := slices.IndexFunc(s.LLMs, func(v core.LLMService) bool { return v.ID == r.ID })
 		if i < 1 || (r.Index != 1 && r.Index != -1) || i+r.Index < 1 || i+r.Index >= len(s.LLMs) {
@@ -156,6 +212,12 @@ func modelAction(ctx context.Context, method string, r request) (any, error) {
 		s.LLMs[i], s.LLMs[j] = s.LLMs[j], s.LLMs[i]
 	case "llmSave", "llmTest", "llmList":
 		m := r.LLM
+		if len(otherProviders(m)) > 0 {
+			return nil, i18n.Error("API Key 无效")
+		}
+		if !slices.Contains([]string{"", "low", "high", "max"}, m.Effort) {
+			return nil, os.ErrInvalid
+		}
 		if m.Provider == "" {
 			m.Provider = "custom"
 		}
@@ -177,7 +239,7 @@ func modelAction(ctx context.Context, method string, r request) (any, error) {
 		if m.URL == "" {
 			return nil, i18n.Error("地址无效")
 		}
-		v := core.LLMService{ID: m.ID, Provider: m.Provider, Model: m.Model, BaseURL: m.URL, Name: strings.TrimSpace(m.Name), APIKey: m.Key, API: m.API}
+		v := core.LLMService{ReasoningEffort: m.Effort, ID: m.ID, Provider: m.Provider, Model: m.Model, BaseURL: m.URL, Name: strings.TrimSpace(m.Name), APIKey: m.Key, API: m.API}
 		if v.ID == "" {
 			v.ID = core.NewServiceID()
 		} else if !slices.ContainsFunc(s.LLMs, func(old core.LLMService) bool { return old.ID == v.ID }) {
@@ -192,7 +254,17 @@ func modelAction(ctx context.Context, method string, r request) (any, error) {
 		}
 		if method == "llmList" {
 			models, err := core.ListModels(ctx, v.Service(), v.BaseURL, v.APIKey)
-			return append([]core.ModelInfo{}, models.Chat...), err
+			if err != nil {
+				return nil, err
+			}
+			if len(models.Chat) == 0 {
+				return nil, i18n.Error("未找到对话模型")
+			}
+			choices := make([]core.F, 0, len(models.Chat))
+			for _, model := range models.Chat {
+				choices = append(choices, core.F{"id": model.ID, "label": model.Label, "reach": core.ReachOf(v.Service(), v.BaseURL, model.ID)})
+			}
+			return choices, nil
 		}
 		v.Consent = textNotice(v).Accepted(m.Consent)
 		if v.Consent == "" {
@@ -289,8 +361,7 @@ func nearbyModels(found []core.Found) []service {
 			}
 		}
 		if len(m.Choices) > 0 {
-			m.Model = m.Choices[0]
-			m.Reach = core.ReachOf(p, m.URL, m.Model)
+			m.Reach = core.ReachOf(p, m.URL, "")
 			out = append(out, m)
 		}
 	}
@@ -350,7 +421,11 @@ func saveConfig(r request) (any, error) {
 // The service was explicitly confirmed in the UI. Only a recognition
 // failure can delegate to ArkUI's offline engine, never a failed write.
 func transcribe(ctx context.Context, rec *core.Recording, canFallback bool) (any, error) {
-	a := core.LoadSettings().ASR
+	if rec.IsSilentSample() {
+		return nil, core.ErrSilentSample
+	}
+	s := core.LoadSettings()
+	a := s.ASR
 	p := core.ProviderOf(a.Provider)
 	if (a.Provider != "custom" && !(p.Where == "cloud" && p.ASR)) || a.BaseURL == "" {
 		return nil, i18n.Error("未设置转写服务")
@@ -359,7 +434,7 @@ func transcribe(ctx context.Context, rec *core.Recording, canFallback bool) (any
 	if fi, err := os.Stat(wav); rec.AudioFile != "audio.wav" || err != nil || !fi.Mode().IsRegular() {
 		return nil, i18n.Error("无法读取此音频")
 	}
-	result, err := core.RecognizeService(ctx, a, wav, "auto", false, nil)
+	result, err := core.RecognizeService(ctx, a, wav, s.Language, false, nil)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -369,7 +444,9 @@ func transcribe(ctx context.Context, rec *core.Recording, canFallback bool) (any
 	}
 	lines = validLines(lines, rec.Duration)
 	if err != nil || len(lines) == 0 {
-		if canFallback && !a.DisableSystem {
+		// Core Speech Kit is offline Mandarin only, including on a retry.
+		lang := core.CanonicalLanguage(s.Language)
+		if canFallback && !a.DisableSystem && (lang == core.AutoLanguage || lang == "Chinese") {
 			return core.F{"system": true}, nil
 		}
 		if err != nil {

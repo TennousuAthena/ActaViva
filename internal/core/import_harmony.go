@@ -5,6 +5,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"actaviva/internal/i18n"
 )
@@ -37,4 +38,46 @@ func ImportWave(path, title, folder string) (string, error) {
 	}
 	_ = os.Remove(path)
 	return id, nil
+}
+
+// ExistingImport compares the picker's single authorized file with matching
+// sandbox copies. Never keep the picker URI or read a JSON source_file.
+func ExistingImport(name string, transcript bool) (string, error) {
+	file, incoming := "audio.wav", "incoming.wav"
+	if transcript {
+		file, incoming = "transcript.json", "incoming.json"
+	} else {
+		name = strings.TrimSuffix(name, filepath.Ext(name)) + ".wav"
+	}
+	rows, err := DB.Q("SELECT id FROM recordings WHERE source_name=? ORDER BY recorded_at DESC", name)
+	if err != nil || len(rows) == 0 {
+		return "", err
+	}
+	path := filepath.Join(Home, incoming)
+	in, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	var hash string
+	for _, candidate := range rows {
+		id := candidate.S("id")
+		if !filepath.IsLocal(id) || id != filepath.Base(id) || id == "." {
+			continue
+		}
+		p := filepath.Join(RecDir(id), file)
+		st, err := os.Lstat(p)
+		if err != nil || !st.Mode().IsRegular() || st.Size() != in.Size() {
+			continue
+		}
+		if hash == "" {
+			hash, err = fileHash(path)
+			if err != nil {
+				return "", err
+			}
+		}
+		if stored, err := fileHash(p); err == nil && hash == stored {
+			return id, nil
+		}
+	}
+	return "", nil
 }

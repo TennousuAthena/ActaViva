@@ -6,7 +6,7 @@ import { signal, destination, action, caption, heading } from './Controls'
 export class Conversation {
   draft: string = ''
   turns: Turn[] = []
-  sources: Reference[] = []
+  sources: Reference[][] = []
   busy: boolean = false
   error: ResourceStr = ''
 }
@@ -30,9 +30,10 @@ export struct Questions {
       const answer = await this.store.call<Answer>(this.recording ? 'ask' : 'askLibrary', {
         id: this.recording, value: question, history: chat.turns.slice(-6)
       })
-      chat.sources = Object.keys(answer.refs || {}).map((k: string) => answer.refs[k]).filter((ref: Reference) => !!ref.rec_id || !!this.recording)
+      const refs = Object.keys(answer.refs || {} as Record<string, Reference>).map((k: string) => answer.refs[k]).filter((ref: Reference) => !!ref.rec_id || !!this.recording)
       const text = answer.answer.replace(/\[\[cite:[^\]]+\]\]/g, '').trim()
       chat.turns = chat.turns.concat([{ role: 'user', text: question }, { role: 'assistant', text: text }])
+      chat.sources = chat.sources.concat([[], refs])
       chat.draft = ''
     } catch (e) { chat.error = (e as Error).message || $r('app.string.failed') }
     finally { chat.busy = false }
@@ -56,24 +57,32 @@ export struct Questions {
             signal($r('app.string.no_model'), 'info')
             action($r('app.string.go_settings'), this.settings)
           }
-        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Start).padding({ top: this.recording ? 48 : 96 })
       } else {
+        if (this.chat.turns.length) {
+          Row() {
+            Blank()
+            action($r('app.string.new_chat'), () => {
+              this.chat.turns = []; this.chat.sources = []; this.chat.error = ''; this.chat.draft = ''
+            }, false, () => !this.chat.busy)
+          }.width('100%')
+        }
         Scroll(this.scroller) {
           Column({ space: 16 }) {
-            ForEach(this.chat.turns, (turn: Turn) => {
+            ForEach(this.chat.turns, (turn: Turn, i: number) => {
               Row() {
-                Text(turn.text).fontColor($r('app.color.ink')).fontSize(16).lineHeight(26).copyOption(CopyOptions.InApp)
+                Text(turn.text).fontColor($r('app.color.ink')).fontSize(16).lineHeight(28).copyOption(CopyOptions.LocalDevice)
                   .backgroundColor(turn.role === 'user' ? $r('app.color.fill') : Color.Transparent)
                   .borderRadius(12).padding(turn.role === 'user' ? 12 : 0)
               }.width('100%').justifyContent(turn.role === 'user' ? FlexAlign.End : FlexAlign.Start)
-            }, (turn: Turn, i: number) => i.toString())
-            ForEach(this.chat.sources, (ref: Reference) => {
-              Row({ space: 12 }) {
-                if (ref.t !== undefined) { Text(clock(ref.t)).fontSize(14).fontColor($r('app.color.accent')) }
-                Text([ref.title || '', ref.text || ''].filter(s => !!s).join(' · ')).fontSize(14).fontColor($r('app.color.dim'))
-                  .lineHeight(22).layoutWeight(1)
-              }.width('100%').onClick(() => this.open(ref.rec_id || this.recording, ref.t ?? -1))
-            })
+              ForEach(this.chat.sources[i] || [], (ref: Reference) => {
+                Row({ space: 12 }) {
+                  if (typeof ref.t === 'number') { Text(clock(ref.t)).fontFeature('"tnum" 1').fontSize(14).fontColor($r('app.color.accent')) }
+                  Text([ref.title || '', ref.text || ''].filter(s => !!s).join(' · ')).fontSize(14).fontColor($r('app.color.dim'))
+                    .lineHeight(20).layoutWeight(1)
+                }.width('100%').onClick(() => this.open(ref.rec_id || this.recording, ref.t ?? -1))
+              })
+            }, (turn: Turn, i: number) => i + ':' + turn.text)
           }.width('100%').alignItems(HorizontalAlign.Start)
             .onAreaChange(() => { this.scroller.scrollEdge(Edge.Bottom) })
         }.layoutWeight(1).width('100%').align(Alignment.TopStart)

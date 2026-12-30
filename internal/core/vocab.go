@@ -401,14 +401,45 @@ func ApplyVocab(word string) (ApplyResult, error) {
 	if v == nil {
 		return res, i18n.Error("词表中没有「%s」", word)
 	}
-	recs := map[string]bool{}
+	pairs := []fixPair{}
 	for _, p := range fixPairs(Vocab()) {
-		if p.word != v.Word {
-			continue
+		if p.word == v.Word {
+			pairs = append(pairs, p)
 		}
-		rows, _ := DB.Q("SELECT DISTINCT rec_id FROM lines WHERE instr(text, ?) > 0", p.heard)
+	}
+	res, err := applyPairs(pairs, false)
+	if res.Lines > 0 {
+		markUsed(v.Word, res.Lines)
+	}
+	return res, err
+}
+
+// CorrectLibrary applies just the selected spelling, never any other aliases
+// the destination word might have. Learn at most once so undo is reversible.
+func CorrectLibrary(heard, word string, learn bool) (ApplyResult, error) {
+	heard, word = strings.TrimSpace(heard), strings.TrimSpace(word)
+	if heard == "" || word == "" || heard == word {
+		return ApplyResult{}, i18n.Error("两个词不能为空或相同")
+	}
+	return applyPairs([]fixPair{{heard, word}}, learn)
+}
+
+func applyPairs(pairs []fixPair, learn bool) (ApplyResult, error) {
+	res := ApplyResult{Corrections: []int64{}}
+	recs := map[string]bool{}
+	for _, p := range pairs {
+		rows, err := DB.Q("SELECT DISTINCT rec_id FROM lines WHERE instr(text, ?) > 0", p.heard)
+		if err != nil {
+			return res, err
+		}
 		for _, r := range rows {
-			c, err := correct(r.S("rec_id"), p.heard, p.word, "vocab")
+			var c CorrectResult
+			if learn {
+				c, err = Correct(r.S("rec_id"), p.heard, p.word, true)
+				learn = false
+			} else {
+				c, err = correct(r.S("rec_id"), p.heard, p.word, "vocab")
+			}
 			if err != nil {
 				return res, err
 			}
@@ -420,9 +451,6 @@ func ApplyVocab(word string) (ApplyResult, error) {
 		}
 	}
 	res.Recordings = len(recs)
-	if res.Lines > 0 {
-		markUsed(v.Word, res.Lines)
-	}
 	return res, nil
 }
 

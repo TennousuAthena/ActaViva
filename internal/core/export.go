@@ -79,6 +79,31 @@ func todoOf(r Row) TodoRow {
 	return t
 }
 
+// TodoOwners splits a joint assignment into its named participants. An empty
+// result is an unassigned task, independent of the interface language.
+func TodoOwners(owner string) []string {
+	names := []string{}
+	if strings.EqualFold(strings.TrimSpace(owner), "n/a") {
+		return names
+	}
+	for _, field := range strings.FieldsFunc(owner, func(r rune) bool { return strings.ContainsRune("、,，/", r) }) {
+		name := strings.TrimSpace(field)
+		switch strings.ToLower(name) {
+		case "", "未指定", "對方", "对方", "待定", "无", "無", "不详", "不詳", "unassigned", "unspecified", "unknown", "tbd", "none": // i18n:off
+			continue
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// NoteHeadings gives the conclusion and question headings for a template.
+func NoteHeadings(kind string) (string, string) {
+	return tr(cmp.Or(conclusionsLabel[kind], "结论")), tr(cmp.Or(questionsLabel[kind], "待定问题"))
+}
+
 // TodosOf are a recording's to-dos in time order.
 func TodosOf(id string) []TodoRow {
 	rows, _ := DB.Q("SELECT * FROM todos WHERE rec_id=? AND status!='dismissed' ORDER BY t", id)
@@ -194,11 +219,7 @@ func Markdown(id string, transcript bool) string {
 	if t, ok := ParseTime(rec.RecordedAt); ok {
 		meta = append(meta, t.Format("2006-01-02 15:04"))
 	}
-	if minutes < 1 {
-		meta = append(meta, tr("不到 1 分钟"))
-	} else {
-		meta = append(meta, tr("%d 分钟", minutes))
-	}
+	meta = append(meta, Minutes(rec.Duration))
 	if name := KindName(kind); name != "" {
 		meta = append(meta, name)
 	}
@@ -233,10 +254,7 @@ func Markdown(id string, transcript bool) string {
 			}
 		}
 		if len(n.Conclusions) > 0 {
-			label := tr(conclusionsLabel[kind])
-			if label == "" {
-				label = tr("结论")
-			}
+			label, _ := NoteHeadings(kind)
 			out = append(out, "## "+label, "")
 			for _, c := range n.Conclusions {
 				out = append(out, "- "+c.Text+tclock(c.T))
@@ -265,10 +283,7 @@ func Markdown(id string, transcript bool) string {
 			out = append(out, "")
 		}
 		if len(n.Questions) > 0 {
-			label := tr(questionsLabel[kind])
-			if label == "" {
-				label = tr("待定问题")
-			}
+			_, label := NoteHeadings(kind)
 			out = append(out, "## "+label, "")
 			for _, x := range n.Questions {
 				out = append(out, "- "+x.Text)
@@ -624,4 +639,13 @@ func createExport(target string, raw []byte) error {
 		err = e
 	}
 	return err
+}
+
+// Minutes formats a recording duration in the library and Markdown exports.
+func Minutes(seconds float64) string {
+	n := int(math.Round(seconds / 60))
+	if n < 1 {
+		return tr("不到 1 分钟")
+	}
+	return tr("%d 分钟", n)
 }

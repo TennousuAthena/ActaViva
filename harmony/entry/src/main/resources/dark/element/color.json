@@ -63,6 +63,70 @@
     {
       "name": "development_soft",
       "value": "#422A17"
+    },
+    {
+      "name": "blue_fg",
+      "value": "#A4C9FD"
+    },
+    {
+      "name": "blue_bg",
+      "value": "#223550"
+    },
+    {
+      "name": "green_fg",
+      "value": "#95DBB6"
+    },
+    {
+      "name": "green_bg",
+      "value": "#203C30"
+    },
+    {
+      "name": "yellow_fg",
+      "value": "#EBD58C"
+    },
+    {
+      "name": "yellow_bg",
+      "value": "#403821"
+    },
+    {
+      "name": "orange_fg",
+      "value": "#F0BA91"
+    },
+    {
+      "name": "orange_bg",
+      "value": "#453123"
+    },
+    {
+      "name": "purple_fg",
+      "value": "#CEAFF9"
+    },
+    {
+      "name": "purple_bg",
+      "value": "#362B49"
+    },
+    {
+      "name": "pink_fg",
+      "value": "#F4ADCC"
+    },
+    {
+      "name": "pink_bg",
+      "value": "#422C38"
+    },
+    {
+      "name": "teal_fg",
+      "value": "#90D7DD"
+    },
+    {
+      "name": "teal_bg",
+      "value": "#1F3B3C"
+    },
+    {
+      "name": "red_fg",
+      "value": "#F6ADA6"
+    },
+    {
+      "name": "red_bg",
+      "value": "#452A28"
     }
   ]
 }

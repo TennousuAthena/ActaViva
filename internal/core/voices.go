@@ -584,6 +584,9 @@ func AddVoiceFromSpeaker(name, recID string, speaker int) (VoiceResult, error) {
 	if rec == nil {
 		return VoiceResult{}, i18n.Error("录音不存在")
 	}
+	if rec.IsSilentSample() {
+		return VoiceResult{}, ErrSilentSample
+	}
 	audio := recordingAudio(rec)
 	if audio == "" {
 		return VoiceResult{}, i18n.Error("此录音没有音频，无法录入声纹")
@@ -624,6 +627,15 @@ func AddVoiceFromFile(name, path string) (VoiceResult, error) {
 	}
 	if !isFile(path) {
 		return VoiceResult{}, i18n.Error("找不到此文件")
+	}
+	// The file picker can also receive a renamed copy of the silent example.
+	if w, err := openWAV(path); err == nil {
+		frames := min(w.frames, int64(maxClipSeconds*16000))
+		peak := loudest(io.NewSectionReader(w.f, w.offset, frames*2))
+		w.f.Close()
+		if peak == 0 {
+			return VoiceResult{}, ErrSilent
+		}
 	}
 	voiceMu.Lock()
 	defer voiceMu.Unlock()

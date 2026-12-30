@@ -186,7 +186,7 @@
     },
     {
       "name": "rename",
-      "value": "重新命名"
+      "value": "重新命名…"
     },
     {
       "name": "delete_item",
@@ -281,14 +281,6 @@
       "value": "處理中"
     },
     {
-      "name": "reasons",
-      "value": "結論"
-    },
-    {
-      "name": "questions",
-      "value": "待確認事項"
-    },
-    {
       "name": "licenses",
       "value": "第三方授權條款"
     },
@@ -354,7 +346,7 @@
     },
     {
       "name": "no_records_hint",
-      "value": "按一下「錄音」或匯入檔案"
+      "value": "點按「錄音」，或將檔案拖入視窗"
     },
     {
       "name": "ask_empty",
@@ -382,7 +374,7 @@
     },
     {
       "name": "empty_map",
-      "value": "發言結束後產生分支"
+      "value": "等待第一個議題"
     },
     {
       "name": "speaker",
@@ -434,7 +426,7 @@
     },
     {
       "name": "voice_sample",
-      "value": "新增聲紋"
+      "value": "登錄聲紋"
     },
     {
       "name": "voice_hint",
@@ -446,11 +438,11 @@
     },
     {
       "name": "participants",
-      "value": "錄音中的人物"
+      "value": "未登錄聲紋"
     },
     {
       "name": "voice_empty",
-      "value": "尚未新增聲紋"
+      "value": "尚無說話者"
     },
     {
       "name": "choose_record",
@@ -517,10 +509,6 @@
       "value": "更正現有逐字稿"
     },
     {
-      "name": "applied",
-      "value": "已更正段數"
-    },
-    {
       "name": "add",
       "value": "新增"
     },
@@ -542,7 +530,7 @@
     },
     {
       "name": "kind_drop",
-      "value": "現有錄音會改用原本的基礎類型。"
+      "value": "將 %1$s 筆錄音改為"
     },
     {
       "name": "tag_hint",
@@ -550,7 +538,7 @@
     },
     {
       "name": "agent_permission",
-      "value": "存取權限"
+      "value": "權限"
     },
     {
       "name": "agent_manage",
@@ -562,7 +550,7 @@
     },
     {
       "name": "agent_off",
-      "value": "關閉"
+      "value": "停用"
     },
     {
       "name": "agent_notice",
@@ -570,7 +558,7 @@
     },
     {
       "name": "agent_config",
-      "value": "網路設定"
+      "value": "連線"
     },
     {
       "name": "agent_copy",
@@ -647,10 +635,6 @@
     {
       "name": "model_unset",
       "value": "未設定"
-    },
-    {
-      "name": "folder_remove",
-      "value": "僅移除資料夾，保留錄音。"
     },
     {
       "name": "sprout",
@@ -987,6 +971,630 @@
     {
       "name": "library_skip_invalid",
       "value": "格式無效"
+    },
+    {
+      "name": "voice_saved",
+      "value": "已登錄聲紋"
+    },
+    {
+      "name": "other_owners",
+      "value": "所有人"
+    },
+    {
+      "name": "assignee",
+      "value": "負責人"
+    },
+    {
+      "name": "unassigned",
+      "value": "未指定"
+    },
+    {
+      "name": "all_done",
+      "value": "全部已完成"
+    },
+    {
+      "name": "no_done",
+      "value": "尚無已完成事項"
+    },
+    {
+      "name": "dismiss",
+      "value": "從待辦中移除"
+    },
+    {
+      "name": "dismissed",
+      "value": "已從待辦中移除"
+    },
+    {
+      "name": "new_chat",
+      "value": "新對話"
+    },
+    {
+      "name": "copy_notes",
+      "value": "複製紀要"
+    },
+    {
+      "name": "markdown",
+      "value": "儲存為 Markdown…"
+    },
+    {
+      "name": "again_notes",
+      "value": "重新產生紀要？"
+    },
+    {
+      "name": "replace_notes",
+      "value": "將替換現有紀要，已完成的待辦不受影響"
+    },
+    {
+      "name": "regenerate",
+      "value": "重新產生"
+    },
+    {
+      "name": "previous_insight",
+      "value": "查看現有洞察"
+    },
+    {
+      "name": "polished",
+      "value": "整理稿"
+    },
+    {
+      "name": "topics",
+      "value": "議題"
+    },
+    {
+      "name": "analysis",
+      "value": "拆解"
+    },
+    {
+      "name": "terms",
+      "value": "術語和人名"
+    },
+    {
+      "name": "misheard",
+      "value": "誤辨為 %1$s"
+    },
+    {
+      "name": "correct",
+      "value": "更正逐字稿"
+    },
+    {
+      "name": "more",
+      "value": "更多"
+    },
+    {
+      "name": "edit_line",
+      "value": "修改本段"
+    },
+    {
+      "name": "undo_edit",
+      "value": "還原上次修改"
+    },
+    {
+      "name": "discard",
+      "value": "放棄修改？"
+    },
+    {
+      "name": "discard_action",
+      "value": "放棄"
+    },
+    {
+      "name": "forward",
+      "value": "前進 15 秒"
+    },
+    {
+      "name": "rewind",
+      "value": "後退 15 秒"
+    },
+    {
+      "name": "find_text",
+      "value": "在逐字稿中尋找"
+    },
+    {
+      "name": "close",
+      "value": "關閉"
+    },
+    {
+      "name": "match_count",
+      "value": "%1$s / %2$s"
+    },
+    {
+      "name": "no_result",
+      "value": "找不到「%1$s」"
+    },
+    {
+      "name": "find_ai",
+      "value": "AI 尋找"
+    },
+    {
+      "name": "summary",
+      "value": "即時摘要"
+    },
+    {
+      "name": "points",
+      "value": "重點"
+    },
+    {
+      "name": "speaker_timeline",
+      "value": "發言時間軸"
+    },
+    {
+      "name": "root_folder",
+      "value": "最外層"
+    },
+    {
+      "name": "subfolder",
+      "value": "新增子資料夾…"
+    },
+    {
+      "name": "add_records",
+      "value": "新增錄音"
+    },
+    {
+      "name": "open_record",
+      "value": "開啟"
+    },
+    {
+      "name": "search_terms",
+      "value": "搜尋詞彙表"
+    },
+    {
+      "name": "paste_words",
+      "value": "貼上匯入"
+    },
+    {
+      "name": "word_summary",
+      "value": "新增 %1$s · 補充 %2$s · 略過 %3$s"
+    },
+    {
+      "name": "word_count",
+      "value": "已更正 %1$s 處"
+    },
+    {
+      "name": "failed_test",
+      "value": "測試失敗，仍要儲存嗎？"
+    },
+    {
+      "name": "wrong_key",
+      "value": "此金鑰可能屬於 %1$s"
+    },
+    {
+      "name": "json_limit",
+      "value": "逐字稿檔案不能超過 32 MB"
+    },
+    {
+      "name": "import_result",
+      "value": "已匯入 %1$s · 已存在 %2$s · 失敗 %3$s"
+    },
+    {
+      "name": "folder_removed",
+      "value": "已刪除資料夾"
+    },
+    {
+      "name": "speaker_label",
+      "value": "說話者 %1$s"
+    },
+    {
+      "name": "copy",
+      "value": "複製"
+    },
+    {
+      "name": "again_insight",
+      "value": "再產生一份？"
+    },
+    {
+      "name": "previous",
+      "value": "上一個"
+    },
+    {
+      "name": "next",
+      "value": "下一個"
+    },
+    {
+      "name": "decision",
+      "value": "決定"
+    },
+    {
+      "name": "question_group",
+      "value": "問題"
+    },
+    {
+      "name": "preview_words",
+      "value": "預覽"
+    },
+    {
+      "name": "changed",
+      "value": "逐字稿已修改"
+    },
+    {
+      "name": "effort",
+      "value": "思考深度"
+    },
+    {
+      "name": "low",
+      "value": "低"
+    },
+    {
+      "name": "high",
+      "value": "高"
+    },
+    {
+      "name": "maximum",
+      "value": "最高"
+    },
+    {
+      "name": "auto_kind",
+      "value": "由 AI 判斷"
+    },
+    {
+      "name": "already_imported",
+      "value": "已在錄音庫中"
+    },
+    {
+      "name": "all_known",
+      "value": "皆已在錄音庫中 · %1$s 筆"
+    },
+    {
+      "name": "import_some",
+      "value": "已匯入 %1$s 個檔案 · %2$s 個已存在"
+    },
+    {
+      "name": "imported",
+      "value": "已匯入 %1$s 個檔案"
+    },
+    {
+      "name": "merge_to",
+      "value": "合併到"
+    },
+    {
+      "name": "merge",
+      "value": "合併"
+    },
+    {
+      "name": "merge_title",
+      "value": "將「%1$s」合併到「%2$s」？"
+    },
+    {
+      "name": "merge_warning",
+      "value": "錄音、紀要和待辦將統一改為「%1$s」，合併後無法分開"
+    },
+    {
+      "name": "sample_import",
+      "value": "匯入範例"
+    },
+    {
+      "name": "guide_start",
+      "value": "新手引導"
+    },
+    {
+      "name": "sample_question",
+      "value": "匯入範例錄音？"
+    },
+    {
+      "name": "sample_decline",
+      "value": "暫不匯入"
+    },
+    {
+      "name": "silent_sample",
+      "value": "範例錄音無聲"
+    },
+    {
+      "name": "sample_error",
+      "value": "範例錄音匯入失敗"
+    },
+    {
+      "name": "guide_record",
+      "value": "從這裡開始錄音"
+    },
+    {
+      "name": "guide_sample",
+      "value": "從範例錄音開始"
+    },
+    {
+      "name": "guide_play",
+      "value": "點按時間跳轉"
+    },
+    {
+      "name": "guide_name",
+      "value": "點按頭像，為說話者命名"
+    },
+    {
+      "name": "guide_task",
+      "value": "在「待辦」查看任務"
+    },
+    {
+      "name": "guide_skip",
+      "value": "跳過"
+    },
+    {
+      "name": "guide_next",
+      "value": "下一步"
+    },
+    {
+      "name": "guide_end",
+      "value": "完成"
+    },
+    {
+      "name": "guide_ai",
+      "value": "設定大型語言模型"
+    },
+    {
+      "name": "silence_stop",
+      "value": "10 分鐘無人發言，%1$s 秒後停止錄音"
+    },
+    {
+      "name": "keep_recording",
+      "value": "繼續錄音"
+    },
+    {
+      "name": "fix_selection",
+      "value": "更正文字…"
+    },
+    {
+      "name": "fix_title",
+      "value": "將「%1$s」更正為"
+    },
+    {
+      "name": "fix_recording",
+      "value": "這筆錄音"
+    },
+    {
+      "name": "fix_all",
+      "value": "全部更正"
+    },
+    {
+      "name": "fix_ask",
+      "value": "更正所有錄音中的「%1$s」？"
+    },
+    {
+      "name": "fix_count",
+      "value": "已更正 %1$s 處 · %2$s 筆錄音"
+    },
+    {
+      "name": "learn_word",
+      "value": "加入詞彙表"
+    },
+    {
+      "name": "heard_owner",
+      "value": "「%1$s」已歸入 %2$s"
+    },
+    {
+      "name": "heard_move",
+      "value": "移至 %1$s"
+    },
+    {
+      "name": "heard_both",
+      "value": "同時保留"
+    },
+    {
+      "name": "pick_look",
+      "value": "圖示和顏色"
+    },
+    {
+      "name": "no_audio",
+      "value": "無音訊"
+    },
+    {
+      "name": "as_me",
+      "value": "設為我"
+    },
+    {
+      "name": "merge_speaker",
+      "value": "合併到"
+    },
+    {
+      "name": "look_users",
+      "value": "會議"
+    },
+    {
+      "name": "look_teacher",
+      "value": "課堂"
+    },
+    {
+      "name": "look_note",
+      "value": "速記"
+    },
+    {
+      "name": "look_call",
+      "value": "通話"
+    },
+    {
+      "name": "look_mic",
+      "value": "訪談"
+    },
+    {
+      "name": "look_film",
+      "value": "影片"
+    },
+    {
+      "name": "look_podcast",
+      "value": "播客"
+    },
+    {
+      "name": "look_headphones",
+      "value": "收聽"
+    },
+    {
+      "name": "look_chat",
+      "value": "聊天"
+    },
+    {
+      "name": "look_book",
+      "value": "閱讀"
+    },
+    {
+      "name": "look_pen",
+      "value": "寫作"
+    },
+    {
+      "name": "look_briefcase",
+      "value": "工作"
+    },
+    {
+      "name": "look_bulb",
+      "value": "想法"
+    },
+    {
+      "name": "look_code",
+      "value": "技術"
+    },
+    {
+      "name": "look_chart",
+      "value": "資料"
+    },
+    {
+      "name": "look_flag",
+      "value": "目標"
+    },
+    {
+      "name": "look_star",
+      "value": "重要"
+    },
+    {
+      "name": "look_heart",
+      "value": "生活"
+    },
+    {
+      "name": "look_globe",
+      "value": "外出"
+    },
+    {
+      "name": "look_folder",
+      "value": "其他"
+    },
+    {
+      "name": "look_blue",
+      "value": "藍"
+    },
+    {
+      "name": "look_green",
+      "value": "綠"
+    },
+    {
+      "name": "look_yellow",
+      "value": "黃"
+    },
+    {
+      "name": "look_orange",
+      "value": "橙"
+    },
+    {
+      "name": "look_purple",
+      "value": "紫"
+    },
+    {
+      "name": "look_pink",
+      "value": "粉"
+    },
+    {
+      "name": "look_teal",
+      "value": "青"
+    },
+    {
+      "name": "look_red",
+      "value": "紅"
+    },
+    {
+      "name": "look_gray",
+      "value": "灰"
+    },
+    {
+      "name": "voice_rec_one",
+      "value": "1 條錄音"
+    },
+    {
+      "name": "voice_recs",
+      "value": "%1$s 條錄音"
+    },
+    {
+      "name": "voice_time",
+      "value": "發言 %1$s"
+    },
+    {
+      "name": "voice_recent",
+      "value": "最近 %1$s"
+    },
+    {
+      "name": "voice_need_audio",
+      "value": "請先錄音或匯入音訊"
+    },
+    {
+      "name": "results_heading",
+      "value": "含「%1$s」"
+    },
+    {
+      "name": "more_hits",
+      "value": "更多結果"
+    },
+    {
+      "name": "new_recording",
+      "value": "新錄音"
+    },
+    {
+      "name": "live_finish",
+      "value": "結束錄音"
+    },
+    {
+      "name": "transcribing",
+      "value": "轉寫中"
+    },
+    {
+      "name": "system_transcription",
+      "value": "系統轉寫"
+    },
+    {
+      "name": "live_extract",
+      "value": "本機擷取"
+    },
+    {
+      "name": "expand_map",
+      "value": "展開心智圖"
+    },
+    {
+      "name": "restore_layout",
+      "value": "還原版面配置"
+    },
+    {
+      "name": "zoom_in",
+      "value": "放大"
+    },
+    {
+      "name": "zoom_out",
+      "value": "縮小"
+    },
+    {
+      "name": "recognition_language",
+      "value": "辨識語言"
+    },
+    {
+      "name": "mandarin_only",
+      "value": "系統轉寫和即時轉寫僅支援國語，無法自動偵測語言。"
+    },
+    {
+      "name": "mandarin_unsupported",
+      "value": "系統轉寫不支援此語言。請選擇轉寫服務，即時轉寫僅支援國語。"
+    },
+    {
+      "name": "no_mandarin_preview",
+      "value": "系統轉寫和即時轉寫僅支援國語，已停用。"
+    },
+    {
+      "name": "text_relay",
+      "value": "文字會轉送至雲端"
+    },
+    {
+      "name": "manual_asr",
+      "value": "此服務未提供模型清單，可手動輸入模型名稱。"
+    },
+    {
+      "name": "model_manual",
+      "value": "可手動輸入模型名稱。"
+    },
+    {
+      "name": "preview_unavailable",
+      "value": "即時轉寫僅支援國語"
+    },
+    {
+      "name": "language_unsupported",
+      "value": "不支援此語言"
     }
   ]
 }

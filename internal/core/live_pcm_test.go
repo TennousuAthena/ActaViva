@@ -31,6 +31,9 @@ func TestFinishPCM(t *testing.T) {
 	mic[16122] = 125
 	write("mic", mic)
 	write("system", []int16{3000, -3000, 1800})
+	if err := NameLive(dir, "Library / planning"); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := FinishLive(ctx, dir, nil); !errors.Is(err, context.Canceled) {
@@ -49,7 +52,7 @@ func TestFinishPCM(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := GetRec(id)
-	if len(PendingLive("")) != 0 || rec == nil || rec.ID != m.Recording || rec.Duration != float64(len(mic))/16000 {
+	if len(PendingLive("")) != 0 || rec == nil || rec.ID != m.Recording || rec.Title != "Library / planning" || !rec.TitleLocked || rec.Duration != float64(len(mic))/16000 {
 		t.Fatal("unexpected recovery")
 	}
 	w, err := openWAV(rec.SourcePath)

@@ -38,6 +38,10 @@ func main() {
 }
 
 type request struct {
+	MoveHeard     map[string][]string
+	Gone          core.FolderGone
+	Word          core.VocabEntry
+	Corrections   []int64
 	UTCOffset     int
 	Home          string
 	Locale        string

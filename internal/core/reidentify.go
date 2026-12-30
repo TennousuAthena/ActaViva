@@ -60,7 +60,7 @@ func setJob(fn func(j *VoiceJob)) {
 func Reidentifiable() []string {
 	ids := []string{}
 	for _, rec := range AllRecs("WHERE status='ready' ORDER BY recorded_at DESC") {
-		if isFile(filepath.Join(RecDir(rec.ID), "audio.m4a")) {
+		if !rec.IsSilentSample() && isFile(filepath.Join(RecDir(rec.ID), "audio.m4a")) {
 			ids = append(ids, rec.ID)
 		}
 	}
@@ -70,6 +70,11 @@ func Reidentifiable() []string {
 // StartReidentify matches the voices of recordings (all of them for none)
 // against the voiceprints, in the background.
 func StartReidentify(ids []string) error {
+	for _, id := range ids {
+		if GetRec(id).IsSilentSample() {
+			return ErrSilentSample
+		}
+	}
 	if len(VoiceIDs()) == 0 {
 		return i18n.Error("声纹库为空")
 	}
@@ -214,6 +219,9 @@ func SetLineSpeakers(id string, by map[int]int) error {
 // Reidentify matches one recording's voices against the voiceprints and
 // returns how many voices it named.
 func Reidentify(ctx context.Context, rec *Recording) (int, error) {
+	if rec.IsSilentSample() {
+		return 0, ErrSilentSample
+	}
 	audio := filepath.Join(RecDir(rec.ID), "audio.m4a")
 	if !isFile(audio) || len(VoiceIDs()) == 0 {
 		return 0, nil

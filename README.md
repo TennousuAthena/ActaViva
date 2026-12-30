@@ -11,7 +11,7 @@ ActaViva keeps your recordings, transcripts and notes on your device. Search acr
 
 ## Try it
 
-1. Open the sample meeting on your Mac or import audio, video or a [transcript](docs/cli.md#import-and-process). Click a timestamp to listen. Double-click a paragraph to edit it and press Return to split speakers.
+1. Choose the silent sample meeting in the desktop guide or import audio, video or a [transcript](docs/cli.md#import-and-process). Click a timestamp to jump to that point. Double-click a paragraph to edit it and press Return to split speakers.
 2. On Mac or HarmonyOS, enable **Live transcript** beside **Record**. Follow the speakers and the mind map side by side. Select a point to find the original words.
 3. In **Settings → Models**, choose where to process your recordings. Live speech recognition runs locally. A cloud transcription service receives saved audio. An approved notes model can receive transcript text during a meeting on Mac. [See what each service receives](docs/models.md).
 

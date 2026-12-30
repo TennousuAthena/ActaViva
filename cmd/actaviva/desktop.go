@@ -159,6 +159,10 @@ func serveMedia() {
 				http.ServeFile(w, r, filepath.Join(core.VoiceprintDir, vid+".wav"))
 				return
 			}
+		case parts[1] == "audio.wav":
+			w.Header().Set("Content-Type", "audio/wav")
+			http.ServeFile(w, r, filepath.Join(core.RecDir(parts[0]), "audio.wav"))
+			return
 		case parts[1] == "audio.m4a":
 			w.Header().Set("Content-Type", "audio/mp4")
 			http.ServeFile(w, r, filepath.Join(core.RecDir(parts[0]), "audio.m4a"))

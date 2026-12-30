@@ -75,6 +75,7 @@ export interface Brief {
   people: string[];
   notes_status: string;
   todos_open: number;
+  silent_sample: boolean;
   has_audio: boolean;
   tags: string[];
   folder: string;
@@ -129,6 +130,7 @@ export interface Detail {
   language: string;
   notes: Notes | null;
   notes_status: string;
+  silent_sample: boolean;
   notes_model: string;
   notes_at: string;
   tags: string[];
@@ -1124,6 +1126,8 @@ export const Library = {
    * is the library's folder to put them in, "" for none.
    */
   import: bind<[string[], string], Imported>("Library.Import", (paths: string[], folder: string) => [paths, folder]),
+  /** ImportSample is called only after the user chooses Import in the guide. */
+  importSample: bind<[], GuideInfo>("Library.ImportSample", () => []),
   importTrack: bind<[string, number], string>("Library.ImportTrack", (id: string, track: number) => [id, track]),
   /** ImportVocab adds pasted lines, or with apply false says what it would do. */
   importVocab: bind<[string, boolean], VocabImport>("Library.ImportVocab", (text: string, apply: boolean) => [text, apply]),
@@ -1424,7 +1428,7 @@ export const events = {
   liveChanged: event<LiveState>("live:changed"),
   /** LibraryChanged is sent when the library's folders change. */
   libraryChanged: event<boolean>("library:changed"),
-  /** GuideChanged is sent when the guide is asked for, and when its sample is there. */
+  /** GuideChanged is sent when Help requests a fresh walkthrough. */
   guideChanged: event<GuideInfo>("guide:changed"),
   /**
    * SpeechDownload is sent as a model of the speech engine downloads, from the
