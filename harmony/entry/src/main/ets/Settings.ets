@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI'
 import { common } from '@kit.AbilityKit'
 import { Models, Store } from './Store'
 import { readTheme, theme, preferred, setLanguage } from './Theme'
@@ -79,7 +80,7 @@ export struct Settings {
           Circle().width(8).height(8).fill($r('app.color.error')).accessibilityText($r('app.string.update_available'))
         }
       }
-    }.height(36).padding({ left: 10, right: 10 }).borderRadius(8)
+    }.id('settings-' + id).height(36).padding({ left: 10, right: 10 }).borderRadius(8)
       .backgroundColor(this.sectionId === id ? $r('app.color.fill') : Color.Transparent)
       .onClick(() => {
         if (this.sectionId !== 'about') { this.scroller.scrollEdge(Edge.Top) }
@@ -141,16 +142,14 @@ export struct Settings {
   build() {
     Column({ space: 24 }) {
       heading($r('app.string.settings'))
-      Scroll() {
-        Row({ space: 2 }) {
-          this.section($r('app.media.ic_settings2'), $r('app.string.general'), 'general')
-          this.section($r('app.media.ic_cpu'), $r('app.string.models'), 'models')
-          this.section($r('app.media.ic_bookopen'), $r('app.string.words'), 'words')
-          this.section($r('app.media.ic_category'), $r('app.string.kinds'), 'kinds')
-          this.section($r('app.media.ic_plug'), 'Agent', 'agent')
-          this.section($r('app.media.ic_infocircle'), $r('app.string.about'), 'about')
-        }
-      }.scrollable(ScrollDirection.Horizontal).width('100%').align(Alignment.Start).height(40).enabled(!this.exporting)
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(2), cross: LengthMetrics.vp(4) } }) {
+        this.section($r('app.media.ic_settings2'), $r('app.string.general'), 'general')
+        this.section($r('app.media.ic_cpu'), $r('app.string.models'), 'models')
+        this.section($r('app.media.ic_bookopen'), $r('app.string.words'), 'words')
+        this.section($r('app.media.ic_category'), $r('app.string.kinds'), 'kinds')
+        this.section($r('app.media.ic_plug'), 'Agent', 'agent')
+        this.section($r('app.media.ic_infocircle'), $r('app.string.about'), 'about')
+      }.id('settings-sections').width('100%').enabled(!this.exporting)
       if (this.sectionId === 'about') {
         About({ store: this.store, updates: this.updates }).layoutWeight(1).width('100%')
       } else {
