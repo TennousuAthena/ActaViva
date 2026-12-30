@@ -16,6 +16,7 @@ import (
 // LivePreview is only the latest part of a recording. The saved audio always
 // goes through the full pipeline, including speaker identification and timing.
 type LivePreview struct {
+	PackNotice   string `json:"pack_notice"`
 	BuiltinModel string `json:"builtin_model"`
 	Session      int    `json:"session"`
 	Revision     int    `json:"revision"`
@@ -67,7 +68,7 @@ type systemListener interface {
 
 func canPreview(a core.ASRSettings) bool {
 	_, system := core.SystemASR.(systemListener)
-	return (core.LocalPreview(a) && (a.Provider != "builtin" || engine != nil)) || (system && !a.DisableSystem)
+	return (core.LocalPreview(a) && (a.Provider != "builtin" || a.Model == core.TinyModel || engine != nil)) || (system && !a.DisableSystem)
 }
 
 func startPreview(s core.Settings) *previewSession {
@@ -177,8 +178,16 @@ func (p *previewSession) run(ctx context.Context) {
 		}, func(delta string) {
 			p.update(func(v *LivePreview) { v.add(delta, true); p.book.delta(delta) })
 		})
-	} else if p.asr.Provider == "builtin" && core.LocalPreview(p.asr) && engine != nil {
-		err = p.builtin(ctx, ready)
+	} else if p.asr.Provider == "builtin" && core.LocalPreview(p.asr) {
+		if p.asr.Model == core.TinyModel {
+			err = p.tiny(ctx, ready)
+			if core.TinyMissingPack(err) {
+				p.update(func(v *LivePreview) { v.State = "missing"; v.PackNotice = err.Error() })
+				return
+			}
+		} else if engine != nil {
+			err = p.builtin(ctx, ready)
+		}
 	}
 	// A remote service is never opened for preview. If the selected local
 	// stream breaks, continue with new frames and retain its final words.
@@ -227,6 +236,21 @@ func (p *previewSession) run(ctx context.Context) {
 			}
 		})
 	}
+}
+
+func (p *previewSession) tiny(ctx context.Context, ready func()) error {
+	stream, err := core.OpenTinyPreview(p.language)
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
+	p.update(func(v *LivePreview) { v.BuiltinModel = core.TinyModel })
+	ready()
+	return p.feed(ctx, func(pcm []byte) error {
+		return stream.Feed(ctx, pcm, func(text string, first, end int) { p.caption(text, true, first, end) }, func(message string) {
+			p.update(func(v *LivePreview) { v.PackNotice = message })
+		})
+	})
 }
 
 func (p *previewSession) builtin(ctx context.Context, ready func()) error {

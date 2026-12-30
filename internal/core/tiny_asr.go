@@ -13,7 +13,7 @@ import (
 	"actaviva/internal/i18n"
 )
 
-// TinyRuntime is saved-file recognition only. A desktop can provide this
+// TinyRuntime decodes complete clips during preview and after saving. A desktop can provide this
 // independently of the Apple speaker, embedding and streaming engine.
 type TinyRuntime interface {
 	VAD([]float32) ([]float32, error)

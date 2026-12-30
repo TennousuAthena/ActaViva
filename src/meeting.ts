@@ -60,10 +60,10 @@ const Transcript = memo(function Transcript({ lines, selected, term }: { lines: 
   })}`;
 });
 
-function StreamStatus({ state, system, model, paused }: { state: string; system: boolean; model: string; paused: boolean }) {
+function StreamStatus({ state, system, model, paused, notice }: { notice: string; state: string; system: boolean; model: string; paused: boolean }) {
   const setup = state === "missing" || state === "system_unavailable";
   const message = state === "failed" ? tr("实时转写中断，录音不受影响") : state === "system_unavailable" ? tr("系统转写不可用")
-    : state === "missing" ? tr("尚未下载转写模型") : state === "changed" ? tr("已切换服务，实时转写已停止")
+    : state === "missing" ? notice || tr("尚未下载转写模型") : state === "changed" ? tr("已切换服务，实时转写已停止")
     : state === "connecting" ? tr("连接中") : system ? tr("系统转写") : tr("本机转写");
   const issue = setup || state === "failed" || state === "changed";
   const tone = state === "connecting" || state === "changed" ? "info" : issue ? "error" : "good";
@@ -207,7 +207,7 @@ function RecordingTitle({ doc }: { doc: LiveDocument }) {
 
 // Receive only caption changes here. Input levels and the clock redraw just
 // the bottom controls, even in a meeting with thousands of sentences.
-const Reading = memo(function Reading({ session, revision, pending, draft, state, system, builtin_model, paused }: LivePreview & { paused: boolean }) {
+const Reading = memo(function Reading({ session, revision, pending, draft, state, system, builtin_model, pack_notice, paused }: LivePreview & { paused: boolean }) {
   const [doc, setDoc] = useState<LiveDocument | null>(null);
   const [map, showMap] = useState(false);
   const [summary, summarize] = useState(false);
@@ -261,7 +261,7 @@ const Reading = memo(function Reading({ session, revision, pending, draft, state
     if (points && graph.ref.current) graph.ref.current.scrollTop = 0;
   };
   const available = state === "listening" || state === "connecting";
-  const status = html`<${StreamStatus} state=${state} system=${system} model=${builtin_model} paused=${paused} />`;
+  const status = html`<${StreamStatus} notice=${pack_notice} state=${state} system=${system} model=${builtin_model} paused=${paused} />`;
   return html`<div class=${"meeting-body" + (map ? " showing-map" : "") + (wide ? " map-only" : "")}>
     <nav class="meeting-tabs">
       <button class="ibtn" aria-label=${tr("返回")} onClick=${back}><${Icon} of=${I.back} /></button>
@@ -285,6 +285,8 @@ const Reading = memo(function Reading({ session, revision, pending, draft, state
         ${!finding && html`<button class="ibtn" aria-label=${findLabel} title=${findLabel} onClick=${openFind}><${Icon} of=${I.search} /></button>`}
       </header>
       ${!available && status}
+      ${available && pack_notice && html`<div class="stream-error" role="status">${pack_notice}
+        <button class="btn sm" onClick=${() => nav("#/settings?tab=models")}>${tr("模型")}</button></div>`}
       <div class="meeting-scroll" ref=${turns.ref} onScroll=${at < 0 ? turns.onScroll : undefined}>
         <div class="turn-flow">
           <${Transcript} lines=${visible} term=${term} selected=${point} />

@@ -399,6 +399,7 @@ export interface LivePoint {
  * goes through the full pipeline, including speaker identification and timing.
  */
 export interface LivePreview {
+  pack_notice: string;
   builtin_model: string;
   session: number;
   revision: number;

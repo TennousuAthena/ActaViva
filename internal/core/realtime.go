@@ -14,7 +14,7 @@ import (
 // an oMLX preset can point at a different computer or a forwarding gateway.
 func LocalPreview(a ASRSettings) bool {
 	if a.Provider == "builtin" {
-		return a.Model != TinyModel
+		return a.Model != TinyModel || tinyPreviewAvailable()
 	}
 	_, ok := realtimeURL(a)
 	return ok
