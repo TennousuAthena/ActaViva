@@ -58,12 +58,15 @@ const (
 	vadMaxChunk   = 60.0
 	vadMinSpeech  = 0.6
 
-	// oMLX automatic detection only: subdivide long baseline chunks at
-	// pauses of at least 0.55 s when both sides are at least 4.2 s long,
-	// so consecutive sentences in different languages stay in separate
-	// chunks without ever isolating or dropping short replies.
-	omlxAutoPause   = 0.55
-	omlxAutoMinSide = 4.2
+	// oMLX automatic detection only: split at sentence pauses so short
+	// utterances in one language are not merged into a longer chunk of
+	// another language. Drop raw bursts shorter than omlxAutoMinRaw (clicks,
+	// knocks) before padding so short replies (>= 0.15 s) are kept while
+	// impulsive noise is not sent for recognition.
+	omlxAutoSilence  = 0.38
+	omlxAutoPad      = 0.15
+	omlxAutoMergeGap = 0.04
+	omlxAutoMinRaw   = 0.10
 )
 
 // loopPads are the silences (before, after) a chunk is sent with, tried in
@@ -159,15 +162,11 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 	}
 	var chunks [][2]float64
 	if j.provider == "omlx" && j.language == "" {
-		pauses, err := w.silences(vadQuiet, int64(math.Round(omlxAutoPause*float64(w.rate))))
+		pauses, err := w.silences(vadQuiet, int64(math.Round(omlxAutoSilence*float64(w.rate))))
 		if err != nil {
 			return Transcript{}, err
 		}
-		chunks = splitAutoChunks(
-			buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, math.Inf(1), vadMinSpeech),
-			silenceSeconds(pauses, w.rate, duration),
-			omlxAutoMinSide, vadPad, limit,
-		)
+		chunks = buildAutoChunks(duration, silenceSeconds(pauses, w.rate, duration), omlxAutoPad, omlxAutoMergeGap, limit, omlxAutoMinRaw)
 	} else {
 		chunks = buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, limit, vadMinSpeech)
 	}
@@ -825,44 +824,70 @@ func buildChunks(duration float64, silences [][2]float64, pad, mergeGap, maxChun
 	return chunks
 }
 
-// splitAutoChunks subdivides baseline speech spans at internal pauses only
-// when both sides remain at least minSide seconds long, then enforces maxChunk.
-// Because it starts from baseline spans and never discards a span or gap
-// shorter than minSide, short replies always stay attached to a neighbor.
-func splitAutoChunks(spans, pauses [][2]float64, minSide, pad, maxChunk float64) [][2]float64 {
+// buildAutoChunks splits audio at sentence pauses for oMLX automatic language
+// detection. Unlike buildChunks, it filters impulsive bursts shorter than minRaw
+// before padding and keeps every real short utterance in its own chunk so a
+// short sentence is not absorbed into an adjacent chunk of another language.
+func buildAutoChunks(duration float64, silences [][2]float64, pad, mergeGap, maxChunk, minRaw float64) [][2]float64 {
+	sorted := append([][2]float64(nil), silences...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i][0] != sorted[j][0] {
+			return sorted[i][0] < sorted[j][0]
+		}
+		return sorted[i][1] < sorted[j][1]
+	})
+	var speech [][2]float64
+	cursor := 0.0
+	for _, s := range sorted {
+		if s[0] > cursor {
+			speech = append(speech, [2]float64{cursor, math.Min(s[0], duration)})
+		}
+		cursor = math.Max(cursor, s[1])
+	}
+	if cursor < duration {
+		speech = append(speech, [2]float64{cursor, duration})
+	}
+
+	var merged [][2]float64
+	for _, s := range speech {
+		if s[1]-s[0] <= 0 {
+			continue
+		}
+		if n := len(merged); n > 0 && s[0]-merged[n-1][1] <= mergeGap {
+			merged[n-1][1] = s[1]
+		} else {
+			merged = append(merged, s)
+		}
+	}
+
+	var padded [][2]float64
+	for _, s := range merged {
+		if s[1]-s[0] < minRaw {
+			continue
+		}
+		start, end := math.Max(0, s[0]-pad), math.Min(duration, s[1]+pad)
+		if n := len(padded); n > 0 && start-padded[n-1][1] <= mergeGap {
+			padded[n-1][1] = end
+		} else {
+			padded = append(padded, [2]float64{start, end})
+		}
+	}
+
 	var chunks [][2]float64
-	for _, s := range spans {
-		cur := s[0]
-		var parts [][2]float64
-		for _, p := range pauses {
-			if p[0] <= cur {
-				continue
-			}
-			if p[1] >= s[1] {
-				break
-			}
-			if p[0]-cur >= minSide && s[1]-p[1] >= minSide {
-				half := min(pad, (p[1]-p[0])/2)
-				parts = append(parts, [2]float64{cur, p[0] + half})
-				cur = p[1] - half
-			}
+	for _, s := range padded {
+		length := s[1] - s[0]
+		if length <= maxChunk {
+			chunks = append(chunks, s)
+			continue
 		}
-		parts = append(parts, [2]float64{cur, s[1]})
-		for _, part := range parts {
-			length := part[1] - part[0]
-			if length <= maxChunk {
-				chunks = append(chunks, [2]float64{pyRound(part[0], 3), pyRound(part[1], 3)})
-				continue
-			}
-			pieces := max(1, int(math.Ceil(length/maxChunk)))
-			step := length / float64(pieces)
-			for i := 0; i < pieces; i++ {
-				chunks = append(chunks, [2]float64{
-					pyRound(part[0]+float64(float64(i)*step), 3),
-					pyRound(part[0]+float64(float64(i+1)*step), 3),
-				})
-			}
+		pieces := max(1, int(math.Ceil(length/maxChunk)))
+		step := length / float64(pieces)
+		for i := 0; i < pieces; i++ {
+			chunks = append(chunks, [2]float64{s[0] + float64(float64(i)*step), s[0] + float64(float64(i+1)*step)})
 		}
+	}
+	for i := range chunks {
+		chunks[i] = [2]float64{pyRound(chunks[i][0], 3), pyRound(chunks[i][1], 3)}
 	}
 	return chunks
 }

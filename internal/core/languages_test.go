@@ -346,15 +346,12 @@ func TestAutoDetectChunkingPreservesShortRepliesAndCloudParity(t *testing.T) {
 				}
 				var chunks [][2]float64
 				if lang == "auto" {
-					pauses, err := w.silences(vadQuiet, int64(math.Round(omlxAutoPause*float64(w.rate))))
+					pauses, err := w.silences(vadQuiet, int64(math.Round(omlxAutoSilence*float64(w.rate))))
 					w.f.Close()
 					if err != nil {
 						t.Fatal(err)
 					}
-					chunks = splitAutoChunks(
-						buildChunks(d, silenceSeconds(runs, w.rate, d), vadPad, vadMergeGap, math.Inf(1), vadMinSpeech),
-						silenceSeconds(pauses, w.rate, d), omlxAutoMinSide, vadPad, vadMaxChunk,
-					)
+					chunks = buildAutoChunks(d, silenceSeconds(pauses, w.rate, d), omlxAutoPad, omlxAutoMergeGap, vadMaxChunk, omlxAutoMinRaw)
 				} else {
 					w.f.Close()
 					chunks = buildChunks(d, silenceSeconds(runs, w.rate, d), vadPad, vadMergeGap, vadMaxChunk, vadMinSpeech)
@@ -373,39 +370,68 @@ func TestAutoDetectChunkingPreservesShortRepliesAndCloudParity(t *testing.T) {
 		}
 	}
 
-	// 2. Bilingual turns separated by 0.6 s pauses with >= 4.2 s on each side:
-	// oMLX auto-detect splits into 3 chunks; pinned oMLX stays 1 chunk; cloud
-	// providers keep the exact same 1 chunk for auto-detect as for pinned.
-	bilingual := writeWAV(t, pcmOf(
-		[2]float64{1, 5.0}, [2]float64{0, 0.6}, [2]float64{1, 5.0}, [2]float64{0, 0.6}, [2]float64{1, 4.5},
+	// 2. Short sentence sandwiched between two long sentences of another
+	// language (0.4 s pauses): oMLX auto-detect keeps the short middle sentence
+	// in its own chunk instead of absorbing it into the long neighbors.
+	sandwiched := writeWAV(t, pcmOf(
+		[2]float64{1, 5.5}, [2]float64{0, 0.4}, [2]float64{1, 1.4}, [2]float64{0, 0.4}, [2]float64{1, 5.5},
 	))
 	urlAuto, capAuto := startCaptureASR(t)
-	trAuto, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlAuto + "/v1", APIKey: "k"}, bilingual, "auto", false, nil)
+	var progressSteps []int
+	trAuto, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlAuto + "/v1", APIKey: "k"}, sandwiched, "auto", false, func(done, total int) {
+		progressSteps = append(progressSteps, done*100+total)
+	})
 	if err != nil || trAuto.Chunks != 3 || len(capAuto.requests) != 3 {
-		t.Fatalf("oMLX auto bilingual chunks = %d (reqs=%d), err=%v; want 3", trAuto.Chunks, len(capAuto.requests), err)
+		t.Fatalf("oMLX auto sandwiched chunks = %d (reqs=%d), err=%v; want 3", trAuto.Chunks, len(capAuto.requests), err)
+	}
+	if !slices.Equal(progressSteps, []int{103, 203, 303}) {
+		t.Fatalf("unexpected progress steps: %v", progressSteps)
 	}
 
+	// 3. Impulsive bursts shorter than omlxAutoMinRaw (e.g. 50 ms knock) are
+	// filtered out instead of sent as standalone chunks.
+	knocks := writeWAV(t, pcmOf(
+		[2]float64{0, 0.8}, [2]float64{1, 0.05}, [2]float64{0, 0.8}, [2]float64{1, 1.5}, [2]float64{0, 0.8},
+	))
+	urlKnocks, capKnocks := startCaptureASR(t)
+	trKnocks, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlKnocks + "/v1", APIKey: "k"}, knocks, "auto", false, nil)
+	if err != nil || trKnocks.Chunks != 1 || len(capKnocks.requests) != 1 {
+		t.Fatalf("oMLX auto with 50ms knock: chunks=%d reqs=%d err=%v, want 1", trKnocks.Chunks, len(capKnocks.requests), err)
+	}
+
+	// 4. Pinned oMLX and all cloud providers keep exact 0cc040d chunking.
 	urlPinned, capPinned := startCaptureASR(t)
-	trPinned, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlPinned + "/v1", APIKey: "k"}, bilingual, "Chinese", false, nil)
+	trPinned, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlPinned + "/v1", APIKey: "k"}, sandwiched, "Chinese", false, nil)
 	if err != nil || trPinned.Chunks != 1 || len(capPinned.requests) != 1 {
-		t.Fatalf("oMLX pinned bilingual chunks = %d (reqs=%d), err=%v; want 1", trPinned.Chunks, len(capPinned.requests), err)
+		t.Fatalf("oMLX pinned sandwiched chunks = %d (reqs=%d), err=%v; want 1", trPinned.Chunks, len(capPinned.requests), err)
 	}
 
-	// Cloud providers must produce identical chunks under auto and pinned.
 	for _, provider := range []string{"openai", "groq", "mistral", "elevenlabs", "ling", "zhipu", "siliconflow", "custom"} {
 		u1, c1 := startCaptureASR(t)
-		tr1, err := RecognizeService(t.Context(), ASRSettings{Provider: provider, BaseURL: u1 + "/v1", APIKey: "k"}, bilingual, "auto", false, nil)
+		tr1, err := RecognizeService(t.Context(), ASRSettings{Provider: provider, BaseURL: u1 + "/v1", APIKey: "k"}, sandwiched, "auto", false, nil)
 		if err != nil {
 			t.Fatalf("%s auto: %v", provider, err)
 		}
 		u2, c2 := startCaptureASR(t)
-		tr2, err := RecognizeService(t.Context(), ASRSettings{Provider: provider, BaseURL: u2 + "/v1", APIKey: "k"}, bilingual, "Chinese", false, nil)
+		tr2, err := RecognizeService(t.Context(), ASRSettings{Provider: provider, BaseURL: u2 + "/v1", APIKey: "k"}, sandwiched, "Chinese", false, nil)
 		if err != nil {
 			t.Fatalf("%s pinned: %v", provider, err)
 		}
 		if tr1.Chunks != tr2.Chunks || len(c1.requests) != len(c2.requests) || tr1.Chunks != 1 {
 			t.Fatalf("%s chunk mismatch: auto=%d pinned=%d, want 1", provider, tr1.Chunks, tr2.Chunks)
 		}
+	}
+
+	// 5. Cancellation stops immediately between auto-detect chunks.
+	ctx, cancel := context.WithCancel(t.Context())
+	urlCancel, capCancel := startCaptureASR(t)
+	_, err = RecognizeService(ctx, ASRSettings{Provider: "omlx", BaseURL: urlCancel + "/v1", APIKey: "k"}, sandwiched, "auto", false, func(done, _ int) {
+		if done == 1 {
+			cancel()
+		}
+	})
+	if err == nil || len(capCancel.requests) != 1 {
+		t.Fatalf("cancel after chunk 1: reqs=%d err=%v, want 1 req + canceled", len(capCancel.requests), err)
 	}
 }
 
