@@ -72,7 +72,7 @@ func canPreview(a core.ASRSettings) bool {
 
 func startPreview(s core.Settings) *previewSession {
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &previewSession{asr: s.ASR, language: s.Language, view: LivePreview{State: "connecting"},
+	p := &previewSession{asr: s.ASR, language: core.CanonicalLanguage(s.Language), view: LivePreview{State: "connecting"},
 		frames: make(chan []byte, 80), cancel: cancel} // eight seconds at the meter cadence
 	go p.run(ctx)
 	return p
@@ -230,7 +230,7 @@ func (p *previewSession) run(ctx context.Context) {
 }
 
 func (p *previewSession) builtin(ctx context.Context, ready func()) error {
-	stream, err := engine.OpenPreview(ctx, speech.Options{Language: p.language, Model: p.asr.Model, Context: core.VocabHint()})
+	stream, err := engine.OpenPreview(ctx, speech.Options{Language: core.NormalizeLanguage(p.language), Model: p.asr.Model, Context: core.VocabHint()})
 	if err != nil {
 		return err
 	}

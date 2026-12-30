@@ -4,7 +4,7 @@
 
 ## Choose a transcription engine
 
-Open **Settings → Models → Transcription** and select the spoken language. For offline use, prepare the model or language pack before the meeting. A language model is optional.
+Open **Settings → Models → Transcription** and select the recognition language. For offline use, prepare the model or language pack before the meeting. A language model is optional.
 
 | Option | What runs where |
 | --- | --- |

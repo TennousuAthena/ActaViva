@@ -57,6 +57,15 @@ const (
 	vadPad        = 0.3
 	vadMaxChunk   = 60.0
 	vadMinSpeech  = 0.6
+
+	// Shorter pause boundaries for automatic language detection only: keeps
+	// consecutive sentences in different languages in separate chunks so a
+	// single chunk's language detector does not drop or translate the other
+	// language. Explicit language selection keeps the constants above unchanged.
+	autoVadMinSilence = 0.35
+	autoVadMergeGap   = 0.1
+	autoVadPad        = 0.1
+	autoVadMaxChunk   = 30.0
 )
 
 // loopPads are the silences (before, after) a chunk is sent with, tried in
@@ -140,17 +149,20 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 	if duration <= 0 {
 		return Transcript{}, fmt.Errorf("%s: could not read duration", filepath.Base(src))
 	}
-	runs, err := w.silences(vadQuiet, int64(math.Round(vadMinSilence*float64(w.rate))))
+	minSilence, mergeGap, pad, limit := vadMinSilence, vadMergeGap, vadPad, vadMaxChunk
+	if j.language == "" {
+		minSilence, mergeGap, pad, limit = autoVadMinSilence, autoVadMergeGap, autoVadPad, autoVadMaxChunk
+	}
+	runs, err := w.silences(vadQuiet, int64(math.Round(minSilence*float64(w.rate))))
 	if err != nil {
 		return Transcript{}, err
 	}
-	limit := vadMaxChunk
 	if j.provider == "ling" || j.provider == "zhipu" {
 		// Both reject files longer than 30 seconds. Reserve space for the
 		// silence added on a repetition retry and for sample rounding.
-		limit = 29
+		limit = min(limit, 29)
 	}
-	chunks := buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, limit, vadMinSpeech)
+	chunks := buildChunks(duration, silenceSeconds(runs, w.rate, duration), pad, mergeGap, limit, vadMinSpeech)
 	lengths := make([]float64, len(chunks))
 	for i, c := range chunks {
 		lengths[i] = c[1] - c[0]
@@ -196,6 +208,7 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 // asrJob is where a transcription's requests go and what they say.
 type asrJob struct {
 	provider                       string
+	settings                       ASRSettings
 	endpoint, key, model, language string
 	// External APIs have their own credentials and return JSON.
 	api, verbose bool
@@ -204,13 +217,15 @@ type asrJob struct {
 func newASRJob(ctx context.Context, a ASRSettings) (*asrJob, error) {
 	if a.Provider != "" && a.Provider != "omlx" {
 		model := ASRModel(a)
-		// Whisper can return timed segments. GPT transcription models only
-		// accept plain JSON. A custom gateway may support either.
-		verbose := a.Provider != "elevenlabs" && (strings.Contains(strings.ToLower(model), "whisper") || (a.Provider == "custom" && !strings.HasPrefix(model, "gpt-")))
-		return &asrJob{provider: a.Provider, endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: model, api: true, verbose: verbose}, nil
+		// Whisper can return timed segments. GPT transcription models and
+		// providers with custom multipart schemas only accept plain JSON.
+		// A custom gateway may support either.
+		verbose := a.Provider != "elevenlabs" && a.Provider != "zhipu" && a.Provider != "siliconflow" && a.Provider != "qwen" && a.Provider != "ling" &&
+			(strings.Contains(strings.ToLower(model), "whisper") || (a.Provider == "custom" && !strings.HasPrefix(model, "gpt-")))
+		return &asrJob{provider: a.Provider, settings: a, endpoint: ASREndpoint(a), key: pyTrim(a.APIKey), model: model, api: true, verbose: verbose}, nil
 	}
 	a.Provider = "omlx"
-	j := &asrJob{endpoint: ASREndpoint(a), model: a.Model}
+	j := &asrJob{provider: "omlx", settings: a, endpoint: ASREndpoint(a), model: a.Model}
 	if j.model == "" {
 		j.model = omlxASRModel
 	}
@@ -349,14 +364,13 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrA
 	switch {
 	case j.provider == "elevenlabs":
 		fields = [][2]string{{"model_id", j.model}, {"timestamps_granularity", "word"}, {"tag_audio_events", "false"}}
-		if code := langCodes[j.language]; code != "" {
-			if j.language == "Cantonese" {
-				code = "yue"
-			}
-			fields = append(fields, [2]string{"language_code", code})
+		if field, val := ASRLanguageParam(j.settings, j.language); field != "" {
+			fields = append(fields, [2]string{field, val})
 		}
 	case j.provider == "zhipu":
 		fields = append(fields, [2]string{"stream", "false"})
+	case j.provider == "siliconflow":
+		// SiliconFlow /v1/audio/transcriptions accepts only file and model.
 	case j.provider == "qwen": // input_audio is sent as JSON in post.
 	case j.api:
 		format := "json"
@@ -364,13 +378,13 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrA
 			format = "verbose_json"
 		}
 		fields = append(fields, [2]string{"response_format", format})
-		if code := langCodes[j.language]; code != "" {
-			fields = append(fields, [2]string{"language", code})
+		if field, val := ASRLanguageParam(j.settings, j.language); field != "" {
+			fields = append(fields, [2]string{field, val})
 		}
 	default:
 		fields = append(fields, [2]string{"max_tokens", strconv.Itoa(max(64, maxTokens))})
-		if j.language != "" {
-			fields = append(fields, [2]string{"language", j.language})
+		if field, val := ASRLanguageParam(j.settings, j.language); field != "" {
+			fields = append(fields, [2]string{field, val})
 		}
 	}
 	var last error
@@ -406,11 +420,8 @@ func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte) (as
 	if j.provider == "qwen" {
 		contentType = "application/json"
 		options := map[string]any{"enable_itn": false}
-		if code := langCodes[j.language]; code != "" {
-			if j.language == "Cantonese" {
-				code = "yue"
-			}
-			options["language"] = code
+		if field, val := ASRLanguageParam(j.settings, j.language); field != "" {
+			options[field] = val
 		}
 		// Inline WAV only. No external file host or public recording URL.
 		data := "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(audio)
@@ -589,40 +600,6 @@ func asrMultipart(fields [][2]string, audio []byte) ([]byte, string) {
 // on music or noise can't run away: 7.5 a second and 60 more, 160 to 2000.
 func estimateMaxTokens(seconds float64) int {
 	return max(160, min(2000, int(seconds*7.5)+60))
-}
-
-var langAliases = map[string]string{
-	"zh": "Chinese", "cn": "Chinese", "chinese": "Chinese", "中文": "Chinese", // i18n:off
-	"粤语": "Cantonese", "cantonese": "Cantonese", // i18n:off
-	"en": "English", "english": "English",
-	"ja": "Japanese", "japanese": "Japanese", "日语": "Japanese", // i18n:off
-	"ko": "Korean", "korean": "Korean", "韩语": "Korean", // i18n:off
-	"de": "German", "german": "German",
-	"es": "Spanish", "spanish": "Spanish",
-	"fr": "French", "french": "French",
-	"it": "Italian", "italian": "Italian",
-	"pt": "Portuguese", "portuguese": "Portuguese",
-	"ru": "Russian", "russian": "Russian",
-}
-
-// langCodes are the ISO 639-1 codes OpenAI-compatible services take.
-var langCodes = map[string]string{
-	"Chinese": "zh", "Cantonese": "zh", "English": "en", "Japanese": "ja", "Korean": "ko", "German": "de",
-	"Spanish": "es", "French": "fr", "Italian": "it", "Portuguese": "pt", "Russian": "ru",
-}
-
-// normalizeLanguage is the language's name as oMLX takes it, "" for auto.
-func normalizeLanguage(v string) string {
-	key := pyTrim(v)
-	low := strings.ToLower(key)
-	switch low {
-	case "", "auto", "自动", "auto-detect", "autodetect": // i18n:off
-		return ""
-	}
-	if name, ok := langAliases[low]; ok {
-		return name
-	}
-	return key
 }
 
 // MARK: - Audio

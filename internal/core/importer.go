@@ -202,7 +202,7 @@ func AddMediaTrack(path, kind, title string, copyIn bool, numSpeakers, track int
 	}
 	f := F{"id": id, "title": strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs)), "title_locked": 0, "kind": kind,
 		"status": "queued", "source_path": source, "source_name": filepath.Base(abs), "duration": info.Seconds, "source_hash": hash, "audio_track": track, "track_count": info.Tracks,
-		"language": LoadSettings().Language, "recorded_at": guessRecordedAt(filepath.Base(abs), abs, "", &info)}
+		"language": CanonicalLanguage(LoadSettings().Language), "recorded_at": guessRecordedAt(filepath.Base(abs), abs, "", &info)}
 	if title != "" {
 		f["title"], f["title_locked"] = title, 1
 	}

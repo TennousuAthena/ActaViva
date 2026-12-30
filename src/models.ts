@@ -6,7 +6,7 @@
 // has no address or key: its models show their size, and download from here.
 import { html } from "htm/preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { events, Library, type Found, type Provider, type PublicSettings, type ModelNotice, type SpeechModel, type SpeechModels } from "./mygo";
+import { events, Library, type Found, type Provider, type PublicSettings, type ModelNotice, type RecognitionLanguage, type SpeechModel, type SpeechModels } from "./mygo";
 import { I, Icon } from "./icons";
 import { Logo } from "./logos";
 import { debounce, errText, fail, loadStatus, Modal, pct, toast, value } from "./ui";
@@ -27,6 +27,7 @@ const Mark = ({ p }: { p: Provider }) => (p.where === "builtin" ? html`<${Icon} 
 
 export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: PublicSettings) => void }) {
   const [providers, setProviders] = useState<Provider[]>([]);
+  const [languages, setLanguages] = useState<RecognitionLanguage[]>([]);
   const [found, setFound] = useState<Scan>(null);
   const [engine, setEngine] = useState<SpeechModels | null>(null);
   const [systemReady, setSystemReady] = useState(false);
@@ -38,6 +39,7 @@ export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: Public
   const loadEngine = () => Library.speechModels().then(setEngine).catch((e) => { fail(e); setEngine({ available: false, default: "", models: [] }); });
   useEffect(() => {
     Library.providers().then(setProviders).catch(fail);
+    Library.recognitionLanguages().then(setLanguages).catch(fail);
     loadEngine();
     scan();
     // A download goes on with this page closed too; once one is done, the
@@ -47,13 +49,16 @@ export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: Public
       setEngine((e) => e && { ...e, models: e.models.map((m) => (m.id === d.id ? { ...m, download: d } : m)) });
     });
   }, []);
-  if (!providers.length || !engine) return html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`;
+  if (!providers.length || !languages.length || !engine) return html`<div class="empty"><${Icon} of=${I.loader} spin /></div>`;
   const setLanguage = async (language: string) => {
     try {
       saved(await Library.saveSettings({ owner_name: s.owner_name, owner_aliases: s.owner_aliases, language, export_folder: s.export_folder, watch_folders: s.watch_folders }));
       toast(tr("已保存"));
     } catch (e) { fail(e); }
   };
+  const currentLang = s.language || "auto";
+  const langOptions = languages.some((l) => l.id === currentLang) ? languages : [...languages, { id: currentLang, name: currentLang }];
+  const langNote = s.asr.language_support && !s.asr.language_support.supported ? s.asr.language_support.note : "";
   const audio = s.asr.provider ? s.asr.provider !== "builtin" || engine.available : s.asr.system_asr && systemReady;
   const offline = (v: PublicSettings["asr"] | PublicSettings["llms"][number]) => {
     const f = found?.[v.provider];
@@ -67,10 +72,11 @@ export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: Public
     <section class="set" id="set-asr">
       <h2 class="sec-h"><${Icon} of=${I.asr} />${tr("转写@@标题")}</h2>
       <${Using} s=${s} providers=${providers} engine=${engine} found=${found} open=${() => setChoosing(true)} />
-      <div class="form using-more"><label class="lbl" for="asr-lang">${tr("录音语言")}</label>
-        <select id="asr-lang" class="input" value=${s.language} onChange=${(e: Event) => setLanguage(value(e))}>
-          ${LANGUAGES.map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select>
-        <${SystemBackup} ready=${setSystemReady} key=${s.language} s=${s} saved=${saved} />
+      <div class="form using-more"><label class=${langNote ? "lbl lbl-top" : "lbl"} for="asr-lang">${tr("识别语言")}</label>
+        <div class="lang-field"><select id="asr-lang" class="input" value=${currentLang} onChange=${(e: Event) => setLanguage(value(e))}>
+          ${langOptions.map((l) => html`<option value=${l.id}>${l.name}</option>`)}</select>
+          ${langNote && html`<span role="status"><${Signal} tone="info" text=${langNote} /></span>`}</div>
+        <${SystemBackup} ready=${setSystemReady} key=${currentLang} s=${s} saved=${saved} />
       </div>
     </section>
     <${LLMSection} s=${s} providers=${providers} found=${found} scan=${scan} saved=${saved} />
@@ -105,6 +111,7 @@ function SystemBackup({ s, saved, ready }: { ready: (ok: boolean) => void; s: Pu
     } catch (e) { fail(e); }
     finally { setBusy(false); }
   };
+  const auto = !s.language || s.language === "auto";
   const note = !enabled ? ""
     : !state ? tr("检测中")
     : state === "download" || state === "missing" ? tr("缺少离线语音包")
@@ -112,20 +119,19 @@ function SystemBackup({ s, saved, ready }: { ready: (ok: boolean) => void; s: Pu
     : state === "denied" ? tr("请在系统设置中允许语音识别")
     : state === "english" ? tr("PocketSphinx 仅支持英文转写")
     : state === "pocketsphinx" ? tr("未安装 PocketSphinx 或英文语音包")
+    : state === "unsupported" ? tr("系统转写不支持此语言")
     : state !== "ready" ? tr("系统转写不可用")
-    : !s.asr.provider ? tr("本机离线转写")
-    : s.language === "auto" ? tr("离线备用 · 系统语言") : tr("离线备用");
+    : !s.asr.provider ? (auto ? tr("本机离线转写 · 系统语言") : tr("本机离线转写"))
+    : auto ? tr("离线备用 · 系统语言") : tr("离线备用");
   return html`<label class="lbl" for="system-asr">${tr("系统转写")}</label>
     <div class="row"><input id="system-asr" type="checkbox" class="toggle" checked=${enabled} disabled=${busy} onChange=${toggle} />
       <div class="form-acts grow"><span class="dim" role="status">${enabled && state && state !== "ready"
-        ? html`<${Signal} tone=${["permission", "download", "english"].includes(state) ? "info" : "error"} text=${note} />`
+        ? html`<${Signal} tone=${["permission", "download", "english", "unsupported"].includes(state) ? "info" : "error"} text=${note} />`
         : enabled && state === "ready" && !s.asr.provider ? html`<${Signal} tone="good" text=${note} />` : note}</span>
       ${enabled && (state === "download" || state === "permission") && html`<button class="btn sm" disabled=${busy} onClick=${prepare}>
         ${busy && html`<${Icon} of=${I.loader} spin />`}${state === "download" ? tr("下载语音包") : tr("授权")}</button>`}</div>
     </div>`;
 }
-
-const LANGUAGES: [string, string][] = [["Chinese", tr("中文")], ["English", tr("英文")], ["Cantonese", tr("粤语")], ["Japanese", tr("日语")], ["Korean", tr("韩语")], ["auto", tr("自动识别")]];
 
 // MARK: - What is in use
 

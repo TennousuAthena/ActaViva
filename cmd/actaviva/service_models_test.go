@@ -191,3 +191,28 @@ func TestASRPresetKeys(t *testing.T) {
 		t.Error("old key followed changed URL")
 	}
 }
+
+func TestRecognitionLanguageAPI(t *testing.T) {
+	isolatedHome(t)
+	lib := Library{}
+	langs := lib.RecognitionLanguages()
+	if len(langs) != 31 || langs[0].ID != "auto" || langs[1].ID != "Chinese" || langs[5].ID != "Korean" {
+		t.Fatalf("unexpected recognition languages: len=%d head=%+v", len(langs), langs[:min(6, len(langs))])
+	}
+	if got := core.LoadSettings().Language; got != "auto" {
+		t.Fatalf("default language = %q, want auto", got)
+	}
+	if _, err := core.UpdateSettings(func(s *core.Settings) {
+		s.Language = "Thai"
+		s.ASR = core.ASRSettings{Provider: "zhipu"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sup := core.ASRLanguageSupport(core.LoadSettings().ASR, core.LoadSettings().Language)
+	if !sup.AutoOnly || sup.Supported || sup.Note == "" {
+		t.Fatalf("expected auto-only warning for zhipu+Thai, got %+v", sup)
+	}
+	if got := lib.SystemASRStatus(t.Context(), "auto", false); core.SystemASR == nil && got != "unavailable" {
+		t.Fatalf("nil SystemASR status = %q, want unavailable", got)
+	}
+}

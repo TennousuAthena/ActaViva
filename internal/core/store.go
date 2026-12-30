@@ -22,7 +22,7 @@ var schema = []string{
   kind TEXT NOT NULL DEFAULT 'auto', status TEXT NOT NULL DEFAULT 'queued', stage TEXT NOT NULL DEFAULT '',
   progress REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', source_path TEXT NOT NULL DEFAULT '',
   source_name TEXT NOT NULL DEFAULT '', audio_file TEXT NOT NULL DEFAULT '', duration REAL NOT NULL DEFAULT 0,
-  language TEXT NOT NULL DEFAULT 'Chinese', num_speakers INTEGER, recorded_at TEXT NOT NULL DEFAULT '',
+  language TEXT NOT NULL DEFAULT 'auto', num_speakers INTEGER, recorded_at TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, speakers TEXT NOT NULL DEFAULT '{}',
   voices TEXT NOT NULL DEFAULT '{}', stages TEXT NOT NULL DEFAULT '{}', notes TEXT NOT NULL DEFAULT '',
   notes_status TEXT NOT NULL DEFAULT 'none', notes_model TEXT NOT NULL DEFAULT '', notes_at TEXT NOT NULL DEFAULT '',

@@ -333,6 +333,12 @@ export interface LLMStatus {
   provider: string;
 }
 
+export interface LanguageSupport {
+  auto_only?: boolean;
+  supported: boolean;
+  note?: string;
+}
+
 export interface LiveBranch {
   title: string;
   points: LivePoint[];
@@ -598,6 +604,8 @@ export interface PublicASR {
   local: boolean;
   /** Reach is where the audio goes. */
   reach: Reach;
+  /** LanguageSupport reports whether this service honors the selected recognition language. */
+  language_support: LanguageSupport;
 }
 
 /** PublicLLM is one of the AI services set up, without its key. */
@@ -671,6 +679,11 @@ export interface Recalled {
   summary: string;
   why: string;
   lines: HitLine[];
+}
+
+export interface RecognitionLanguage {
+  id: string;
+  name: string;
 }
 
 /**
@@ -1183,6 +1196,8 @@ export const Library = {
   /** Providers are the services the settings offer. */
   providers: bind<[], Provider[]>("Library.Providers", () => []),
   quit: bind<[], void>("Library.Quit", () => []),
+  /** RecognitionLanguages are the recognition language choices in display order. */
+  recognitionLanguages: bind<[], RecognitionLanguage[]>("Library.RecognitionLanguages", () => []),
   /**
    * RecordAccess says whether the app may record a microphone and the sound
    * of other apps.

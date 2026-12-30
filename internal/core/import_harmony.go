@@ -29,7 +29,7 @@ func ImportWave(path, title, folder string) (string, error) {
 	dir := RecDir(id)
 	dest := filepath.Join(dir, "audio.wav")
 	if err = copyFile(path, dest); err == nil {
-		_, err = InsertRec(F{"id": id, "title": title, "kind": "auto", "status": "ready", "source_path": dest, "source_name": title + ".wav", "audio_file": "audio.wav", "duration": w.duration(), "folder": folder, "recorded_at": NowISO()})
+		_, err = InsertRec(F{"id": id, "title": title, "kind": "auto", "status": "ready", "source_path": dest, "source_name": title + ".wav", "audio_file": "audio.wav", "duration": w.duration(), "language": CanonicalLanguage(LoadSettings().Language), "folder": folder, "recorded_at": NowISO()})
 	}
 	if err != nil {
 		os.RemoveAll(dir)

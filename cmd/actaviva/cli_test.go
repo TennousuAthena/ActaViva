@@ -40,6 +40,46 @@ func TestCLICommands(t *testing.T) {
 	}
 }
 
+func TestCLIReprocessUpdatesLanguage(t *testing.T) {
+	isolatedHome(t)
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	id, err := core.InsertRec(core.F{
+		"title": "CLI Reprocess", "status": "ready", "language": "Chinese",
+		"stages": core.F{"prepare": "done", "transcribe": "done", "diarize": "done", "identify": "done", "merge": "done", "notes": "done", "index": "done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.UpdateSettings(func(s *core.Settings) { s.Language = "Japanese" }); err != nil {
+		t.Fatal(err)
+	}
+	core.Close()
+
+	if code := runCLI([]string{"reprocess", id, "--from", "notes"}); code != 0 {
+		t.Fatalf("reprocess notes exited %d", code)
+	}
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	if got := core.GetRec(id).Language; got != "Chinese" {
+		t.Fatalf("reprocess --from notes changed language to %q", got)
+	}
+	core.Close()
+
+	if code := runCLI([]string{"reprocess", id, "--from", "transcribe"}); code != 0 {
+		t.Fatalf("reprocess transcribe exited %d", code)
+	}
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	if got := core.GetRec(id).Language; got != "Japanese" {
+		t.Fatalf("reprocess --from transcribe language = %q, want Japanese", got)
+	}
+}
+
 // Exercise the file locks and SQLite claims across independent processes.
 func TestConcurrentCLIImport(t *testing.T) {
 	if root := os.Getenv("ACTAVIVA_TEST_IMPORT"); root != "" {

@@ -517,7 +517,7 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 	if err != nil {
 		return "", err
 	}
-	lang := cmp.Or(rec.Language, "Chinese")
+	lang := cmp.Or(rec.Language, LoadSettings().Language, AutoLanguage)
 	t, err := recordingTranscript(ctx, a, wav, lang, progress)
 	if err != nil {
 		return "", err
@@ -1240,7 +1240,11 @@ func Requeue(id, from string) error {
 			delete(rec.Stages, s)
 		}
 	}
-	if err := UpdateRec(id, F{"stages": rec.Stages, "status": "queued", "stage": from, "progress": 0, "error": ""}); err != nil {
+	fields := F{"stages": rec.Stages, "status": "queued", "stage": from, "progress": 0, "error": ""}
+	if (from == "prepare" || from == "transcribe") && rec.Stages["transcribe"] == "" {
+		fields["language"] = CanonicalLanguage(LoadSettings().Language)
+	}
+	if err := UpdateRec(id, fields); err != nil {
 		return err
 	}
 	Queue.Kick()
