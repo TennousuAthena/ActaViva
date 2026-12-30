@@ -440,7 +440,7 @@ export struct ModelSettings {
           if (!asr && index === 0 && (this.config.services || []).length > 1) { caption($r('app.string.default_model')) }
         }
         if (index >= 0 && ((m.url && (!asr || m.title)) || (asr && this.config.tinySelected) || (asr && !m.url && LocalSpeech.supported()))) {
-          Text(asr && this.config.tinySelected ? (this.config.tinyReady ? $r('app.string.tiny_asr_desc') : this.config.tinyHasPacks ? $r('app.string.tiny_pack_missing') : $r('app.string.tiny_need_pack')) : asr && !m.url ? $r('app.string.mandarin') : m.model).fontSize(14).fontColor($r('app.color.dim'))
+          Text(asr && this.config.tinySelected ? $r('app.string.tiny_asr_desc') : asr && !m.url ? $r('app.string.mandarin') : m.model).fontSize(14).fontColor($r('app.color.dim'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         if (this.compact) { this.status(m, asr, index) }
@@ -621,7 +621,6 @@ export struct ModelSettings {
     }.width('100%')
     if (this.config.tinySelected) {
       if (this.config.languageSupport?.note) { signal(this.config.languageSupport.note, 'info') }
-      else if (!this.config.tinyReady) { signal(this.config.tinyHasPacks ? $r('app.string.tiny_pack_missing') : $r('app.string.tiny_need_pack'), 'info') }
     } else {
       if (this.config.asr.url && this.config.languageSupport?.note) { signal(this.config.languageSupport.note, 'info') }
       if (!LocalSpeech.allows(this.config.language)) {
@@ -658,8 +657,6 @@ export struct ModelSettings {
               Text($r('app.string.language_packs')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).layoutWeight(1)
               if (this.downloads.activeFile && !this.downloads.deleting) {
                 caption(String(Math.round(this.downloads.progress * 100)) + '%')
-              } else if (!this.config.tinyReady) {
-                caption(this.config.tinyHasPacks ? $r('app.string.tiny_pack_missing') : $r('app.string.download_packs'))
               }
               Image($r('app.media.ic_chevronright')).width(18).height(18).margin({ right: 8 })
             }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 12, top: 8, bottom: 8 }).borderRadius(12)

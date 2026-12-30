@@ -1,6 +1,6 @@
 import { Models, Store, TinyPack } from './Store'
 import { PackDownloads } from './Transfers'
-import { action, caption, heading, icon, signal, touchIcon } from './Controls'
+import { action, caption, heading, icon, signal } from './Controls'
 
 @Component
 export struct LanguagePacks {
@@ -84,16 +84,15 @@ export struct LanguagePacks {
   build() {
     Column({ space: 16 }) {
       Row({ space: 8 }) {
-        if (this.mobile) { touchIcon($r('app.media.ic_chevronleft'), $r('app.string.back'), this.back) }
-        else { icon($r('app.media.ic_chevronleft'), $r('app.string.back'), this.back) }
+        if (!this.mobile) { icon($r('app.media.ic_chevronleft'), $r('app.string.back'), this.back) }
         heading($r('app.string.language_packs'))
       }.width('100%')
       Row({ space: 12 }) {
         Text($r('app.string.download_source')).fontSize(14).maxFontScale(this.mobile ? 1.5 : 3.2)
           .fontColor($r('app.color.ink')).layoutWeight(1)
-        Select([{ value: $r('app.string.auto_theme') }, { value: 'Hugging Face' }, { value: 'hf-mirror.com' }])
+        Select([{ value: $r('app.string.auto_source') }, { value: 'Hugging Face' }, { value: 'hf-mirror.com' }])
           .selected(['', 'huggingface', 'mirror'].indexOf(this.hub))
-          .value(this.hub === 'huggingface' ? 'Hugging Face' : this.hub === 'mirror' ? 'hf-mirror.com' : $r('app.string.auto_theme'))
+          .value(this.hub === 'huggingface' ? 'Hugging Face' : this.hub === 'mirror' ? 'hf-mirror.com' : $r('app.string.auto_source'))
           .backgroundColor($r('app.color.fill')).fontColor($r('app.color.ink')).borderRadius(8)
           .height(this.mobile ? 44 : 36).constraintSize({ maxWidth: '60%' })
           .enabled(!this.downloads.activeFile)

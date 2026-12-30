@@ -1721,6 +1721,10 @@
       "value": "Download source"
     },
     {
+      "name": "auto_source",
+      "value": "Auto"
+    },
+    {
       "name": "download_failed",
       "value": "Download failed"
     },

@@ -1721,6 +1721,10 @@
       "value": "下載來源"
     },
     {
+      "name": "auto_source",
+      "value": "自動"
+    },
+    {
       "name": "download_failed",
       "value": "下載失敗"
     },
