@@ -24,6 +24,7 @@ type SpeechEngine interface {
 // SpeechTranscript is what the built-in transcription heard.
 type SpeechTranscript struct {
 	Segments []Segment
+	Gaps     []ASRGap
 	Model    string
 	Seconds  float64
 }
@@ -69,5 +70,5 @@ func localTranscript(wav, lang, engine string, t SpeechTranscript) Transcript {
 		speech += s.End - s.Start
 	}
 	return Transcript{SourceFile: wav, Engine: engine, Model: t.Model, Language: lang,
-		Duration: t.Seconds, Speech: speech, Chunks: len(t.Segments), Segments: t.Segments}
+		Duration: t.Seconds, Speech: speech, Chunks: len(t.Segments), Segments: t.Segments, Gaps: t.Gaps}
 }

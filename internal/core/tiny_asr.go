@@ -43,17 +43,21 @@ func (e *tinyMissing) Error() string {
 	return tr("请在「设置 › 模型」中下载%s语言包", LanguageName(e.code))
 }
 
-func tinyTranscribe(ctx context.Context, path, lang string, progress func(float64)) (SpeechTranscript, error) {
-	var t SpeechTranscript
+type tinyRecognizer struct {
+	TinyRuntime
+	fixed, candidates string
+}
+
+func openTiny(lang string) (*tinyRecognizer, error) {
 	if NewTiny == nil {
-		return t, i18n.Error("此电脑不支持内置转写")
+		return nil, i18n.Error("此电脑不支持内置转写")
 	}
 	fixed := tinyCode(lang)
 	if NormalizeLanguage(lang) != "" && fixed == "" {
-		return t, &tinyMissing{lang}
+		return nil, &tinyMissing{lang}
 	}
 	if fixed != "" && !tinyPresent(tinyCodes[fixed]) {
-		return t, &tinyMissing{fixed}
+		return nil, &tinyMissing{fixed}
 	}
 	var candidates []string
 	for _, l := range recognitionCatalog {
@@ -63,8 +67,30 @@ func tinyTranscribe(ctx context.Context, path, lang string, progress func(float6
 		}
 	}
 	if len(candidates) == 0 || !tinyPresent(tinyVAD) || fixed == "" && !tinyPresent(tinyLID) {
-		return t, &tinyMissing{}
+		return nil, &tinyMissing{}
 	}
+	vad, err := tinyRead(tinyVAD)
+	var lid []byte
+	if fixed == "" && err == nil {
+		lid, err = tinyRead(tinyLID)
+	}
+	if err != nil {
+		return nil, i18n.Error("语言包校验失败，请重新下载")
+	}
+	engine, err := NewTiny(vad, lid)
+	if err != nil {
+		return nil, i18n.Error("无法载入语言包")
+	}
+	return &tinyRecognizer{engine, fixed, strings.Join(candidates, ",")}, nil
+}
+
+func tinyTranscribe(ctx context.Context, path, lang string, progress func(float64)) (SpeechTranscript, error) {
+	var t SpeechTranscript
+	engine, err := openTiny(lang)
+	if err != nil {
+		return t, err
+	}
+	defer engine.Close()
 	w, err := openWAV(path)
 	if err != nil {
 		return t, err
@@ -72,19 +98,7 @@ func tinyTranscribe(ctx context.Context, path, lang string, progress func(float6
 	defer w.f.Close()
 	t.Model = TinyModel
 	t.Seconds = w.duration()
-	vad, err := tinyRead(tinyVAD)
-	var lid []byte
-	if fixed == "" && err == nil {
-		lid, err = tinyRead(tinyLID)
-	}
-	if err != nil {
-		return t, i18n.Error("语言包校验失败，请重新下载")
-	}
-	engine, err := NewTiny(vad, lid)
-	if err != nil {
-		return t, i18n.Error("无法载入语言包")
-	}
-	defer engine.Close()
+
 	// Bound working memory for multi-hour recordings. End each window at a
 	// quiet point so the next starts at exactly the first unconsumed sample.
 	for base := int64(0); base < w.frames; {
@@ -103,45 +117,56 @@ func tinyTranscribe(ctx context.Context, path, lang string, progress func(float6
 		if base+int64(n) < w.frames {
 			pcm = pcm[:tinyQuiet(pcm, 110*tinyRate, 120*tinyRate)]
 		}
-		parts, err := tinyRoute(ctx, engine, pcm, fixed, strings.Join(candidates, ","))
-		if err != nil {
+		if err = engine.recognize(ctx, pcm, base, &t, progress); err != nil {
 			return t, err
 		}
-		for _, p := range parts {
-			if ctx.Err() != nil {
-				return t, ctx.Err()
-			}
-			file := tinyCodes[p.code]
-			if !tinyPresent(file) {
-				return t, &tinyMissing{p.code}
-			}
-			audio, offset := p.clip(pcm)
-			var words []tinyWord
-			err = engine.Decode(ctx, audio, tinyDialect(p.code), file, func() ([]byte, error) { return tinyRead(file) }, func(s string) error {
-				var next []tinyWord
-				if e := json.Unmarshal([]byte(s), &next); e != nil {
-					return e
-				}
-				words = append(words, next...)
-				return nil
-			})
-			if errors.Is(err, errTinyData) {
-				return t, i18n.Error("语言包校验失败，请重新下载")
-			}
-			if err != nil {
-				return t, err
-			}
-			t.Segments = tinySentences(t.Segments, words, float64(base+int64(offset))/tinyRate, float64(base+int64(p.start))/tinyRate, float64(base+int64(p.end))/tinyRate)
-			if progress != nil {
-				progress(float64(base+int64(p.end)) / float64(w.frames))
-			}
-		}
 		base += int64(len(pcm))
+	}
+	if len(t.Segments) == 0 && len(t.Gaps) > 0 {
+		return t, &tinyMissing{t.Gaps[0].Language}
 	}
 	if progress != nil {
 		progress(1)
 	}
 	return t, nil
+}
+
+func (engine *tinyRecognizer) recognize(ctx context.Context, pcm []float32, base int64, t *SpeechTranscript, progress func(float64)) error {
+	parts, err := tinyRoute(ctx, engine, pcm, engine.fixed, engine.candidates)
+	if err != nil {
+		return err
+	}
+	for _, p := range parts {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		file := tinyCodes[p.code]
+		if !tinyPresent(file) {
+			t.Gaps = append(t.Gaps, ASRGap{p.code, float64(base+int64(p.start)) / tinyRate, float64(base+int64(p.end)) / tinyRate})
+			continue
+		}
+		audio, offset := p.clip(pcm)
+		var words []tinyWord
+		err = engine.Decode(ctx, audio, tinyDialect(p.code), file, func() ([]byte, error) { return tinyRead(file) }, func(s string) error {
+			var next []tinyWord
+			if e := json.Unmarshal([]byte(s), &next); e != nil {
+				return e
+			}
+			words = append(words, next...)
+			return nil
+		})
+		if errors.Is(err, errTinyData) {
+			return i18n.Error("语言包校验失败，请重新下载")
+		}
+		if err != nil {
+			return err
+		}
+		t.Segments = tinySentences(t.Segments, words, float64(base+int64(offset))/tinyRate, float64(base+int64(p.start))/tinyRate, float64(base+int64(p.end))/tinyRate)
+		if progress != nil {
+			progress(float64(base+int64(p.end)) / tinyRate / t.Seconds)
+		}
+	}
+	return nil
 }
 
 type tinyPart struct {
@@ -180,7 +205,7 @@ func tinyQuiet(x []float32, lo, hi int) int {
 // while the adaptive 10 ms energy trace preserves brief acknowledgements.
 func tinyPauses(engine TinyRuntime, x []float32, gap int) ([]tinyPart, bool, error) {
 	probs, err := engine.VAD(x)
-	if err != nil || len(probs) == 0 {
+	if err != nil || len(probs) == 0 || len(x) < 160 {
 		return nil, false, err
 	}
 	energy := make([]float64, len(x)/160)
@@ -225,21 +250,14 @@ func tinyPauses(engine TinyRuntime, x []float32, gap int) ([]tinyPart, bool, err
 	return parts, floor > .005, nil
 }
 
-func tinyUnrestricted(engine TinyRuntime, audio []float32) error {
-	code, p, err := engine.Detect(audio, "")
-	if err != nil {
-		return err
-	}
-	if code == "" || p < .75 {
-		return nil
-	}
+// A restricted pass can give the only installed pack near certainty even
+// for another language. Only unrestricted scores can anchor a weak reply.
+func tinyUnrestricted(engine TinyRuntime, audio []float32) (string, float32, error) {
+	code, score, err := engine.Detect(audio, "")
 	if key := tinyCode(code); key != "" {
 		code = key
 	}
-	if !tinyPresent(tinyCodes[code]) {
-		return &tinyMissing{code}
-	}
-	return nil
+	return code, score, err
 }
 
 func tinyRoute(ctx context.Context, e TinyRuntime, x []float32, fixed, candidates string) ([]tinyPart, error) {
@@ -247,11 +265,17 @@ func tinyRoute(ctx context.Context, e TinyRuntime, x []float32, fixed, candidate
 	if err != nil || len(parts) == 0 {
 		return nil, err
 	}
+	var prior string
 	if fixed == "" {
-		if err = tinyUnrestricted(e, x); err != nil {
+		code, score, err := tinyUnrestricted(e, x)
+		if err != nil {
 			return nil, err
 		}
+		if score >= .75 {
+			prior = code
+		}
 	}
+	strong := func(p tinyPart) bool { return p.code != "" && p.end-p.start >= tinyRate && p.score >= .55 }
 	for i := range parts {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -262,20 +286,30 @@ func tinyRoute(ctx context.Context, e TinyRuntime, x []float32, fixed, candidate
 			p.score = 1
 			continue
 		}
-		audio, _ := p.clip(x)
-		if len(parts) > 1 && p.end-p.start >= 2*tinyRate {
-			if err = tinyUnrestricted(e, audio); err != nil {
-				return nil, err
-			}
+		if len(parts) == 1 && prior != "" {
+			p.code = prior
+			p.score = 1
+			continue
 		}
-		code, score, err := e.Detect(audio, candidates)
+		audio, _ := p.clip(x)
+		code, score, err := tinyUnrestricted(e, audio)
 		if err != nil {
 			return nil, err
 		}
-		p.code = tinyCode(code)
-		p.score = score
+		// Longer phrases provide enough evidence even at a lower score.
+		if code != "" && !tinyPresent(tinyCodes[code]) && (score >= .75 || score >= .65 && p.end-p.start >= 3*tinyRate) {
+			p.code, p.score = code, score
+			continue
+		}
+		installed, confidence, err := e.Detect(audio, candidates)
+		if err != nil {
+			return nil, err
+		}
+		p.code, p.score = tinyCode(installed), min(confidence, score)
+		if !tinyPresent(tinyCodes[code]) {
+			p.score = 0
+		}
 	}
-	strong := func(p tinyPart) bool { return p.code != "" && p.end-p.start >= tinyRate && p.score >= .55 }
 	var groups []tinyPart
 	last := ""
 	for i, p := range parts {
@@ -283,6 +317,9 @@ func tinyRoute(ctx context.Context, e TinyRuntime, x []float32, fixed, candidate
 			if last != "" {
 				p.code = last
 			} else {
+				if prior != "" {
+					p.code = prior
+				}
 				for _, q := range parts[i+1:] {
 					if strong(q) {
 						p.code = q.code
@@ -303,6 +340,10 @@ func tinyRoute(ctx context.Context, e TinyRuntime, x []float32, fixed, candidate
 	}
 	var out []tinyPart
 	for _, p := range groups {
+		if !tinyPresent(tinyCodes[p.code]) {
+			out = append(out, p)
+			continue
+		}
 		if p.code != "ja" {
 			if len(groups) == 1 && len(x) <= 35*tinyRate {
 				p.start = 0

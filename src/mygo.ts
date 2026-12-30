@@ -112,6 +112,7 @@ export interface CorrectionInfo {
 
 /** Detail is one recording with everything the page shows. */
 export interface Detail {
+  asr_notice: string;
   builtin_model: string;
   system_asr: boolean;
   id: string;

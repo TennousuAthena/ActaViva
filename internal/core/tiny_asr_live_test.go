@@ -47,6 +47,11 @@ func TestTinyLive(t *testing.T) {
 	if !errors.As(err, &missing) || missing.code != "yue" {
 		t.Errorf("missing Cantonese: %v", err)
 	}
+	mixed := filepath.Join(dir, "accept2/mixE1_0.4.wav")
+	partial, err := recordingTranscript(t.Context(), asr, mixed, "auto", nil)
+	if err != nil || len(partial.Gaps) != 1 || partial.Gaps[0].Language != "en" || len(partial.Segments) < 2 || partial.Segments[0].End > partial.Gaps[0].Start || partial.Segments[len(partial.Segments)-1].Start < partial.Gaps[0].End {
+		t.Fatalf("one installed pack: %v %+v", err, partial)
+	}
 	for _, code := range []string{"yue", "ja", "en"} {
 		install(tinyCodes[code])
 	}
@@ -67,8 +72,8 @@ func TestTinyLive(t *testing.T) {
 		t.Run(item.file, func(t *testing.T) {
 			start := time.Now()
 			r, err := tinyTranscribe(t.Context(), filepath.Join(dir, item.file+".wav"), "auto", nil)
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || len(r.Gaps) != 0 {
+				t.Fatal(err, r.Gaps)
 			}
 			var text string
 			var end float64

@@ -1252,5 +1252,7 @@
  "已保存的录音和原文会保留": "Saved recordings and transcripts will be kept.",
  "语言包": "Language packs",
  "删除「{0}」语言包": "Delete the {0} language pack",
- "请选择语言包": "Choose a language pack"
+ "请选择语言包": "Choose a language pack",
+ "部分语种不支持轻量转写": "Lightweight transcription is unavailable for some languages",
+ "部分内容未转写，需补充语言包：%s": "Partial transcript. Language packs needed: %s"
 }

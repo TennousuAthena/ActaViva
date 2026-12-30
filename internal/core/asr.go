@@ -99,6 +99,7 @@ type Transcript struct {
 	// Chunks is how many pieces the speech went in.
 	Chunks   int
 	Segments []Segment
+	Gaps     []ASRGap
 	// Errors are the chunks that failed: "chunk <i>: <reason>".
 	Errors []string
 }

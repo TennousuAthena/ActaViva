@@ -531,7 +531,7 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 	if err := WriteTranscript(out, asrStem(wav, out), t); err != nil {
 		return "", err
 	}
-	return "done", nil
+	return "done", saveASRGaps(rec.ID, t.Gaps)
 }
 
 func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {

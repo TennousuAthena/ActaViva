@@ -247,6 +247,7 @@ type CorrectionInfo struct {
 
 // Detail is one recording with everything the page shows.
 type Detail struct {
+	ASRNotice    string            `json:"asr_notice"`
 	BuiltinModel string            `json:"builtin_model"`
 	SystemASR    bool              `json:"system_asr"`
 	ID           string            `json:"id"`
@@ -313,6 +314,9 @@ func (Library) Recording(id string) (Detail, error) {
 		Corrections: []CorrectionInfo{}}
 	if rec.Stages["transcribe"] == "done" {
 		out.BuiltinModel, out.SystemASR = core.SavedASR(id)
+		if out.BuiltinModel == core.TinyModel {
+			out.ASRNotice = core.ASRGapNotice(id)
+		}
 	}
 	by := map[int]*SpeakerInfo{}
 	order := []int{}
