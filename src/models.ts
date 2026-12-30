@@ -165,8 +165,8 @@ function Choose({ s, providers, engine, found, scan, saved, close }: ChooseProps
   const tile = (x: Provider) => {
     const f = found?.[x.id], off = x.where === "builtin" && !engine.available;
     const n = f?.models.asr.length || 0;
-    const note = off ? tr("不可用") : x.where === "builtin" ? tr("可用")
-      : x.where === "local" && !remote(x) ? (found === null ? "" : !f?.up ? tr("未运行") : n && x.id !== "whispercpp" ? tr`运行中 · ${n} 个模型` : tr("可用"))
+    const note = remote(x) ? cur.reach.host : off ? tr("不可用") : x.where === "builtin" ? tr("可用")
+      : x.where === "local" ? (found === null ? "" : !f?.up ? tr("未运行") : n && x.id !== "whispercpp" ? tr`运行中 · ${n} 个模型` : tr("可用"))
       : s.keys[x.id] || (x.id === cur.provider && cur.has_key) ? tr("已填写 API Key") : "";
     const dim = off || (x.where === "local" && !remote(x) && found !== null && !f?.up);
     return html`<button class=${"svc" + (x.id === cur.provider ? " on" : "") + (dim ? " off" : "")} aria-disabled=${off || undefined} title=${off ? NO_ENGINE : ""} onClick=${() => { if (!off) setPid(x.id); }}>

@@ -88,6 +88,13 @@ export function LLMSection({ s, providers, found, scan, saved }: SectionProps) {
 
 // MARK: - Adding one, or changing it
 
+// A local relay still sends text off this computer, even when its model count is known.
+export function serviceTile(x: Provider, status: string, added: boolean, select: () => void) {
+  const note = x.relay ? tr("文字会转发至云端") : status;
+  return html`<button class="svc" key=${x.id} onClick=${select}><${Logo} id=${x.id} />
+    <span class="grow"><b>${brand(x)}</b>${note && html`<span class="dim" data-tone=${x.relay ? "info" : undefined}>${note}</span>`}</span>${added && html`<span class="dim svc-has" title=${tr("已添加")}><${Icon} of=${I.check} /></span>`}</button>`;
+}
+
 function Sheet({ now, s, providers, found, scan, saved, close }: SectionProps & { now: PublicLLM | null; close: () => void }) {
   const [pid, setPid] = useState(now?.provider || "");
   const [key, setKey] = useState(""); // one pasted for another service comes along
@@ -97,13 +104,12 @@ function Sheet({ now, s, providers, found, scan, saved, close }: SectionProps & 
       pasted=${key} back=${() => { setKey(""); setPid(""); }} pick=${(id: string, k: string) => { setKey(k); setPid(id); }} saved=${saved} close=${close} /></${Modal}>`;
   }
   const has = (id: string) => s.llms.some((v) => v.provider === id);
-  const tile = (x: Provider, note: string) => html`<button class="svc" title=${x.relay ? tr("文字会转发至云端") : undefined} key=${x.id} onClick=${() => setPid(x.id)}><${Logo} id=${x.id} />
-    <span class="grow"><b>${brand(x)}</b>${note && html`<span class="dim" data-tone=${x.relay ? "info" : undefined}>${note}</span>`}</span>${has(x.id) && html`<span class="dim svc-has" title=${tr("已添加")}><${Icon} of=${I.check} /></span>`}</button>`;
+  const tile = (x: Provider, note: string) => serviceTile(x, note, has(x.id), () => setPid(x.id));
   const here = providers.filter((x) => x.chat && (x.where === "local" || x.where === "cli") && found?.[x.id]?.up);
   const custom = providers.find((x) => x.id === "custom")!;
   return html`<${Modal} wide title=${tr("添加大模型")} onClose=${close}>
-    <div class="svcs four">${main.map((x) => tile(x, s.keys[x.id] ? tr("已填写 API Key") : ""))}</div>
-    <div class="svcs one">${tile(custom, "")}</div>
+    <div class="svcs four">${main.map((x) => tile(x, s.keys[x.id] ? tr("已填写 API Key") : x.maker !== brand(x) ? x.maker || "" : ""))}</div>
+    <div class="svcs one">${tile(custom, tr("兼容 OpenAI 或 Anthropic 接口"))}</div>
     <div class="svc-h"><${Icon} of=${I.local} /><b>${tr("本机")}</b><span class="dim grow">${found === null ? tr("检测中") : here.length ? "" : tr("未检测到正在运行的服务")}</span>
       <button class="ibtn" aria-label=${tr("重新检测")} title=${tr("重新检测")} disabled=${found === null} onClick=${scan}><${Icon} of=${found === null ? I.loader : I.redo} spin=${found === null} /></button></div>
     ${here.length > 0 && html`<div class="svcs">${here.map((x) => { const n = found?.[x.id]?.models.chat.length || 0; return tile(x, x.where === "local" && n ? tr`运行中 · ${n} 个模型` : tr("可用")); })}</div>`}

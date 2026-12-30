@@ -500,6 +500,7 @@
  "默认（{0}）": "Default ({0})",
  "自动切换": "Automatic fallback",
  "已添加": "Added",
+ "兼容 OpenAI 或 Anthropic 接口": "OpenAI or Anthropic compatible API",
  "本机": "This computer",
  "检测中": "Checking",
  "未检测到正在运行的服务": "No running services found",
