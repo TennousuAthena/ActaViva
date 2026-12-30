@@ -97,16 +97,16 @@ function Sheet({ now, s, providers, found, scan, saved, close }: SectionProps & 
       pasted=${key} back=${() => { setKey(""); setPid(""); }} pick=${(id: string, k: string) => { setKey(k); setPid(id); }} saved=${saved} close=${close} /></${Modal}>`;
   }
   const has = (id: string) => s.llms.some((v) => v.provider === id);
-  const tile = (x: Provider, note: string) => html`<button class="svc" key=${x.id} onClick=${() => setPid(x.id)}><${Logo} id=${x.id} />
+  const tile = (x: Provider, note: string) => html`<button class="svc" title=${x.relay ? tr("文字会转发至云端") : undefined} key=${x.id} onClick=${() => setPid(x.id)}><${Logo} id=${x.id} />
     <span class="grow"><b>${brand(x)}</b>${note && html`<span class="dim" data-tone=${x.relay ? "info" : undefined}>${note}</span>`}</span>${has(x.id) && html`<span class="dim svc-has" title=${tr("已添加")}><${Icon} of=${I.check} /></span>`}</button>`;
   const here = providers.filter((x) => x.chat && (x.where === "local" || x.where === "cli") && found?.[x.id]?.up);
   const custom = providers.find((x) => x.id === "custom")!;
   return html`<${Modal} wide title=${tr("添加大模型")} onClose=${close}>
-    <div class="svcs four">${main.map((x) => tile(x, x.maker !== brand(x) ? x.maker || "" : ""))}</div>
-    <div class="svcs one">${html`<button class="svc" onClick=${() => setPid("custom")}><${Logo} id="custom" /><span class="grow"><b>${custom.name}</b><span class="dim">${tr("兼容 OpenAI 或 Anthropic 接口")}</span></span></button>`}</div>
+    <div class="svcs four">${main.map((x) => tile(x, s.keys[x.id] ? tr("已填写 API Key") : ""))}</div>
+    <div class="svcs one">${tile(custom, "")}</div>
     <div class="svc-h"><${Icon} of=${I.local} /><b>${tr("本机")}</b><span class="dim grow">${found === null ? tr("检测中") : here.length ? "" : tr("未检测到正在运行的服务")}</span>
       <button class="ibtn" aria-label=${tr("重新检测")} title=${tr("重新检测")} disabled=${found === null} onClick=${scan}><${Icon} of=${found === null ? I.loader : I.redo} spin=${found === null} /></button></div>
-    ${here.length > 0 && html`<div class="svcs">${here.map((x) => { const n = found?.[x.id]?.models.chat.length || 0; return tile(x, x.relay ? tr("文字会转发至云端") : x.where === "local" && n ? tr`运行中 · ${n} 个模型` : tr("可用")); })}</div>`}
+    ${here.length > 0 && html`<div class="svcs">${here.map((x) => { const n = found?.[x.id]?.models.chat.length || 0; return tile(x, x.where === "local" && n ? tr`运行中 · ${n} 个模型` : tr("可用")); })}</div>`}
   </${Modal}>`;
 }
 
@@ -155,6 +155,7 @@ function Connect({ p, now, s, main, providers, up, scanning, scan, pasted, back,
   const notice = shown?.forInput === forInput && settled ? shown : null;
   const input = (): LLMInput => ({ id: now?.id || "", provider: p.id, name, api: protocol, base_url: base, model, api_key: key, reasoning_effort: effort, consent: "" });
   const turn = useRef(0), trying = useRef(0);
+  const [attempt, retry] = useState(0);
   const fetchModels = useMemo(() => debounce((i: LLMInput, n: number) => {
     if (n !== turn.current) return;
     Library.llmModels(i).then((r) => {
@@ -166,10 +167,10 @@ function Connect({ p, now, s, main, providers, up, scanning, scan, pasted, back,
   useEffect(() => {
     const n = ++turn.current;
     setModels(null);
-    if (ready && running && !scanning && known) fetchModels(input(), n);
+    if (ready && running && !scanning && known && fits) fetchModels(input(), n);
     return () => { turn.current++; };
-  }, [base, api, typed, known, ready, running, scanning]);
-  useEffect(() => { if (models && !model && models.list[0]) setModel(models.list[0].id); }, [models]);
+  }, [base, api, typed, known, fits, ready, running, scanning, attempt]);
+  useEffect(() => { if (p.api === "claude-cli" && !now && !model && models?.list[0]) setModel(models.list[0].id); }, [models]);
   // A late response must never describe a different address or model.
   useEffect(() => {
     let current = true;
@@ -229,7 +230,9 @@ function Connect({ p, now, s, main, providers, up, scanning, scan, pasted, back,
   }, [draft, base, api, model, typed, effort, name]);
   const { keyBad, promptKey, keyError } = useKeyPrompt(models, !!typed || !!savedKey);
   const others = known && typed && (custom ? !base.trim() : !fits) ? guess.ids : [];
-  const can = ready && running && !keyBad && !others.length && !!notice?.scope;
+  const missingKey = p.need_key && !typed && !savedKey;
+  const hint = missingKey ? tr("请填写 API Key") : !running && !scanning ? tr`${p.name} 未运行` : "";
+  const can = ready && running && !keyBad && !others.length && !!notice?.scope && (!!model || p.api === "claude-cli" && now);
   const submit = test.error ? tr("重试") : agree ? (now ? tr("同意并保存") : tr("同意并添加")) : dirty ? tr("保存") : tr("测试");
   const keyPage = p.key_url ? p : whose?.key_url ? whose : null;
 
@@ -246,7 +249,7 @@ function Connect({ p, now, s, main, providers, up, scanning, scan, pasted, back,
     <input id="svc-name" class="input" placeholder=${called || tr("可不填")} maxLength=${40} value=${name} onInput=${(e: Event) => setName(value(e))} />`;
   return html`<header class="svc-top">${!now && html`<button class="back" onClick=${back}><${Icon} of=${I.back} />${tr("其他服务")}</button>`}
       <h3><${Logo} id=${custom ? owner || "custom" : p.id} />${name.trim() || (custom ? (now ? called : p.name) : brand(p))}</h3></header>
-    ${(p.where === "local" || p.where === "cli") && !running && !scanning ? html`<div class="svc-off"><${Signal} tone="error" text=${p.where === "cli" ? tr`未找到 ${p.name}` : tr`${p.name} 未运行`} />
+    ${p.where === "cli" && !running && !scanning ? html`<div class="svc-off"><${Signal} tone="error" text=${p.where === "cli" ? tr`未找到 ${p.name}` : tr`${p.name} 未运行`} />
         <span class="dim">${p.where === "cli" ? tr`请先安装 ${p.name}` : tr`请打开 ${p.name}，然后重新检测`}</span>
         <button class="btn" onClick=${scan}><${Icon} of=${I.redo} />${tr("重新检测")}</button></div>`
       : html`<div class="form svc-form">
@@ -255,9 +258,10 @@ function Connect({ p, now, s, main, providers, up, scanning, scan, pasted, back,
         <label class="lbl" for="svc-key">API Key</label>
         <div class="row"><input id="svc-key" class="input grow" type="password" aria-invalid=${keyBad || others.length > 0} autofocus=${p.need_key && !savedKey} placeholder=${savedKey || (p.need_key || promptKey ? tr("粘贴 API Key") : tr("可不填"))} value=${key} onInput=${(e: Event) => setKey(value(e))} />
           ${keyPage && html`<button class="btn quiet" title=${tr`在浏览器中打开 ${keyPage.name} 的 API Key 页面`} onClick=${() => Library.openKeyPage(keyPage.id).catch(fail)}><${Icon} of=${I.external} />${tr("获取")}</button>`}</div>
-        ${(keyBad || others.length > 0) && html`<span></span><div class="guess">${others.length ? html`<${Signal} tone="error" text=${tr("此 Key 可能属于")} />${others.map((g) => html`<button class="btn sm" onClick=${() => pick(g, key)}><${Logo} id=${g} />${brand(main.find((x) => x.id === g)!)}</button>`)}`
-          : html`<${Signal} tone="error" text=${keyError} />`}</div>`}`}
-      ${ready && !keyBad && !others.length && html`<span class="lbl lbl-top">${tr("模型")}</span><${PickModel} models=${models} value=${model} set=${setModel} fallback=${false} />`}
+        ${others.length > 0 && html`<span></span><div class="guess"><${Signal} tone="error" text=${tr("此 Key 可能属于")} />${others.map((g) => html`<button class="btn sm" onClick=${() => pick(g, key)}><${Logo} id=${g} />${brand(main.find((x) => x.id === g)!)}</button>`)}</div>`}`}
+      ${!invalid && !others.length && (ready || hint || model) && html`<span class="lbl lbl-top">${tr("模型")}</span><${PickModel} models=${keyBad ? { list: [], error: keyError } : models}
+        value=${model} set=${setModel} hint=${hint} fixed=${p.api === "claude-cli" && (!now || models?.list.some(m => m.id === model))}
+        retry=${missingKey ? undefined : !running ? scan : () => retry(attempt + 1)} />`}
       ${custom && title}
       ${more && html`
         ${!custom && html`${title}${p.api !== "claude-cli" && url}`}

@@ -73,21 +73,25 @@ export function Privacy({ what, reach: r, accepted }: { what: What; reach: Reach
 
 // MARK: - Its models
 
-/** A service's models, one of them chosen; a long list narrows as one types. */
-export function PickModel({ models, value: v, set, fallback }: { models: Models; value: string; set: (id: string) => void; fallback: boolean }) {
-  const [q, setQ] = useState("");
-  if (models === null) return html`<div class="mdls-wait"><${Icon} of=${I.loader} spin />${tr("正在获取模型")}</div>`;
-  const all = models.list.length && v && !models.list.some((m) => m.id === v) ? [{ id: v }, ...models.list] : models.list;
-  const k = q.trim().toLowerCase();
-  const shown = all.filter((m) => !k || m.id.toLowerCase().includes(k) || (m.label || "").toLowerCase().includes(k));
-  const row = (id: string, label: string) => html`<button class=${"mdl" + (v === id ? " on" : "")} role="radio" aria-checked=${v === id ? "true" : "false"} key=${id} onClick=${() => set(id)}>
-    <${Icon} of=${v === id ? I.done : I.open} filled=${v === id} /><span class="grow trim">${label}</span></button>`;
+/** The field is the chosen ID, including saved or manually entered IDs.
+ * The rows below it always come from this service's current response. */
+export function PickModel({ models, value: v, set, fallback, retry, fixed, hint }: {
+  models: Models; value: string; set: (id: string) => void; fallback?: boolean;
+  retry?: () => void; fixed?: boolean; hint?: string;
+}) {
+  const [filter, setFilter] = useState("");
+  const list = models?.list || [];
+  const k = filter.trim().toLowerCase();
+  const shown = list.filter(m => !k || m.id.toLowerCase().includes(k) || m.label?.toLowerCase().includes(k));
+  const choose = (id: string) => { setFilter(""); set(id); };
   return html`<div>
-    ${(all.length > 6 || !all.length) && html`<input class="input mdls-find" placeholder=${all.length ? tr("搜索模型") : tr("输入模型名")} aria-label=${tr("模型")} value=${all.length ? q : v}
-      onInput=${(e: Event) => (all.length ? setQ(value(e)) : set(value(e).trim()))} />`}
-    ${all.length > 0 && html`<div class="mdls" role="radiogroup" aria-label=${tr("模型")}>
-      ${fallback && !k && row("", tr("默认模型"))}
-      ${shown.slice(0, 60).map((m) => row(m.id, m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id))}
-      ${k && !all.some((m) => m.id.toLowerCase() === k) && row(q.trim(), tr`使用「${q.trim()}」`)}</div>`}
-    ${models.error && html`<p class="mdls-note" role="alert"><${Signal} tone="error" text=${models.error} /></p>`}</div>`;
+    ${!fixed && html`<input class="input mdls-find" placeholder=${fallback ? tr("默认模型") : list.length ? tr("搜索或输入模型名") : tr("输入模型名")}
+      aria-label=${tr("模型")} spellcheck=${false} value=${v} onInput=${(e: Event) => { const id = value(e).trim(); setFilter(id); set(id); }} />`}
+    ${!hint && !models && html`<div class="mdls-wait"><${Icon} of=${I.loader} spin />${tr("正在获取模型")}</div>`}
+    ${shown.length > 0 && html`<div class="mdls" role="radiogroup" aria-label=${tr("模型")}>
+      ${shown.slice(0, 60).map(m => html`<button class=${"mdl" + (v === m.id ? " on" : "")} role="radio" aria-checked=${v === m.id ? "true" : "false"} key=${m.id} onClick=${() => choose(m.id)}>
+        <${Icon} of=${v === m.id ? I.done : I.open} filled=${v === m.id} /><span class="grow trim" title=${m.id}>${m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id}</span></button>`)}
+    </div>`}
+    ${(hint || models?.error) && html`<div class="mdls-note row" role="status"><${Signal} tone=${hint ? "info" : "error"} text=${hint || models?.error} />
+      ${retry && html`<button class="btn sm quiet" onClick=${retry}><${Icon} of=${I.redo} />${tr("重试")}</button>`}</div>`}</div>`;
 }

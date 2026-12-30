@@ -165,8 +165,9 @@ function Choose({ s, providers, engine, found, scan, saved, close }: ChooseProps
   const tile = (x: Provider) => {
     const f = found?.[x.id], off = x.where === "builtin" && !engine.available;
     const n = f?.models.asr.length || 0;
-    const note = remote(x) ? cur.reach.host : off ? tr("不可用") : x.where === "builtin" ? "Qwen3-ASR" : x.where === "local" ? (found === null ? tr("检测中") : f?.up ? (n ? tr`运行中 · ${n} 个模型` : tr("可用")) : tr("未运行"))
-      : s.keys[x.id] ? tr("已填写 API Key") : x.id === "elevenlabs" ? "Scribe v3 · v2" : x.asr_models?.length === 1 ? x.asr_models[0] : "";
+    const note = off ? tr("不可用") : x.where === "builtin" ? tr("可用")
+      : x.where === "local" && !remote(x) ? (found === null ? "" : !f?.up ? tr("未运行") : n && x.id !== "whispercpp" ? tr`运行中 · ${n} 个模型` : tr("可用"))
+      : s.keys[x.id] || (x.id === cur.provider && cur.has_key) ? tr("已填写 API Key") : "";
     const dim = off || (x.where === "local" && !remote(x) && found !== null && !f?.up);
     return html`<button class=${"svc" + (x.id === cur.provider ? " on" : "") + (dim ? " off" : "")} aria-disabled=${off || undefined} title=${off ? NO_ENGINE : ""} onClick=${() => { if (!off) setPid(x.id); }}>
       <${Mark} p=${x} /><span class="grow"><b>${x.name}</b>${note && html`<span class="dim">${note}</span>`}</span>${x.id === cur.provider && html`<${Icon} of=${I.check} />`}</button>`;
@@ -196,7 +197,7 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
   const mine = cur.provider === p.id;
   const builtin = p.where === "builtin";
   const [base, setBase] = useState(mine ? cur.base_url || p.base_url : p.base_url);
-  const [model, setModel] = useState(mine ? cur.model : p.asr_models?.length === 1 && p.where === "cloud" ? p.asr_models[0]! : "");
+  const [model, setModel] = useState(mine ? cur.model : p.manual_asr || "");
   const [key, setKey] = useState(pasted);
   const [models, setModels] = useState<Models>(null);
   const [guess, setGuess] = useState<{ key: string; ids: string[] }>({ key: "", ids: [] });
@@ -230,13 +231,15 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
   const invalid = !!base.trim() && shown?.base === base && shown.reach.where === "invalid";
   const ready = shown?.base === base && !invalid && (p.need_key ? !!(typed ? fits : savedKey) : p.where !== "custom" || !!base.trim());
   const running = p.where !== "local" || !!found?.up || base !== p.base_url;
+  const manual = !!p.manual_asr && endpoint === address(p.base_url);
+  const [attempt, retry] = useState(0);
   useEffect(() => {
     const n = ++turn.current;
     setModels(null);
-    if (!builtin && ready && running && !scanning) fetchModels(base, fits ? typed : "", n);
+    if (!builtin && !manual && ready && running && !scanning && known && fits) fetchModels(base, fits ? typed : "", n);
     return () => { turn.current++; };
-  }, [base, typed, fits, ready, running, scanning]);
-  useEffect(() => { if (models && !model && !mine && models.list[0]) setModel(models.list[0].id); }, [models]);
+  }, [base, typed, known, fits, ready, running, scanning, manual, attempt]);
+  useEffect(() => { if (p.id === "whispercpp" && !mine && !model && models?.list[0]) setModel(models.list[0].id); }, [models]);
   // Do not show the old destination or enable save while the new one is pending.
   useEffect(() => {
     let current = true;
@@ -283,35 +286,35 @@ function Connect({ p, s, list, engine, found, scanning, scan, pasted, back, pick
   useEffect(() => { setTest({}); return () => { trying.current++; }; }, [base, model, typed]);
   const { keyBad, promptKey, keyError } = useKeyPrompt(models, !!typed || !!savedKey);
   const others = known && !fits ? guess.ids : [];
-  const can = !!reach && ready && (builtin ? engine.available && (dirty || !mine) : running && !keyBad && !others.length && (!!model.trim() || p.id === "omlx" || p.id === "whispercpp" || mine));
+  const missingKey = p.need_key && !typed && !savedKey;
+  const hint = manual ? tr("此服务未提供模型列表") : missingKey ? tr("请填写 API Key") : !running && !scanning ? tr`${p.name} 未运行` : "";
+  const can = !!reach && ready && (builtin ? engine.available && (dirty || !mine) : running && !keyBad && !others.length && (!!model.trim() || (mine && !cur.model && endpoint === address(cur.base_url))));
 
   const url = (label: string) => html`<label class="lbl" for="svc-url">${label}</label>
     <input id="svc-url" class="input" aria-invalid=${invalid} placeholder="https://example.com/v1" spellcheck=${false} autofocus=${p.where === "custom"} value=${base} onInput=${(e: Event) => {
       const next = value(e);
-      if (address(next) !== endpoint) setKey("");
+      if (address(next) !== endpoint) { setKey(""); if (!mine && manual && model === p.manual_asr) setModel(""); }
       setBase(next);
     }} />`;
   return html`<header class="svc-top"><button class="back" onClick=${back}><${Icon} of=${I.back} />${tr("其他服务")}</button>
       <h3><${Mark} p=${p} />${p.name}</h3></header>
-    ${p.where === "local" && !running && !scanning ? html`<div class="svc-off"><${Signal} tone="error" text=${tr`${p.name} 未运行`} />
-        <span class="dim">${tr`请打开 ${p.name}，然后重新检测`}</span>
-        <button class="btn" onClick=${scan}><${Icon} of=${I.redo} />${tr("重新检测")}</button></div>`
-      : html`<div class="form svc-form">
+    <div class="form svc-form">
       ${p.where === "custom" && html`${url(tr("地址"))}${known2 && html`<span></span><div class="guess"><span class="dim">${tr("此地址属于")}</span><button class="btn sm" onClick=${() => pick(known2, key)}><${Logo} id=${known2} />${list.find((x) => x.id === known2)?.name}</button></div>`}`}
       ${(p.need_key || p.where === "custom" || (p.where === "local" && (more || !!typed || !!savedKey || promptKey || endpoint !== address(p.base_url)))) && html`
         <label class="lbl" for="svc-key">API Key</label>
         <div class="row"><input id="svc-key" class="input grow" type="password" aria-invalid=${keyBad || others.length > 0} autofocus=${p.need_key && !savedKey} placeholder=${savedKey || (p.need_key || promptKey ? tr("粘贴 API Key") : tr("可不填"))} value=${key} onInput=${(e: Event) => setKey(value(e))} />
           ${p.key_url && html`<button class="btn quiet" title=${tr`在浏览器中打开 ${p.name} 的 API Key 页面`} onClick=${() => Library.openKeyPage(p.id).catch(fail)}><${Icon} of=${I.external} />${tr("获取")}</button>`}</div>
-        ${(keyBad || others.length > 0) && html`<span></span><div class="guess">${others.length ? html`<${Signal} tone="error" text=${tr("此 Key 可能属于")} />${others.map((g) => html`<button class="btn sm" onClick=${() => pick(g, key)}><${Logo} id=${g} />${list.find((x) => x.id === g)?.name}</button>`)}`
-          : html`<${Signal} tone="error" text=${keyError} />`}</div>`}`}
+        ${others.length > 0 && html`<span></span><div class="guess"><${Signal} tone="error" text=${tr("此 Key 可能属于")} />${others.map((g) => html`<button class="btn sm" onClick=${() => pick(g, key)}><${Logo} id=${g} />${list.find((x) => x.id === g)?.name}</button>`)}</div>`}`}
       ${builtin ? html`<span class="lbl lbl-top">${tr("模型")}</span><div class="mdls" role="radiogroup" aria-label=${tr("模型")}>${engine.models.map((m) => html`<${BuiltinModel} m=${m} on=${isModel(m, model || engine.default)} pick=${() => setModel(m.name)} />`)}</div>
           ${more && html`<label class="lbl" for="asr-hub">${tr("下载源")}</label>
             <select id="asr-hub" class="input" value=${s.model_hub} onChange=${async (e: Event) => { try { saved(await Library.saveModelHub(value(e))); } catch (x) { fail(x); } }}>
               <option value="">${tr("自动")}</option><option value="huggingface">Hugging Face</option><option value="mirror">${tr("国内镜像")}</option></select>`}`
-        : ready && !keyBad && !others.length && html`<span class="lbl lbl-top">${tr("模型")}</span><${PickModel} models=${models} value=${model} set=${setModel} fallback=${mine && !cur.model} />`}
+        : !invalid && !others.length && (ready || hint || model) && html`<span class="lbl lbl-top">${tr("模型")}</span><${PickModel} models=${keyBad ? { list: [], error: keyError } : models}
+            value=${model} set=${setModel} fallback=${mine && !cur.model} hint=${hint} fixed=${p.id === "whispercpp" && !!models?.list.length && (!mine || models.list.some(m => m.id === model))}
+            retry=${manual || missingKey ? undefined : !running ? scan : () => retry(attempt + 1)} />`}
       ${more && !builtin && p.where !== "custom" && url(tr("地址"))}
       ${!more && p.where !== "custom" && html`<span></span><div><button class="btn sm quiet svc-more" onClick=${() => setMore(true)}>${tr("更多选项")}<${Icon} of=${I.down} /></button></div>`}
-    </div>`}
+    </div>
     ${running && reach && (p.where !== "custom" || !!base.trim()) && html`<${Privacy} key=${notice?.scope} what="asr" reach=${reach} accepted=${mine && !agree} />`}
     ${test.error && html`<p class="svc-err" data-tone="error" role="alert"><${Icon} of=${I.error} /><span class="grow">${test.error}</span>${dirty && html`<button class="btn sm quiet" onClick=${save}>${agree ? tr("同意并保存") : tr("仍然使用")}</button>`}</p>`}
     <div class="acts">${test.ok && html`<${Signal} tone="good" text=${test.ok} />`}

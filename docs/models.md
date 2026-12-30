@@ -12,7 +12,9 @@ Open **Settings → Models → Transcription** and select the spoken language. F
 | Built-in · High accuracy | Qwen3-ASR 1.7B, MLX 4-bit, about 2.2 GB on the same Macs |
 | Local service | A new Mac library prefers oMLX if a speech model is available. Other desktop options include whisper.cpp and OpenAI-compatible services. Check the address of the server. |
 | System transcription | Offline Apple Speech on Mac, SAPI on Windows, English PocketSphinx on Linux, or Mandarin Core Speech Kit on HarmonyOS PC |
-| Cloud service | Saved audio goes to Ant Ling, Qwen, Zhipu, OpenAI, SiliconFlow, Groq, Mistral, ElevenLabs (Scribe v3 or v2) or your chosen custom endpoint. |
+| Cloud service | Saved audio goes to Ant Ling, Qwen, Zhipu, OpenAI, SiliconFlow, Groq, Mistral, ElevenLabs or your chosen custom endpoint. |
+
+On desktop, choose a service to see models returned by its API. Search or enter an exact model ID. If the list is empty or unavailable, check the message and retry or enter the ID manually. For transcription, use a model that accepts recorded files. Ant Ling and Zhipu have no documented transcription catalog, so their editable fields start with a name from the service documentation. Saved models stay selected even when absent from the list. The built-in downloads, Claude Code aliases and whisper.cpp work without a catalog request.
 
 The built-in models download on first use. You can download them ahead of time and choose the source under **More options**. Automatic mode tries Hugging Face, then hf-mirror.com. **Settings → About → Third-party licenses** lists the original models, the MLX conversions and the Apache-2.0 license.
 

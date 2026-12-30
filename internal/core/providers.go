@@ -12,14 +12,17 @@ import (
 	"actaviva/internal/i18n"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,9 +52,13 @@ type Provider struct {
 	Maker    string `json:"maker,omitempty"`
 	Chat     bool   `json:"chat"`
 	ASR      bool   `json:"asr"`
-	// Models and ASRModels are offered while the service's own list isn't in.
-	Models    []string `json:"models,omitempty"`
-	ASRModels []string `json:"asr_models,omitempty"`
+	// ManualASR is an editable example for services without a catalog.
+	ManualASR string `json:"manual_asr,omitempty"`
+	// Ranking hints and legacy defaults for existing settings and native
+	// clients. Never present them as the result of a catalog request.
+	// ASRModels[0] is also the implicit model in old settings. Keep it stable.
+	Models    []string `json:"-"`
+	ASRModels []string `json:"-"`
 	asrPath   string
 	key       *regexp.Regexp
 	hosts     []string
@@ -98,7 +105,7 @@ var providers = []Provider{
 		key:    keyRe(`^sk-[0-9a-f]{32}$`), hosts: []string{"api.deepseek.com"}},
 	{ID: "ling", Name: "蚂蚁百灵", Where: "cloud", API: "openai", BaseURL: "https://api.ant-ling.com/v1",
 		KeyURL: "https://chat.ant-ling.com/platform/api", NeedKey: true, ASR: true,
-		ASRModels: []string{"Ming-3.0-asr-tiny"}, hosts: []string{"api.ant-ling.com"}},
+		ManualASR: "Ming-3.0-asr-tiny", ASRModels: []string{"Ming-3.0-asr-tiny"}, hosts: []string{"api.ant-ling.com"}},
 	{ID: "qwen", Name: "通义千问", Where: "cloud", API: "openai", BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
 		KeyURL: "https://bailian.console.aliyun.com/?tab=model#/api-key", NeedKey: true, Chat: true, ASR: true,
 		ASRModels: []string{"qwen3-asr-flash"}, asrPath: "/chat/completions",
@@ -109,8 +116,8 @@ var providers = []Provider{
 		key: keyRe(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`), hosts: []string{"ark.cn-beijing.volces.com"}},
 	{ID: "zhipu", Name: "智谱", Where: "cloud", API: "openai", BaseURL: "https://open.bigmodel.cn/api/paas/v4",
 		KeyURL: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys", NeedKey: true, Chat: true, ASR: true,
-		ASRModels: []string{"glm-asr-2512"},
-		key:       keyRe(`^[0-9a-f]{32}\.[0-9A-Za-z]{16}$`), hosts: []string{"open.bigmodel.cn"}},
+		ManualASR: "glm-asr-2512", ASRModels: []string{"glm-asr-2512"},
+		key: keyRe(`^[0-9a-f]{32}\.[0-9A-Za-z]{16}$`), hosts: []string{"open.bigmodel.cn"}},
 	{ID: "moonshot", Name: "Kimi", Where: "cloud", API: "openai", BaseURL: "https://api.moonshot.cn/v1",
 		KeyURL: "https://platform.moonshot.cn/console/api-keys", NeedKey: true, Chat: true,
 		key: keyRe(`^sk-[0-9A-Za-z]{48}$`), hosts: []string{"api.moonshot.cn", "api.moonshot.ai"}},
@@ -297,7 +304,31 @@ type ModelList struct {
 	ASR  []ModelInfo `json:"asr"`
 }
 
-var asrModelRe = regexp.MustCompile(`(?i)whisper|transcri|asr|sensevoice|paraformer|parakeet|voxtral|telespeech|funaudio|speech-to-text`)
+var asrModelRe = regexp.MustCompile(`(?i)whisper|transcri|asr|sensevoice|paraformer|parakeet|voxtral|telespeech|speech[-_]?to[-_]?text|\bstt\b|[_-]stt|scribe[_-]v`)
+var streamOnly = regexp.MustCompile(`(?i)(^|[-_./:])(real[-_]?time|live|stream(ing)?)([-_./:]|$)`)
+
+// Prefer explicit capabilities to a name. A model may support both file
+// and realtime input. Only the former can process a saved recording.
+func fileSpeech(m map[string]any, id string) bool {
+	if audio, ok := m["audio_transcription_capabilities"].(map[string]any); ok {
+		if modes, ok := audio["modes"].([]any); ok && len(modes) != 0 {
+			return slices.Contains(modes, any("offline"))
+		}
+	}
+	if caps, ok := m["capabilities"].(map[string]any); ok {
+		if file, ok := caps["audio_transcription"].(bool); ok {
+			return file
+		}
+		if caps["audio_transcription_realtime"] == true {
+			return false
+		}
+	}
+	kind, _ := m["model_type"].(string)
+	if streamOnly.MatchString(id) || streamOnly.MatchString(kind) {
+		return false
+	}
+	return kind == "audio_stt" || kind == "speech-to-text" || asrModelRe.MatchString(id)
+}
 
 // notChatRe are models that write no text replies: pictures, voices, vectors.
 var notChatRe = regexp.MustCompile(`(?i)embed|rerank|tts|dall-e|gpt-image|imagen|image-|-image|moderation|ocr|realtime|audio|speech|sora|veo|flux|stable-diffusion|kolors|seedream|seedance|wanx|cogview|cogvideo|\bwan\d|video`)
@@ -344,13 +375,17 @@ func suggested(ids []string) []ModelInfo {
 
 // classify sorts a service's /models answer into chat and transcription models.
 func classify(p Provider, data []map[string]any) ModelList {
-	out := ModelList{Chat: []ModelInfo{}, ASR: []ModelInfo{}}
+	out := emptyModels()
+	seen := make(map[string]bool)
 	for _, m := range data {
 		id, _ := m["id"].(string)
-		id = strings.TrimPrefix(id, "models/") // as Gemini lists its own
-		if id == "" || p.ID == "openai" && oldRe.MatchString(id) {
+		if p.ID == "gemini" {
+			id = strings.TrimPrefix(id, "models/")
+		}
+		if strings.TrimSpace(id) == "" || seen[id] || m["active"] == false {
 			continue
 		}
+		seen[id] = true
 		label := ""
 		for _, k := range []string{"magpie_label", "display_name", "name"} {
 			if v, _ := m[k].(string); v != "" && v != id {
@@ -364,15 +399,20 @@ func classify(p Provider, data []map[string]any) ModelList {
 		}
 		kind, _ := m["model_type"].(string) // oMLX says what each model is
 		switch {
-		case kind == "audio_stt" || asrModelRe.MatchString(id):
+		case fileSpeech(m, id):
 			out.ASR = append(out.ASR, info)
-		case kind == "embedding" || notChatRe.MatchString(id):
+		case !p.Chat || kind == "embedding" || notChatRe.MatchString(id) || asrModelRe.MatchString(id) || p.ID == "openai" && oldRe.MatchString(id):
 		default:
 			out.Chat = append(out.Chat, info)
 		}
 	}
 	out.Chat = sortModels(out.Chat, p.Models)
-	out.ASR = sortModels(out.ASR, p.ASRModels)
+	preferred := p.ASRModels
+	if p.ID == "openai" {
+		// Keep the historical implicit model independent of new rankings.
+		preferred = []string{"gpt-transcribe"}
+	}
+	out.ASR = sortModels(out.ASR, preferred)
 	return out
 }
 
@@ -393,6 +433,10 @@ func authorize(req *http.Request, p Provider, key string) {
 	if key == "" {
 		return
 	}
+	if p.API == "elevenlabs" {
+		req.Header.Set("xi-api-key", key)
+		return
+	}
 	if p.API == "anthropic" {
 		req.Header.Set("x-api-key", key)
 		req.Header.Set("anthropic-version", "2023-06-01")
@@ -410,20 +454,25 @@ func getJSON(ctx context.Context, p Provider, address, key string, out any) erro
 	authorize(req, p, key)
 	resp, err := probe.Do(req)
 	if err != nil {
+		if os.IsTimeout(err) || errors.Is(err, context.DeadlineExceeded) {
+			return i18n.Error("获取模型列表超时")
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return i18n.Error("无法连接")
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	switch {
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
 		return i18n.Error("API Key 无效")
 	case resp.StatusCode == 404:
 		return i18n.Error("未提供模型列表")
-	case resp.StatusCode >= 400:
-		return i18n.Error("请求失败（%d）", resp.StatusCode)
+	case resp.StatusCode == 408 || resp.StatusCode == 504 || os.IsTimeout(err) || errors.Is(err, context.DeadlineExceeded):
+		return i18n.Error("获取模型列表超时")
+	case resp.StatusCode < 200 || resp.StatusCode >= 300 || err != nil:
+		return i18n.Error("无法获取模型列表")
 	}
 	if json.Unmarshal(body, out) != nil {
 		return i18n.Error("返回内容不是模型列表")
@@ -431,53 +480,175 @@ func getJSON(ctx context.Context, p Provider, address, key string, out any) erro
 	return nil
 }
 
-// These transcription APIs document specific models. The chat catalog may
-// omit them or include incompatible streaming and asynchronous variants.
+func emptyModels() ModelList { return ModelList{Chat: []ModelInfo{}, ASR: []ModelInfo{}} }
+
+// ListASRModels returns file transcription choices only. An editable
+// example is separate from the list and never substitutes for a reply.
 func ListASRModels(ctx context.Context, p Provider, base, key string) (ModelList, error) {
-	switch p.ID {
-	case "ling", "zhipu", "qwen", "elevenlabs":
-		return ModelList{Chat: []ModelInfo{}, ASR: suggested(p.ASRModels)}, nil
+	if p.ManualASR != "" && p.AtDefault(base) {
+		return emptyModels(), i18n.Error("此服务未提供模型列表")
 	}
-	return ListModels(ctx, p, base, key)
+	list, err := listModels(ctx, p, base, key, true)
+	if err == nil && len(list.ASR) == 0 {
+		err = i18n.Error("未找到文件转写模型")
+	}
+	return list, err
 }
 
-// ListModels asks a service for its models. Without a list of its own, the
-// suggested ones come back with the reason.
+// ListModels asks a service for its models. Only bundled models, CLI
+// aliases and whisper.cpp's fixed request identifier are owned locally.
 func ListModels(ctx context.Context, p Provider, base, key string) (ModelList, error) {
-	fallback := ModelList{Chat: suggested(p.Models), ASR: suggested(p.ASRModels)}
-	if p.API == "claude-cli" || p.ID == "whispercpp" {
-		return fallback, nil
+	return listModels(ctx, p, base, key, false)
+}
+
+func listModels(ctx context.Context, p Provider, base, key string, speech bool) (ModelList, error) {
+	empty := emptyModels()
+	if p.API == "claude-cli" || p.ID == "whispercpp" || p.Where == "builtin" {
+		return ModelList{Chat: suggested(p.Models), ASR: suggested(p.ASRModels)}, nil
 	}
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" {
 		base = p.BaseURL
 	}
 	if base == "" {
-		return fallback, i18n.Error("请填写地址")
+		return empty, i18n.Error("请填写地址")
 	}
+	if ReachOf(p, base, "").Where == "invalid" {
+		return empty, i18n.Error("地址无效")
+	}
+	key = strings.TrimSpace(key)
 	if key == "" && p.ID == "omlx" && p.AtDefault(base) {
 		key = OMLXKey()
 	}
 	if key == "" && p.NeedKey {
-		return fallback, i18n.Error("请填写 API Key")
+		return empty, i18n.Error("请填写 API Key")
 	}
-	var data struct {
-		Data []map[string]any `json:"data"`
+	var data []map[string]any
+	var err error
+	switch {
+	case p.API == "elevenlabs":
+		err = getJSON(ctx, p, base+"/models", key, &data)
+		for _, m := range data {
+			if m != nil {
+				m["id"] = m["model_id"]
+			}
+		}
+	case speech && p.ID == "qwen" && strings.HasSuffix(base, "/compatible-mode/v1"):
+		data, err = qwenSpeechModels(ctx, p, strings.TrimSuffix(base, "/compatible-mode/v1"), key)
+	default:
+		if p.API == "anthropic" {
+			base = anthropicBase(base)
+		}
+		filtered := speech && p.ID == "siliconflow"
+		data, err = modelPages(ctx, p, base+"/models", key, filtered)
 	}
-	base = strings.TrimRight(base, "/")
-	if p.API == "anthropic" {
-		base = anthropicBase(base)
+	if err != nil {
+		return empty, err
 	}
-	if err := getJSON(ctx, p, base+"/models", key, &data); err != nil {
-		return fallback, err
+	if data == nil {
+		return empty, i18n.Error("返回内容不是模型列表")
 	}
-	got := classify(p, data.Data)
-	if len(got.Chat) == 0 {
-		got.Chat = fallback.Chat
+	if len(data) == 0 {
+		return empty, i18n.Error("模型列表为空")
 	}
-	if len(got.ASR) == 0 {
-		got.ASR = fallback.ASR
+	return classify(p, data), nil
+}
+
+// Continue only on the chosen URL. Never follow a server-supplied next
+// link with a credential, and reject a repeated cursor or partial list.
+func modelPages(ctx context.Context, p Provider, endpoint, key string, filtered bool) ([]map[string]any, error) {
+	all := []map[string]any{}
+	query := url.Values{}
+	if filtered {
+		query.Set("sub_type", "speech-to-text")
 	}
-	return got, nil
+	seen := map[string]bool{}
+	for page := 0; page < 100; page++ {
+		var reply struct {
+			Data []map[string]any `json:"data"`
+			More bool             `json:"has_more"`
+			Last string           `json:"last_id"`
+		}
+		address := endpoint
+		if len(query) > 0 {
+			address += "?" + query.Encode()
+		}
+		if err := getJSON(ctx, p, address, key, &reply); err != nil {
+			return nil, err
+		}
+		if reply.Data == nil {
+			break
+		}
+		if filtered {
+			// SiliconFlow's speech-to-text query includes IDs with no
+			// speech marker in the name.
+			for _, m := range reply.Data {
+				if m != nil && m["model_type"] == nil {
+					m["model_type"] = "speech-to-text"
+				}
+			}
+		}
+		all = append(all, reply.Data...)
+		if !reply.More {
+			return all, nil
+		}
+		if reply.Last == "" || seen[reply.Last] || len(reply.Data) == 0 {
+			break
+		}
+		seen[reply.Last] = true
+		cursor := "after"
+		if p.API == "anthropic" {
+			cursor = "after_id"
+		}
+		query.Set(cursor, reply.Last)
+	}
+	return nil, i18n.Error("返回内容不是模型列表")
+}
+
+// DashScope lists models on the same host under its native API. Request
+// ASR, not Realtime-ASR. FileTrans requires a separate asynchronous job.
+func qwenSpeechModels(ctx context.Context, p Provider, root, key string) ([]map[string]any, error) {
+	all := []map[string]any{}
+	read := 0
+	for page := 1; page <= 100; page++ {
+		var reply struct {
+			Success *bool `json:"success"`
+			Output  struct {
+				Total  int `json:"total"`
+				Page   int `json:"page_no"`
+				Models []struct {
+					Model        string
+					Name         string
+					Capabilities []string
+				} `json:"models"`
+			} `json:"output"`
+		}
+		address := root + "/api/v1/models?capabilities=ASR&page_size=20&page_no=" + strconv.Itoa(page)
+		if err := getJSON(ctx, p, address, key, &reply); err != nil {
+			return nil, err
+		}
+		if reply.Success != nil && !*reply.Success {
+			return nil, i18n.Error("无法获取模型列表")
+		}
+		out := reply.Output
+		if out.Models == nil || out.Page != 0 && out.Page != page {
+			break
+		}
+		for _, m := range out.Models {
+			if len(m.Capabilities) > 0 && !slices.Contains(m.Capabilities, "ASR") || strings.Contains(strings.ToLower(m.Model), "filetrans") {
+				continue
+			}
+			all = append(all, map[string]any{"id": m.Model, "name": m.Name, "model_type": "audio_stt"})
+		}
+		read += len(out.Models)
+		if read >= out.Total {
+			return all, nil
+		}
+		if len(out.Models) == 0 {
+			break
+		}
+	}
+	return nil, i18n.Error("返回内容不是模型列表")
 }
 
 // endpointRe is what people paste along with an address: the call itself.
@@ -501,10 +672,14 @@ func FixBase(raw string) string {
 func FindModels(ctx context.Context, p Provider, base, key string) (ModelList, string, error) {
 	base = FixBase(base)
 	list, err := ListModels(ctx, p, base, key)
-	if err != nil && p.Where == "custom" && p.API == "openai" && base != "" && !versioned.MatchString(base) {
-		if again, err2 := ListModels(ctx, p, base+"/v1", key); err2 == nil {
-			return again, base + "/v1", nil
+	if errors.Is(err, i18n.Error("未提供模型列表")) && p.Where == "custom" && p.API == "openai" && base != "" && !versioned.MatchString(base) {
+		list, err = ListModels(ctx, p, base+"/v1", key)
+		if err == nil {
+			base += "/v1"
 		}
+	}
+	if err == nil && len(list.Chat) == 0 {
+		err = i18n.Error("未找到对话模型")
 	}
 	return list, base, err
 }

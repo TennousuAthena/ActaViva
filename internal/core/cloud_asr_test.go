@@ -27,8 +27,8 @@ func TestShortCloudASR(t *testing.T) {
 			}
 			f := &fakeASR{answer: func(int, asrRequest) (int, string) { return 200, `{"text":"a complete sentence."}` }}
 			a.BaseURL = f.start(t) + "/v1"
-			list, err := ListASRModels(t.Context(), ProviderOf(a.Provider), a.BaseURL, a.APIKey)
-			if err != nil || len(list.ASR) != 1 || list.ASR[0].ID != tc.model {
+			list, err := ListASRModels(t.Context(), ProviderOf(a.Provider), "", a.APIKey)
+			if err == nil || len(list.ASR) != 0 || ProviderOf(a.Provider).ManualASR != tc.model {
 				t.Fatal(list, err)
 			}
 			pcm := pcmOf([2]float64{1, 87})
@@ -130,6 +130,13 @@ func TestElevenLabsASR(t *testing.T) {
 	wav := writeWAV(t, pcm)
 	for _, tc := range []struct{ model, lang, code string }{{"scribe_v3", "auto", ""}, {"scribe_v2", "English", "en"}, {"scribe_v3", "Cantonese", "yue"}} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" && r.URL.Path == "/v1/models" {
+				if r.Header.Get("xi-api-key") != "fixture" || r.Header.Get("Authorization") != "" {
+					t.Error("wrong catalog credentials")
+				}
+				io.WriteString(w, `[{"model_id":"scribe_v2"},{"model_id":"scribe_v2_realtime"},{"model_id":"scribe_v3"}]`)
+				return
+			}
 			if r.Method != "POST" || r.URL.Path != "/v1/speech-to-text" || r.Header.Get("xi-api-key") != "fixture" || r.Header.Get("Authorization") != "" {
 				t.Error("unexpected Scribe route or headers")
 			}

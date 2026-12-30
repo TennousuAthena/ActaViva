@@ -581,8 +581,7 @@ export interface Provider {
   maker?: string;
   chat: boolean;
   asr: boolean;
-  models?: string[];
-  asr_models?: string[];
+  manual_asr?: string;
 }
 
 /** PublicASR are the transcription settings without the key. */
