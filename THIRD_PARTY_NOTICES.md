@@ -2,6 +2,22 @@
 
 ActaViva is licensed under the MIT License ([LICENSE](LICENSE)). It builds on the works below, each under its own license. The license texts for the built-in Qwen3-ASR models and bundled components are in [resources/licenses.txt](resources/licenses.txt), which ships inside it (`bun run licenses` collects them).
 
+## TinyASR desktop speech recognition
+
+TinyASR and TinyLID · Apache-2.0
+
+Runtime by dkaraush and contributors, vendored from https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+
+Optional weights from TelegramMessenger: https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
+
+ActaViva changes: desktop cdylib and macOS linking, Units::Char timestamps for ja and yue, Silero frame probabilities for external segmentation.
+
+Silero VAD · Silero Team · MIT · https://github.com/snakers4/silero-vad
+
+Primary training data credited by the model card: YODAS v3 by ESPnet (CC BY 3.0, https://creativecommons.org/licenses/by/3.0/). See https://huggingface.co/datasets/espnet/yodas3 for per-source attribution. ActaViva does not distribute the dataset.
+
+See the [vendored code and modifications](modules/tinyasr/README.md), [Apache-2.0 license](modules/tinyasr/rust/LICENSE) and [Silero MIT notice](licenses/silero-vad/LICENSE).
+
 ## Adapted from Cicada
 
 Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), which is licensed under the Apache License 2.0; its full text is in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). They were rewritten for ActaViva, in Go and Swift, and changed to fit it:

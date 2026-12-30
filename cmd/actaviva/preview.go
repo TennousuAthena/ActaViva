@@ -177,7 +177,7 @@ func (p *previewSession) run(ctx context.Context) {
 		}, func(delta string) {
 			p.update(func(v *LivePreview) { v.add(delta, true); p.book.delta(delta) })
 		})
-	} else if p.asr.Provider == "builtin" && engine != nil {
+	} else if p.asr.Provider == "builtin" && core.LocalPreview(p.asr) && engine != nil {
 		err = p.builtin(ctx, ready)
 	}
 	// A remote service is never opened for preview. If the selected local

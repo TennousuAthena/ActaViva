@@ -8,6 +8,7 @@ Open **Settings → Models → Transcription** and select the recognition langua
 
 | Option | What runs where |
 | --- | --- |
+| Built-in · Lightweight | TinyASR on macOS, Linux and Windows desktops. Download individual language packs for on-device transcription after recording. |
 | Built-in · Standard | Qwen3-ASR 0.6B, MLX 4-bit, about 713 MB on Apple silicon with macOS 15+ |
 | Built-in · High accuracy | Qwen3-ASR 1.7B, MLX 4-bit, about 2.2 GB on the same Macs |
 | Local service | A new Mac library prefers oMLX if a speech model is available. Other desktop options include whisper.cpp and OpenAI-compatible services. Check the address of the server. |
@@ -16,7 +17,11 @@ Open **Settings → Models → Transcription** and select the recognition langua
 
 On desktop, choose a service to see models returned by its API. Search or enter an exact model ID. If the list is empty or unavailable, check the message and retry or enter the ID manually. For transcription, use a model that accepts recorded files. Ant Ling and Zhipu have no documented transcription catalog, so their editable fields start with a name from the service documentation. Saved models stay selected even when absent from the list. The built-in downloads, Claude Code aliases and whisper.cpp work without a catalog request.
 
-The built-in models download on first use. You can download them ahead of time and choose the source under **More options**. Automatic mode tries Hugging Face, then hf-mirror.com. **Settings → About → Third-party licenses** lists the original models, the MLX conversions and the Apache-2.0 license.
+A new library prefers a running local oMLX instance with a speech model, then recommends Lightweight. Existing Qwen and oMLX settings stay unchanged. Under **Built-in → Lightweight**, the suggested pack follows the selected recognition language or, in automatic mode, the system language. Only **Download** starts a transfer. The 20 packs cover 29 of the 30 recognition choices. Filipino is unavailable. Each pack is about 30–38 MiB and may cover several languages. The first download adds about 5.5 MiB for shared speech and language detection. The displayed download size includes these files when needed. Deleting a pack removes all its languages and keeps saved recordings and transcripts.
+
+Automatic detection switches between installed languages at pauses. If a language is confidently detected but missing, install its pack and transcribe again. Choosing a language skips detection. Within-sentence switches, brief replies and noisy meetings may still produce errors. On supported Macs, try Standard or High accuracy for difficult recordings. Lightweight timestamps support sentence playback. Live preview, speaker separation and voiceprints require other engines. On Linux, installed English PocketSphinx remains an offline fallback. System fallback never downloads a pack or uploads audio.
+
+Lightweight verifies downloads with SHA-256. Qwen models download on first use. You can download them ahead of time and choose the source under **More options**. Automatic mode tries Hugging Face, then hf-mirror.com. **Settings → About → Third-party licenses** lists the original models, the MLX conversions and the Apache-2.0 license.
 
 System transcription is enabled by default. If the primary recognizer fails or returns no text, the app can retry the whole recording offline. **Test** checks only the selected service. On Ubuntu, install `pocketsphinx` and `pocketsphinx-en-us` for offline English dictation.
 

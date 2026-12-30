@@ -30,7 +30,7 @@ type SpeechTranscript struct {
 
 // Speech is the engine, set by package main once it starts. It stays nil
 // where there is none (off macOS 15 on Apple silicon): diarizing is then
-// skipped, and voiceprints and the built-in transcription say so.
+// skipped. Saved-file recognition may still be available through NewTiny.
 var Speech SpeechEngine
 
 var errNoSpeech = i18n.Error("此电脑不支持语音引擎")

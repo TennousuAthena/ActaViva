@@ -162,10 +162,10 @@ function SetupASR() {
     load();
     const off = events.speechDownload.on((d) => {
       if (d.state === "done") load();
-      else setEngine((e) => e && { ...e, models: e.models.map((m) => (m.id === d.id ? { ...m, download: d } : m)) });
+      else setEngine((e) => e && { ...e, models: e.models.map((m) => (m.id === d.id || m.download.id === d.id ? { ...m, download: d } : m)) });
     });
     // A choice made in the page below shows here too.
-    const iv = setInterval(() => Library.settings().then(setS).catch(() => {}), 2000);
+    const iv = setInterval(load, 2000);
     return () => { off(); clearInterval(iv); };
   }, []);
   if (!s?.asr.provider || !engine) return html`<b>${tr("选择转写服务")}</b>`;
@@ -174,10 +174,12 @@ function SetupASR() {
   if (!engine.available) return html`<b>${tr("选择转写服务")}</b>`;
   const m = engine.models.find(x => x.id === s.asr.model || x.name.toLowerCase() === (s.asr.model || engine.default).toLowerCase());
   if (!m || m.present) return html`<${Signal} tone="good" text=${tr("内置转写已就绪")} />${m && html`<div class="dim trim" title=${m.id}>${builtinModelLabel(m.id)}</div>`}`;
+  const pack = m.name === "TinyASR" ? engine.packs.find(x => x.id === engine.suggested) : undefined;
+  if (m.name === "TinyASR" && !pack) return html`<b>${tr("请选择语言包")}</b>`;
   const d = m.download;
-  return html`<b>${tr("内置转写需要下载模型")}</b><div class="dim">${builtinModelLabel(m.id)}</div>
+  return html`<b>${tr("内置转写需要下载模型")}</b><div class="dim">${builtinModelLabel(m.id)}${pack && " · " + pack.label}</div>
     ${d.state === "downloading" ? html`<div class="mark-load"><span class="bar" role="progressbar" aria-valuenow=${pct(d.fraction)} aria-valuemin="0" aria-valuemax="100"><i style=${{ width: `${pct(d.fraction)}%` }}></i></span><span class="dim">${d.fraction > 0 ? `${pct(d.fraction)}%` : tr("连接中")}</span></div>`
-      : html`<button class="btn sm mark-do" data-tone=${d.state === "failed" ? "error" : undefined} onClick=${() => Library.downloadSpeechModel(m.name).catch(fail)}>
+      : html`<button class="btn sm mark-do" data-tone=${d.state === "failed" ? "error" : undefined} onClick=${() => Library.downloadSpeechModel(pack?.name || m.name).catch(fail)}>
           <${Icon} of=${d.state === "failed" ? I.error : I.download} />${d.state === "failed" ? tr("下载失败，重试") : tr`下载 · ${Math.round(m.size / 1e6)} MB`}</button>`}`;
 }
 

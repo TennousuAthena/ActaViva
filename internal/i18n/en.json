@@ -1237,5 +1237,20 @@
  "自动检查更新已关闭": "Automatic update checks are off",
  "新版本 {0}": "Version {0} available",
  "录音库正在迁移，请稍后重试": "The library is being transferred. Try again later.",
- "请先停止录音，或在录音库中恢复未保存的录音": "Stop recording or recover unsaved recordings in the library first."
+ "请先停止录音，或在录音库中恢复未保存的录音": "Stop recording or recover unsaved recordings in the library first.",
+ "轻量": "Lightweight",
+ "正在下载": "Downloading",
+ "无法删除语言包": "Couldn’t delete the language pack",
+ "请在「设置 › 模型」中下载语言包": "Download a language pack in Settings › Models",
+ "轻量模型不支持%s": "The lightweight model doesn’t support %s",
+ "请在「设置 › 模型」中下载%s语言包": "Download the %s language pack in Settings › Models",
+ "语言包校验失败，请重新下载": "Language pack verification failed. Download it again.",
+ "无法载入语言包": "Couldn’t load the language pack",
+ "轻量 · TinyASR": "Lightweight · TinyASR",
+ "录音后转写": "After recording",
+ "删除「{0}」语言包？": "Delete the {0} language pack?",
+ "已保存的录音和原文会保留": "Saved recordings and transcripts will be kept.",
+ "语言包": "Language packs",
+ "删除「{0}」语言包": "Delete the {0} language pack",
+ "请选择语言包": "Choose a language pack"
 }

@@ -337,7 +337,9 @@ func readSettings() (Settings, error) {
 	}
 	// A new library transcribes with the engine in the app; one from before
 	// it, which said nothing, keeps oMLX.
-	if s.ASR.Provider == "" && runtime.GOOS == "darwin" {
+	if err != nil && NewTiny != nil && s.ASR.Provider == "" {
+		s.ASR = ASRSettings{Provider: "builtin", Model: TinyModel}
+	} else if s.ASR.Provider == "" && runtime.GOOS == "darwin" {
 		if err != nil {
 			s.ASR = ASRSettings{Provider: "builtin"}
 		} else {

@@ -37,6 +37,14 @@ func primaryTranscript(ctx context.Context, a ASRSettings, wav, lang string, pro
 	case "":
 		return Transcript{}, i18n.Error("请在设置的模型页面选择转写服务")
 	case "builtin":
+		if a.Model == TinyModel {
+			t, err := tinyTranscribe(ctx, wav, lang, progress)
+			if err != nil {
+				return Transcript{}, err
+			}
+			result = localTranscript(wav, NormalizeLanguage(lang), tr("内置 / ")+TinyModel, t)
+			break
+		}
 		if Speech == nil {
 			return Transcript{}, i18n.Error("此电脑不支持内置转写，请在「设置 › 模型」中更换")
 		}
@@ -88,6 +96,10 @@ func recordingTranscript(ctx context.Context, a ASRSettings, wav, lang string, p
 	}
 	if err := ctx.Err(); err != nil {
 		return Transcript{}, err
+	}
+	var missing *tinyMissing
+	if errors.As(primary, &missing) && missing.code != "" {
+		return Transcript{}, primary
 	}
 	if a.DisableSystem || SystemASR == nil || errors.Is(primary, context.Canceled) {
 		return Transcript{}, primary

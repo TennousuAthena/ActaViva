@@ -32,6 +32,13 @@ const add = (name: string, dir: string) => {
 // Put their credit and full license first, sharing the text with dependencies.
 const models = ["0.6B", "1.7B"];
 const modelNotice = [
+  `TinyASR and TinyLID · Apache-2.0
+Runtime by dkaraush and contributors, vendored from https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+Optional weights from TelegramMessenger: https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
+ActaViva changes: desktop cdylib and macOS linking, Units::Char timestamps for ja and yue, Silero frame probabilities for external segmentation.
+Silero VAD · Silero Team · MIT · https://github.com/snakers4/silero-vad
+Primary training data credited by the model card: YODAS v3 by ESPnet (CC BY 3.0, https://creativecommons.org/licenses/by/3.0/). See https://huggingface.co/datasets/espnet/yodas3 for per-source attribution. ActaViva does not distribute the dataset.
+`,
   "Qwen3-ASR · Apache-2.0",
   "ActaViva for macOS · Optional transcription models downloaded on demand",
   "",
@@ -42,6 +49,9 @@ const modelNotice = [
   ...[4, 8].flatMap(bits => models.map(size => "https://huggingface.co/aufklarer/Qwen3-ASR-" + size + "-MLX-" + bits + "bit")),
 ].join("\n");
 found.push({ name: "Qwen3-ASR (originals and MLX conversions)", text: [readFileSync("licenses/Apache-2.0.txt", "utf8").trim()] });
+
+add("TinyASR and TinyLID (runtime and weights)", "modules/tinyasr/rust");
+add("Silero VAD", "licenses/silero-vad");
 
 // The page: package.json's dependencies are what it bundles.
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));

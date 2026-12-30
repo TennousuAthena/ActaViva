@@ -1128,6 +1128,12 @@ func failureText(st string, err error) string {
 		}
 		return failureText(st, failure.primary)
 	}
+	// Pack notices contain only catalog names. Keep the download instruction
+	// even when the translated sentence exceeds the generic length limit.
+	var pack *tinyMissing
+	if errors.As(err, &pack) {
+		return pack.Error()
+	}
 	msg := err.Error()
 	var le *LLMError
 	var own *i18n.Text

@@ -56,7 +56,7 @@ func PreferOMLX(ctx context.Context) {
 		}
 	}
 	_, _ = UpdateSettings(func(s *Settings) {
-		if s.Guide == "new" && s.ASR == (ASRSettings{Provider: "builtin"}) {
+		if s.Guide == "new" && (s.ASR == (ASRSettings{Provider: "builtin"}) || s.ASR == (ASRSettings{Provider: "builtin", Model: TinyModel})) {
 			s.ASR = ASRSettings{Provider: "omlx", BaseURL: defaultASRBase, Model: model}
 		}
 	})

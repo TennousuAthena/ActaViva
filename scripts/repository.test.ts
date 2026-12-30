@@ -69,3 +69,17 @@ test("the offline license list covers every downloadable Qwen ASR model", () => 
     expect(read("THIRD_PARTY_NOTICES.md")).toContain(id);
   }
 });
+
+test("TinyASR ships a pinned local Rust runtime and the model credits", () => {
+  const runtime = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84";
+  const revision = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
+  const manifest = JSON.parse(read("modules/tinyasr/mygo-plugin.json"));
+  expect(manifest.libraries).toEqual([{ name: "tinyasr", build: { cargo: "./rust", args: ["--locked", "--offline"] } }]);
+  expect(read("modules/tinyasr/rust/Cargo.lock")).not.toContain("source =");
+  expect(read("modules/tinyasr/rust/Cargo.toml")).toContain('license = "Apache-2.0"');
+  expect(read("internal/core/tiny_packs.go")).toContain(revision);
+  for (const file of ["THIRD_PARTY_NOTICES.md", "resources/licenses.txt"]) {
+    for (const credit of [runtime, revision, "Units::Char", "Silero VAD", "YODAS v3", "CC BY 3.0"]) expect(read(file)).toContain(credit);
+  }
+  expect(read("resources/licenses.txt")).toContain(read("licenses/silero-vad/LICENSE").trim());
+});

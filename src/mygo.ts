@@ -802,10 +802,10 @@ export interface SpeechModel {
 
 /** SpeechModels are the models of the built-in transcription. */
 export interface SpeechModels {
-  /**
-   * Available is false where the app has no speech engine (off macOS 15
-   * on Apple silicon): the built-in transcription can't be chosen there.
-   */
+  /** Packs lists shared physical downloads once. Suggested is the pack ID for the selected language or system locale. */
+  packs: SpeechModel[];
+  suggested: string;
+  /** Available only describes recognition. Voice features require the separate Apple engine. */
   available: boolean;
   /** Default is the model a recording uses when the settings name none. */
   default: string;
@@ -1080,6 +1080,11 @@ export const Library = {
   deleteKind: bind<[string, string], number>("Library.DeleteKind", (id: string, moveTo: string) => [id, moveTo]),
   /** DeleteTag takes a tag off every recording. */
   deleteTag: bind<[string], number>("Library.DeleteTag", (name: string) => [name]),
+  /**
+   * DeleteTinyPack removes only the named language pack. A recording that
+   * already holds its model in memory may finish without a second download.
+   */
+  deleteTinyPack: bind<[string], void>("Library.DeleteTinyPack", (file: string) => [file]),
   /** DeleteVocab removes a word and returns it, for RestoreVocab. */
   deleteVocab: bind<[string], VocabEntry>("Library.DeleteVocab", (word: string) => [word]),
   /** DeleteVoice moves someone's voiceprint to the trash; the token puts it back. */
