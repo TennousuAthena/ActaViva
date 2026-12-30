@@ -36,7 +36,7 @@ Use the DEB on Ubuntu 24.04. It provides the AppArmor permission WebKitGTK needs
 
 ### Updates
 
-**Upgrading the desktop app from 0.8.4 or earlier?** Quit the old app and install 0.9.0 over it manually. The desktop app identifier changed, so 0.8.4 cannot verify the in-app update. Your recordings stay in place. On macOS, replace ActaViva.app in the same folder, review microphone, system audio and notification permissions, and check Open at Login.
+**Upgrading the desktop app from 0.8.4 or earlier?** Download and install 0.9.0 manually. The desktop app identifier changed, so 0.9.0 has no in-app update package. When 0.8.4 detects the new version, it shows **View release**. Quit the old app before installing over it. Your recordings stay in place. On macOS, replace ActaViva.app in the same folder, review microphone, system audio and notification permissions, and check Open at Login.
 
 **HarmonyOS PC** keeps its original identifier in 0.9.0. Install with the same signing identity and choose **Settings → General → Export library**. Save the unencrypted `.actaviva` file somewhere private. It includes recordings, text and voiceprint features but excludes API keys and the Agent key. Version 1.0.0 will have a new identifier and cannot read the old sandbox. Export again after making changes and keep the old app until you verify the restored library. Version 0.9.0 only offers export.
 
