@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { GuideTargets } from './Guide'
 import { Model, Models, Payload, Reach, Store, LanguageSupport, RecognitionLanguage } from './Store'
@@ -710,6 +711,9 @@ export struct ModelSettings {
       if (this.saving) { LoadingProgress().height(20).width(20).color($r('app.color.accent')) }
       if (!this.draftMode && this.message) { signal(this.message, this.tone) }
     }.width('100%').alignItems(HorizontalAlign.Start).enabled(!this.saving)
-      .onAreaChange((_old: Area, area: Area) => { this.compact = Number(area.width) < 580 })
+      .onAreaChange((_old: Area, area: Area) => {
+        const scale = Math.min(2, (this.getUIContext().getHostContext() as common.UIAbilityContext)?.config?.fontSizeScale ?? 1)
+        this.compact = Number(area.width) < 580 * scale
+      })
   }
 }

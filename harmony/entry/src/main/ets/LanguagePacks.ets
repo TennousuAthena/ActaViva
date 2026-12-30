@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { Models, Store, TinyPack } from './Store'
 import { PackDownloads } from './Transfers'
@@ -65,6 +66,9 @@ export struct LanguagePacks {
     }
   }
 
+  private fontScale(): number {
+    return (this.getUIContext().getHostContext() as common.UIAbilityContext)?.config?.fontSizeScale ?? 1
+  }
   private formatSize(bytes: number): string {
     return String(Math.max(1, Math.ceil(bytes / 1000000))) + ' MB'
   }
@@ -106,21 +110,36 @@ export struct LanguagePacks {
         Column({ space: 8 }) {
           ForEach(this.packs, (pack: TinyPack) => {
             Column({ space: 8 }) {
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text(pack.Recommended ? $r('app.string.pack_recommended', pack.Label) : pack.Label)
-                    .fontSize(16).fontColor($r('app.color.ink'))
-                    .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+              if (this.fontScale() >= 1.4) {
+                Text(pack.Recommended ? $r('app.string.pack_recommended', pack.Label) : pack.Label)
+                  .fontSize(16).fontColor($r('app.color.ink')).width('100%')
+                Row({ space: 12 }) {
                   caption(this.formatSize(pack.Size))
-                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                if (this.downloads.activeFile === pack.File && !this.downloads.deleting) {
-                  action($r('app.string.cancel'), () => this.downloads.cancel())
-                } else if (pack.Present) {
-                  action($r('app.string.delete_item'), () => this.confirmDelete(pack), false, () => !this.downloads.activeFile)
-                } else {
-                  action($r('app.string.download'), () => { this.localFailure = ''; this.downloads.download(pack.File) }, pack.Recommended, () => !this.downloads.activeFile)
-                }
-              }.width('100%').constraintSize({ minHeight: this.mobile ? 56 : 52 })
+                  Blank()
+                  if (this.downloads.activeFile === pack.File && !this.downloads.deleting) {
+                    action($r('app.string.cancel'), () => this.downloads.cancel())
+                  } else if (pack.Present) {
+                    action($r('app.string.delete_item'), () => this.confirmDelete(pack), false, () => !this.downloads.activeFile)
+                  } else {
+                    action($r('app.string.download'), () => { this.localFailure = ''; this.downloads.download(pack.File) }, pack.Recommended, () => !this.downloads.activeFile)
+                  }
+                }.width('100%').constraintSize({ minHeight: this.mobile ? 48 : 44 })
+              } else {
+                Row({ space: 12 }) {
+                  Column({ space: 4 }) {
+                    Text(pack.Recommended ? $r('app.string.pack_recommended', pack.Label) : pack.Label)
+                      .fontSize(16).fontColor($r('app.color.ink'))
+                    caption(this.formatSize(pack.Size))
+                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                  if (this.downloads.activeFile === pack.File && !this.downloads.deleting) {
+                    action($r('app.string.cancel'), () => this.downloads.cancel())
+                  } else if (pack.Present) {
+                    action($r('app.string.delete_item'), () => this.confirmDelete(pack), false, () => !this.downloads.activeFile)
+                  } else {
+                    action($r('app.string.download'), () => { this.localFailure = ''; this.downloads.download(pack.File) }, pack.Recommended, () => !this.downloads.activeFile)
+                  }
+                }.width('100%').constraintSize({ minHeight: this.mobile ? 56 : 52 })
+              }
               if (this.downloads.activeFile === pack.File && !this.downloads.deleting) {
                 Row({ space: 8 }) {
                   Progress({ value: Math.round(this.downloads.progress * 100), total: 100, type: ProgressType.Linear })

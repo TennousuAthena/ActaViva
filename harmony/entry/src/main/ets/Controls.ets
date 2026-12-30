@@ -107,7 +107,7 @@ export function marked(text: string, spans?: number[][]) {
 
 @Builder
 export function segments(items: SegmentButtonV2Items, selected: () => number, change: (i: number) => void) {
-  TabSegmentButtonV2({ items: items, selectedIndex: selected(), $selectedIndex: change, itemMinHeight: LengthMetrics.vp(44), itemMaxFontScale: 1.35 })
+  TabSegmentButtonV2({ items: items, selectedIndex: selected(), $selectedIndex: change, itemMinHeight: LengthMetrics.vp(44), itemMaxFontScale: 1.15 })
     .width('100%')
 }
 

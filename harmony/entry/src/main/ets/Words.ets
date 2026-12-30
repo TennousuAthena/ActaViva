@@ -141,15 +141,15 @@ export struct Vocabulary {
       if (this.preview) {
         caption(() => $r('app.string.word_summary', String(this.preview!.added), String(this.preview!.updated), String(this.preview!.skipped?.length || 0)))
       }
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         action($r('app.string.cancel'), () => { this.pasted = ''; this.pasting = false; this.preview = undefined })
         action(() => this.preview ? $r('app.string.import_file') : $r('app.string.preview_words'), () => this.paste(!!this.preview), true, () => !!this.pasted.trim())
-      }
+      }.width('100%')
     } else {
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         action($r('app.string.paste_words'), () => { this.pasting = true })
         if (this.mobile) { action($r('app.string.mobile_word_file'), () => this.pickFile()) }
-      }
+      }.width('100%')
     }
     if (this.undoImport) { action($r('app.string.undo'), () => this.submit('undoPaste', { index: this.undoImport })) }
     else if (this.data.removed?.word) {

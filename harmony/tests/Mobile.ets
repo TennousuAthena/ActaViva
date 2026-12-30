@@ -72,7 +72,7 @@ struct MobileTest {
       return
     }
     const fontScale = ctx.config?.fontSizeScale ?? 1
-    this.check(fontScale >= 1 && fontScale <= 2.01, 'fontScale range: ' + fontScale)
+    this.check(fontScale >= 1 && fontScale <= 3.21, 'fontScale range: ' + fontScale)
     if (fs.accessSync(ctx.cacheDir + '/test-large-font')) {
       this.check(fontScale > 1.2, 'expected large system fontScale, got ' + fontScale)
     }

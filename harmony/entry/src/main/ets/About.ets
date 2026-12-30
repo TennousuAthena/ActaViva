@@ -123,13 +123,13 @@ export struct About {
               }
             }
             if (this.project.version) {
-              Row({ space: 8 }) {
+              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(2) } }) {
                 Text($r('app.string.version_text', this.project.version)).fontSize(14).fontColor($r('app.color.dim'))
                 if (this.project.commit) {
                   Text('·').fontSize(14).fontColor($r('app.color.dim'))
                   Text(this.project.commit).fontSize(14).fontFamily('monospace').fontColor($r('app.color.dim'))
                 }
-              }.onClick(() => this.copy(this.project.build)).accessibilityDescription($r('app.string.copy_version'))
+              }.width('100%').onClick(() => this.copy(this.project.build)).accessibilityDescription($r('app.string.copy_version'))
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           if (!this.mobile) {
