@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { detectTarget, github, latestStable, latestURL, preferredDownload, stableRelease } from '../website/release';
+import { detectLanguage, languages, matchLanguage } from '../website/site';
 
 const tag = 'v0.8.3';
 const filenames = [
@@ -110,4 +111,41 @@ test('the static site advertises the repository card before JavaScript starts', 
   expect(html).toContain('name="twitter:card" content="summary_large_image"');
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 640]);
   expect(png.length).toBeLessThan(1_000_000);
+});
+
+test('auto-detect browser language with Hans/Hant script tags and honor explicit ?lang overrides', () => {
+  expect(Object.keys(languages)).toEqual(['zh-Hans', 'zh-Hant', 'en']);
+  for (const tag of ['zh-Hans', 'zh-Hans-CN', 'zh-Hans-HK', 'zh-Hans-SG', 'zh-CN', 'zh-SG', 'zh-MY', 'zh', 'zh_CN', 'zh-CHS', 'yue-Hans', 'yue-CN']) {
+    expect(matchLanguage(tag), tag).toBe('zh-Hans');
+  }
+  for (const tag of ['zh-Hant', 'zh-Hant-TW', 'zh-Hant-HK', 'zh-Hant-MO', 'zh-Hant-US', 'zh-Hant-CN', 'zh-TW', 'zh-HK', 'zh-MO', 'zh_HK', 'zh_MO', 'zh-CHT', 'yue', 'yue-HK', 'yue-Hant-HK', 'zh-yue']) {
+    expect(matchLanguage(tag), tag).toBe('zh-Hant');
+  }
+  for (const tag of ['en', 'en-US', 'en-GB', 'en_AU']) {
+    expect(matchLanguage(tag), tag).toBe('en');
+  }
+  for (const tag of ['', '  ', 'ja-JP', 'ko-KR', 'fr-FR', null, undefined]) {
+    expect(matchLanguage(tag), String(tag)).toBeUndefined();
+  }
+
+  expect(detectLanguage('', ['zh-CN', 'en-US'])).toBe('zh-Hans');
+  expect(detectLanguage('', ['zh-HK', 'en-GB'])).toBe('zh-Hant');
+  expect(detectLanguage('', ['zh-MO', 'pt-PT'])).toBe('zh-Hant');
+  expect(detectLanguage('', ['zh-TW', 'en-US'])).toBe('zh-Hant');
+  expect(detectLanguage('', ['zh-Hant-HK', 'en-US'])).toBe('zh-Hant');
+  expect(detectLanguage('', ['zh-Hans-HK', 'en-US'])).toBe('zh-Hans');
+  expect(detectLanguage('', ['ja-JP', 'zh-HK', 'en-US'])).toBe('zh-Hant');
+  expect(detectLanguage('', ['ja-JP', 'en-US', 'zh-CN'])).toBe('en');
+  expect(detectLanguage('', ['en-US', 'zh-CN'])).toBe('en');
+  expect(detectLanguage('', ['ja-JP', 'fr-FR'])).toBe('en');
+  expect(detectLanguage('', [])).toBe('en');
+
+  expect(detectLanguage('?lang=zh-Hant', ['zh-CN'])).toBe('zh-Hant');
+  expect(detectLanguage('?lang=zh-Hans', ['en-US'])).toBe('zh-Hans');
+  expect(detectLanguage('?lang=en', ['zh-CN'])).toBe('en');
+  expect(detectLanguage('?lang=zh-HK', ['zh-CN'])).toBe('zh-Hant');
+  expect(detectLanguage('?lang=zh-MO', ['zh-CN'])).toBe('zh-Hant');
+  expect(detectLanguage('?lang=zh-TW', ['zh-CN'])).toBe('zh-Hant');
+  expect(detectLanguage('?lang=zh-CN', ['en-US'])).toBe('zh-Hans');
+  expect(detectLanguage('?lang=invalid', ['zh-HK'])).toBe('zh-Hant');
 });

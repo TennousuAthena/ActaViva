@@ -24,7 +24,7 @@
   scroll-padding-top: 24px;
   -webkit-font-smoothing: antialiased;
 }
-:root:lang(zh-TW) { font-family: Geist, 'PingFang TC', 'Microsoft JhengHei', sans-serif; }
+:root:lang(zh-Hant) { font-family: Geist, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', sans-serif; }
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #181818;
