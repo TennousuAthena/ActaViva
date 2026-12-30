@@ -4,7 +4,7 @@
 
 ## Choose a transcription engine
 
-Open **Settings → Models → Transcription** and select the recognition language. When background noise is high in a multilingual recording, selecting the main language is more reliable. For offline use, prepare the model or language pack before the meeting. A language model is optional.
+Open **Settings → Models → Transcription** and select the recognition language. When multiple languages are mixed, utterances are very short, or background noise is high, selecting the main language is more reliable. For offline use, prepare the model or language pack before the meeting. A language model is optional.
 
 | Option | What runs where |
 | --- | --- |

@@ -186,6 +186,10 @@ type capturedMultipart struct {
 }
 
 func startCaptureASR(t *testing.T) (string, *capturedMultipart) {
+	return startCaptureASRFunc(t, func(int, []string) (int, string) { return 200, `{"text":"ok"}` })
+}
+
+func startCaptureASRFunc(t *testing.T, reply func(n int, fields []string) (int, string)) (string, *capturedMultipart) {
 	t.Helper()
 	cap := &capturedMultipart{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -215,10 +219,13 @@ func startCaptureASR(t *testing.T) (string, *capturedMultipart) {
 			}
 		}
 		cap.mu.Lock()
+		idx := len(cap.requests)
 		cap.paths = append(cap.paths, r.URL.Path)
 		cap.requests = append(cap.requests, fields)
 		cap.mu.Unlock()
-		fmt.Fprint(w, `{"text":"ok"}`)
+		status, body := reply(idx, fields)
+		w.WriteHeader(status)
+		fmt.Fprint(w, body)
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL, cap
@@ -268,6 +275,14 @@ func TestASRProviderRequestParameters(t *testing.T) {
 			a := ASRSettings{Provider: tc.provider, BaseURL: base, Model: tc.model, APIKey: "fixture"}
 			if _, err := RecognizeService(t.Context(), a, wav, tc.lang, false, nil); err != nil {
 				t.Fatal(err)
+			}
+			if tc.provider == "omlx" && tc.lang == "auto" {
+				// Two-pass oMLX auto-detect sends a max_tokens=6 language probe first, then the recognition request.
+				wantProbe := []string{"model=" + tc.model, "max_tokens=6"}
+				if len(cap.requests) != 2 || cap.paths[0] != tc.wantPath || !slices.Equal(cap.requests[0], wantProbe) || !slices.Equal(cap.requests[1], tc.wantFields) {
+					t.Fatalf("omlx auto requests=%v, want probe=%v + rec=%v", cap.requests, wantProbe, tc.wantFields)
+				}
+				return
 			}
 			if len(cap.requests) != 1 || cap.paths[0] != tc.wantPath || !slices.Equal(cap.requests[0], tc.wantFields) {
 				t.Fatalf("path=%v fields=%v, want path=%s fields=%v", cap.paths, cap.requests, tc.wantPath, tc.wantFields)
@@ -370,42 +385,114 @@ func TestAutoDetectChunkingPreservesShortRepliesAndCloudParity(t *testing.T) {
 		}
 	}
 
-	// 2. Short sentence sandwiched between two long sentences of another
-	// language (0.4 s pauses): oMLX auto-detect keeps the short middle sentence
-	// in its own chunk instead of absorbing it into the long neighbors.
+	// 2. Short Chinese sentence sandwiched between two long English sentences
+	// (0.4 s pauses): pass 1 probes all three with max_tokens=6, does not
+	// override the short middle sentence to English, and pass 2 recognizes all
+	// three separately with their own detected languages while reporting
+	// strictly non-decreasing progress.
 	sandwiched := writeWAV(t, pcmOf(
 		[2]float64{1, 5.5}, [2]float64{0, 0.4}, [2]float64{1, 1.4}, [2]float64{0, 0.4}, [2]float64{1, 5.5},
 	))
-	urlAuto, capAuto := startCaptureASR(t)
-	var progressSteps []int
-	trAuto, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlAuto + "/v1", APIKey: "k"}, sandwiched, "auto", false, func(done, total int) {
-		progressSteps = append(progressSteps, done*100+total)
+	probeLangs := []string{"English", "Chinese", "English"}
+	urlAuto, capAuto := startCaptureASRFunc(t, func(n int, _ []string) (int, string) {
+		if n < 3 {
+			return 200, fmt.Sprintf(`{"text":"p","language":%q}`, probeLangs[n])
+		}
+		return 200, `{"text":"ok"}`
 	})
-	if err != nil || trAuto.Chunks != 3 || len(capAuto.requests) != 3 {
-		t.Fatalf("oMLX auto sandwiched chunks = %d (reqs=%d), err=%v; want 3", trAuto.Chunks, len(capAuto.requests), err)
+	var lastProgress float64
+	var progressCount int
+	trAuto, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlAuto + "/v1", APIKey: "k"}, sandwiched, "auto", false, func(done, total int) {
+		frac := float64(done) / float64(total)
+		if frac < lastProgress {
+			t.Errorf("progress went backwards: %v -> %v", lastProgress, frac)
+		}
+		lastProgress = frac
+		progressCount++
+	})
+	if err != nil || trAuto.Chunks != 3 || len(capAuto.requests) != 6 || progressCount != 6 || lastProgress != 1 {
+		t.Fatalf("oMLX auto sandwiched: chunks=%d reqs=%d progressCount=%d last=%v err=%v", trAuto.Chunks, len(capAuto.requests), progressCount, lastProgress, err)
 	}
-	if !slices.Equal(progressSteps, []int{103, 203, 303}) {
-		t.Fatalf("unexpected progress steps: %v", progressSteps)
+	for i := range 3 {
+		if !slices.Contains(capAuto.requests[i], "max_tokens=6") {
+			t.Fatalf("probe %d missing max_tokens=6: %v", i, capAuto.requests[i])
+		}
+		if want := "language=" + probeLangs[i]; !slices.Contains(capAuto.requests[3+i], want) {
+			t.Fatalf("pass 2 chunk %d = %v, want %s", i, capAuto.requests[3+i], want)
+		}
 	}
 
-	// 3. Impulsive bursts shorter than omlxAutoMinRaw (e.g. 50 ms knock) are
+	// 3. Monolingual recording: when every sentence probes as Chinese, pass 2
+	// merges them into the exact same baseline chunks and requests as manually
+	// pinning Chinese.
+	monoURL, monoCap := startCaptureASRFunc(t, func(n int, _ []string) (int, string) {
+		if n < 3 {
+			return 200, `{"text":"p","language":"Chinese"}`
+		}
+		return 200, `{"text":"ok"}`
+	})
+	trMono, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: monoURL + "/v1", APIKey: "k"}, sandwiched, "auto", false, nil)
+	if err != nil || trMono.Chunks != 1 || len(monoCap.requests) != 4 {
+		t.Fatalf("monolingual merge: chunks=%d reqs=%d err=%v, want 1 chunk (3 probes + 1 rec)", trMono.Chunks, len(monoCap.requests), err)
+	}
+
+	// Compare pass 2 request against manually pinning Chinese (must match exactly).
+	urlPinned, capPinned := startCaptureASR(t)
+	trPinned, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlPinned + "/v1", APIKey: "k"}, sandwiched, "Chinese", false, nil)
+	if err != nil || trPinned.Chunks != 1 || len(capPinned.requests) != 1 {
+		t.Fatalf("oMLX pinned sandwiched chunks = %d (reqs=%d), err=%v; want 1", trPinned.Chunks, len(capPinned.requests), err)
+	}
+	if !slices.Equal(monoCap.requests[3], capPinned.requests[0]) {
+		t.Fatalf("monolingual pass 2 = %v, pinned = %v; must match exactly", monoCap.requests[3], capPinned.requests[0])
+	}
+
+	// 4. Pass 1 failure or missing language falls back to standalone auto-detect
+	// for that sentence without failing the transcription; retries in pass 1 work.
+	var probeAttempts int
+	fbURL, fbCap := startCaptureASRFunc(t, func(_ int, fields []string) (int, string) {
+		if slices.Contains(fields, "max_tokens=6") {
+			probeAttempts++
+			switch probeAttempts {
+			case 1:
+				return 500, "temporary error" // sentence 0 attempt 1 -> retried
+			case 2:
+				return 200, `{"text":"p","language":"Chinese"}` // sentence 0 attempt 2 succeeds
+			case 3, 4, 5:
+				return 500, "probe failed" // sentence 1 fails all 3 tries -> falls back to standalone auto
+			default:
+				return 200, `{"text":"p"}` // sentence 2 omits language -> falls back to standalone auto
+			}
+		}
+		return 200, `{"text":"ok"}`
+	})
+	trFB, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: fbURL + "/v1", APIKey: "k"}, sandwiched, "auto", false, nil)
+	if err != nil || trFB.Chunks != 3 {
+		t.Fatalf("pass 1 fallback: chunks=%d err=%v, want 3 chunks without failure", trFB.Chunks, err)
+	}
+	var pass2 [][]string
+	for _, req := range fbCap.requests {
+		if !slices.Contains(req, "max_tokens=6") {
+			pass2 = append(pass2, req)
+		}
+	}
+	if len(pass2) != 3 || !slices.Contains(pass2[0], "language=Chinese") ||
+		slices.ContainsFunc(pass2[1], func(s string) bool { return strings.HasPrefix(s, "language=") }) ||
+		slices.ContainsFunc(pass2[2], func(s string) bool { return strings.HasPrefix(s, "language=") }) {
+		t.Fatalf("pass 1 fallback pass2 requests = %v; want [Chinese, auto, auto]", pass2)
+	}
+
+	// 5. Impulsive bursts shorter than omlxAutoMinRaw (e.g. 50 ms knock) are
 	// filtered out instead of sent as standalone chunks.
 	knocks := writeWAV(t, pcmOf(
 		[2]float64{0, 0.8}, [2]float64{1, 0.05}, [2]float64{0, 0.8}, [2]float64{1, 1.5}, [2]float64{0, 0.8},
 	))
 	urlKnocks, capKnocks := startCaptureASR(t)
 	trKnocks, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlKnocks + "/v1", APIKey: "k"}, knocks, "auto", false, nil)
-	if err != nil || trKnocks.Chunks != 1 || len(capKnocks.requests) != 1 {
-		t.Fatalf("oMLX auto with 50ms knock: chunks=%d reqs=%d err=%v, want 1", trKnocks.Chunks, len(capKnocks.requests), err)
+	if err != nil || trKnocks.Chunks != 1 || len(capKnocks.requests) != 2 {
+		t.Fatalf("oMLX auto with 50ms knock: chunks=%d reqs=%d err=%v, want 1 chunk (1 probe + 1 rec)", trKnocks.Chunks, len(capKnocks.requests), err)
 	}
 
-	// 4. Pinned oMLX and all cloud providers keep exact 0cc040d chunking.
-	urlPinned, capPinned := startCaptureASR(t)
-	trPinned, err := RecognizeService(t.Context(), ASRSettings{Provider: "omlx", BaseURL: urlPinned + "/v1", APIKey: "k"}, sandwiched, "Chinese", false, nil)
-	if err != nil || trPinned.Chunks != 1 || len(capPinned.requests) != 1 {
-		t.Fatalf("oMLX pinned sandwiched chunks = %d (reqs=%d), err=%v; want 1", trPinned.Chunks, len(capPinned.requests), err)
-	}
-
+	// 6. All cloud providers keep exact 0cc040d single-pass chunking.
 	for _, provider := range []string{"openai", "groq", "mistral", "elevenlabs", "ling", "zhipu", "siliconflow", "custom"} {
 		u1, c1 := startCaptureASR(t)
 		tr1, err := RecognizeService(t.Context(), ASRSettings{Provider: provider, BaseURL: u1 + "/v1", APIKey: "k"}, sandwiched, "auto", false, nil)
@@ -422,16 +509,16 @@ func TestAutoDetectChunkingPreservesShortRepliesAndCloudParity(t *testing.T) {
 		}
 	}
 
-	// 5. Cancellation stops immediately between auto-detect chunks.
+	// 7. Cancellation stops immediately during pass 1.
 	ctx, cancel := context.WithCancel(t.Context())
 	urlCancel, capCancel := startCaptureASR(t)
 	_, err = RecognizeService(ctx, ASRSettings{Provider: "omlx", BaseURL: urlCancel + "/v1", APIKey: "k"}, sandwiched, "auto", false, func(done, _ int) {
-		if done == 1 {
+		if done > 0 {
 			cancel()
 		}
 	})
 	if err == nil || len(capCancel.requests) != 1 {
-		t.Fatalf("cancel after chunk 1: reqs=%d err=%v, want 1 req + canceled", len(capCancel.requests), err)
+		t.Fatalf("cancel after probe 1: reqs=%d err=%v, want 1 req + canceled", len(capCancel.requests), err)
 	}
 }
 

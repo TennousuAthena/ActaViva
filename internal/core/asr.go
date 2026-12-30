@@ -58,15 +58,15 @@ const (
 	vadMaxChunk   = 60.0
 	vadMinSpeech  = 0.6
 
-	// oMLX automatic detection only: split at sentence pauses so short
-	// utterances in one language are not merged into a longer chunk of
-	// another language. Drop raw bursts shorter than omlxAutoMinRaw (clicks,
-	// knocks) before padding so short replies (>= 0.15 s) are kept while
-	// impulsive noise is not sent for recognition.
-	omlxAutoSilence  = 0.38
-	omlxAutoPad      = 0.15
-	omlxAutoMergeGap = 0.04
-	omlxAutoMinRaw   = 0.10
+	// oMLX automatic detection only: pass 1 splits at sentence pauses to probe
+	// each sentence's language (filtering raw bursts shorter than omlxAutoMinRaw
+	// before padding), then adjacent same-language sentences merge back into
+	// baseline-style contextual chunks for pass 2.
+	omlxAutoSilence    = 0.38
+	omlxAutoPad        = 0.15
+	omlxAutoMergeGap   = 0.04
+	omlxAutoMinRaw     = 0.10
+	omlxProbeMaxTokens = 6
 )
 
 // loopPads are the silences (before, after) a chunk is sent with, tried in
@@ -160,15 +160,38 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 		// silence added on a repetition retry and for sample rounding.
 		limit = 29
 	}
+	baseSilences := silenceSeconds(runs, w.rate, duration)
 	var chunks [][2]float64
-	if j.provider == "omlx" && j.language == "" {
+	var chunkLangs []string
+	twoPass := j.provider == "omlx" && j.language == ""
+	if twoPass {
 		pauses, err := w.silences(vadQuiet, int64(math.Round(omlxAutoSilence*float64(w.rate))))
 		if err != nil {
 			return Transcript{}, err
 		}
-		chunks = buildAutoChunks(duration, silenceSeconds(pauses, w.rate, duration), omlxAutoPad, omlxAutoMergeGap, limit, omlxAutoMinRaw)
+		sents := buildAutoChunks(duration, silenceSeconds(pauses, w.rate, duration), omlxAutoPad, omlxAutoMergeGap, limit, omlxAutoMinRaw)
+		langs := make([]string, len(sents))
+		for i, s := range sents {
+			frames, err := w.cut(s[0], s[1])
+			if err != nil {
+				return Transcript{}, err
+			}
+			detected, err := j.probeLanguage(ctx, frames, w.rate)
+			if err != nil {
+				if ctx.Err() != nil {
+					return Transcript{}, ctx.Err()
+				}
+				logf("transcribe: %s probe %d: %v", filepath.Base(src), i, err)
+			} else {
+				langs[i] = detected
+			}
+			if progress != nil && len(sents) > 0 {
+				progress(200*(i+1)/len(sents), 1000)
+			}
+		}
+		chunks, chunkLangs = mergeProbedChunks(duration, baseSilences, sents, langs, limit)
 	} else {
-		chunks = buildChunks(duration, silenceSeconds(runs, w.rate, duration), vadPad, vadMergeGap, limit, vadMinSpeech)
+		chunks = buildChunks(duration, baseSilences, vadPad, vadMergeGap, limit, vadMinSpeech)
 	}
 	lengths := make([]float64, len(chunks))
 	for i, c := range chunks {
@@ -182,7 +205,11 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 		if err != nil {
 			return Transcript{}, err
 		}
-		text, err := j.transcribe(ctx, frames, w.rate, estimateMaxTokens(c[1]-c[0]))
+		langOverride := j.language
+		if twoPass {
+			langOverride = chunkLangs[i]
+		}
+		text, err := j.transcribeWith(ctx, frames, w.rate, estimateMaxTokens(c[1]-c[0]), langOverride)
 		if err != nil {
 			if ctx.Err() != nil {
 				return Transcript{}, ctx.Err()
@@ -195,7 +222,11 @@ func RecognizeService(ctx context.Context, a ASRSettings, wav, lang string, allo
 		}
 		answers[i] = text
 		if progress != nil {
-			progress(i+1, len(chunks))
+			if twoPass {
+				progress(200+800*(i+1)/len(chunks), 1000)
+			} else {
+				progress(i+1, len(chunks))
+			}
 		}
 	}
 
@@ -326,17 +357,18 @@ func endpointBase(endpoint string) string {
 
 type asrAnswer struct {
 	text     string
+	language string
 	segments []Segment
 }
 
-// transcribe sends one chunk, again with silence around it while the answer
-// is a loop (100 characters or more, over half of them repeats the cleanup
-// takes out), and returns the cleaned text of the best answer: one that
-// isn't a loop, else the longest.
-func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens int) (asrAnswer, error) {
+// transcribeWith sends one chunk with an explicit language ("" for auto),
+// again with silence around it while the answer is a loop (100 characters or
+// more, over half of them repeats the cleanup takes out), and returns the
+// cleaned text of the best answer: one that isn't a loop, else the longest.
+func (j *asrJob) transcribeWith(ctx context.Context, frames []byte, rate, maxTokens int, lang string) (asrAnswer, error) {
 	best, bestClean, bestLen := asrAnswer{}, -1, -1
 	for _, p := range loopPads {
-		raw, err := j.request(ctx, wavBytes(frames, rate, p[0], p[1]), maxTokens)
+		raw, err := j.requestWith(ctx, wavBytes(frames, rate, p[0], p[1]), maxTokens, lang)
 		if err != nil {
 			return asrAnswer{}, err
 		}
@@ -365,13 +397,28 @@ func (j *asrJob) transcribe(ctx context.Context, frames []byte, rate, maxTokens 
 	return best, nil
 }
 
-// request posts a chunk, three tries in all, or one for a test.
+// probeLanguage asks oMLX for just enough tokens to identify a sentence's
+// spoken language without decoding its full text.
+func (j *asrJob) probeLanguage(ctx context.Context, frames []byte, rate int) (string, error) {
+	ans, err := j.requestWith(ctx, wavBytes(frames, rate, 0, 0), omlxProbeMaxTokens, "")
+	if err != nil {
+		return "", err
+	}
+	return ans.language, nil
+}
+
+// request posts a chunk using j.language.
 func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrAnswer, error) {
+	return j.requestWith(ctx, audio, maxTokens, j.language)
+}
+
+// requestWith posts a chunk, three tries in all, or one for a test.
+func (j *asrJob) requestWith(ctx context.Context, audio []byte, maxTokens int, lang string) (asrAnswer, error) {
 	fields := [][2]string{{"model", j.model}}
 	switch {
 	case j.provider == "elevenlabs":
 		fields = [][2]string{{"model_id", j.model}, {"timestamps_granularity", "word"}, {"tag_audio_events", "false"}}
-		if field, val := ASRLanguageParam(j.settings, j.language); field != "" {
+		if field, val := ASRLanguageParam(j.settings, lang); field != "" {
 			fields = append(fields, [2]string{field, val})
 		}
 	case j.provider == "zhipu":
@@ -385,22 +432,26 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrA
 			format = "verbose_json"
 		}
 		fields = append(fields, [2]string{"response_format", format})
-		if field, val := ASRLanguageParam(j.settings, j.language); field != "" {
+		if field, val := ASRLanguageParam(j.settings, lang); field != "" {
 			fields = append(fields, [2]string{field, val})
 		}
 	default:
-		fields = append(fields, [2]string{"max_tokens", strconv.Itoa(max(64, maxTokens))})
-		if field, val := ASRLanguageParam(j.settings, j.language); field != "" {
+		tokens := max(64, maxTokens)
+		if maxTokens > 0 && maxTokens < 64 {
+			tokens = maxTokens
+		}
+		fields = append(fields, [2]string{"max_tokens", strconv.Itoa(tokens)})
+		if field, val := ASRLanguageParam(j.settings, lang); field != "" {
 			fields = append(fields, [2]string{field, val})
 		}
 	}
 	var last error
 	for attempt := 1; attempt <= tries(ctx); attempt++ {
-		text, err := j.post(ctx, fields, audio)
+		text, err := j.post(ctx, fields, audio, lang)
 		if j.verbose && errors.Is(err, errASRFormat) {
 			j.verbose = false
 			fields[1][1] = "json"
-			text, err = j.post(ctx, fields, audio)
+			text, err = j.post(ctx, fields, audio, lang)
 		}
 		if err == nil {
 			return text, nil
@@ -421,13 +472,13 @@ func (j *asrJob) request(ctx context.Context, audio []byte, maxTokens int) (asrA
 
 var errASRFormat = errors.New("unsupported transcription format")
 
-func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte) (asrAnswer, error) {
+func (j *asrJob) post(ctx context.Context, fields [][2]string, audio []byte, lang string) (asrAnswer, error) {
 	var body []byte
 	var contentType string
 	if j.provider == "qwen" {
 		contentType = "application/json"
 		options := map[string]any{"enable_itn": false}
-		if field, val := ASRLanguageParam(j.settings, j.language); field != "" {
+		if field, val := ASRLanguageParam(j.settings, lang); field != "" {
 			options[field] = val
 		}
 		// Inline WAV only. No external file host or public recording URL.
@@ -547,6 +598,7 @@ func parseScribe(raw []byte) (asrAnswer, error) {
 func parseASRAnswer(raw []byte) (asrAnswer, error) {
 	var payload *struct {
 		Text     string
+		Language string
 		Segments json.RawMessage
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
@@ -555,7 +607,7 @@ func parseASRAnswer(raw []byte) (asrAnswer, error) {
 	if payload == nil {
 		return asrAnswer{}, errors.New("empty transcription response")
 	}
-	out := asrAnswer{text: pyTrim(payload.Text)}
+	out := asrAnswer{text: pyTrim(payload.Text), language: NormalizeLanguage(payload.Language)}
 	var parts []struct {
 		Start, End *float64
 		Text       string
@@ -890,6 +942,76 @@ func buildAutoChunks(duration float64, silences [][2]float64, pad, mergeGap, max
 		chunks[i] = [2]float64{pyRound(chunks[i][0], 3), pyRound(chunks[i][1], 3)}
 	}
 	return chunks
+}
+
+// mergeProbedChunks combines adjacent sentences that detected the same
+// non-empty language back into baseline-style contextual chunks. When the
+// entire recording has one language, it returns the exact baseline chunks of
+// buildChunks so requests match manually pinning that language. Sentences with
+// an empty language (probe failed or returned none) stay standalone for
+// individual auto-detection.
+func mergeProbedChunks(duration float64, baseSilences, sents [][2]float64, langs []string, limit float64) ([][2]float64, []string) {
+	if len(sents) == 0 {
+		return nil, nil
+	}
+	only := langs[0]
+	same := only != ""
+	for _, l := range langs[1:] {
+		if l != only {
+			same = false
+			break
+		}
+	}
+	if same {
+		if base := buildChunks(duration, baseSilences, vadPad, vadMergeGap, limit, vadMinSpeech); len(base) > 0 {
+			outLangs := make([]string, len(base))
+			for i := range outLangs {
+				outLangs[i] = only
+			}
+			return base, outLangs
+		}
+	}
+
+	var chunks [][2]float64
+	var chunkLangs []string
+	extraPad := vadPad - omlxAutoPad
+	for i := 0; i < len(sents); {
+		if langs[i] == "" {
+			chunks = append(chunks, sents[i])
+			chunkLangs = append(chunkLangs, "")
+			i++
+			continue
+		}
+		lang := langs[i]
+		j := i + 1
+		for j < len(sents) && langs[j] == lang {
+			j++
+		}
+		lo, hi := sents[i][0], sents[j-1][1]
+		if i == 0 {
+			lo = math.Max(0, lo-extraPad)
+		} else if gap := lo - sents[i-1][1]; gap > 0 {
+			lo -= math.Min(extraPad, gap/2)
+		}
+		if j == len(sents) {
+			hi = math.Min(duration, hi+extraPad)
+		} else if gap := sents[j][0] - hi; gap > 0 {
+			hi += math.Min(extraPad, gap/2)
+		}
+		var inner [][2]float64
+		for _, s := range baseSilences {
+			if s[0] > lo && s[1] < hi {
+				inner = append(inner, [2]float64{s[0] - lo, s[1] - lo})
+			}
+		}
+		sub := buildChunks(hi-lo, inner, vadPad, vadMergeGap, limit, 0)
+		for _, c := range sub {
+			chunks = append(chunks, [2]float64{pyRound(lo+c[0], 3), pyRound(lo+c[1], 3)})
+			chunkLangs = append(chunkLangs, lang)
+		}
+		i = j
+	}
+	return chunks, chunkLangs
 }
 
 // cut is the PCM of a chunk, as the skill's WavCutter takes it: int(start·rate)
