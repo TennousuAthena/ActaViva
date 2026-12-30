@@ -21,6 +21,7 @@ import (
 
 type previewSession interface {
 	Feed(ctx context.Context, pcm []byte, caption func(string, int, int), warn func(string)) error
+	Flush(ctx context.Context, caption func(string, int, int), warn func(string)) error
 	Close()
 }
 
@@ -66,7 +67,7 @@ func (c *captions) stopAll() {
 }
 
 func (c *captions) read(ctx context.Context, dir string, stop bool) (string, error) {
-	batch, err := c.readTurns(ctx, dir, "", 0, true, false, stop)
+	batch, err := c.readTurns(ctx, dir, "", 0, true, false, stop, false)
 	if err != nil {
 		return "", err
 	}
@@ -80,7 +81,7 @@ func (c *captions) read(ctx context.Context, dir string, stop bool) (string, err
 	return strings.Join(text, "\n"), nil
 }
 
-func (c *captions) readTurns(ctx context.Context, dir, session string, fromFrame int, mic, system, stop bool) (PreviewBatch, error) {
+func (c *captions) readTurns(ctx context.Context, dir, session string, fromFrame int, mic, system, stop, flush bool) (PreviewBatch, error) {
 	c.Lock()
 	defer c.Unlock()
 	if core.NewTiny == nil {
@@ -94,15 +95,48 @@ func (c *captions) readTurns(ctx context.Context, dir, session string, fromFrame
 			return PreviewBatch{}, os.ErrInvalid
 		}
 	}
-	if stop {
-		if token > 0 {
-			if c.token == token {
-				c.close()
+	collect := func(batch *PreviewBatch) (func(string, int, int), func(string)) {
+		return func(text string, start, end int) {
+				batch.Turns = append(batch.Turns, core.Line{
+					Start:   float64(c.baseFrame+int64(start)) / 16000,
+					End:     float64(c.baseFrame+int64(end)) / 16000,
+					Speaker: -1,
+					Text:    text,
+				})
+			}, func(w string) {
+				batch.Warn = w
 			}
-		} else if dir == "" || dir == c.dir {
-			c.close()
+	}
+	if stop {
+		match := false
+		if token > 0 {
+			match = c.token == token
+		} else {
+			match = dir == "" || dir == c.dir
 		}
-		return PreviewBatch{}, nil
+		if !match {
+			return PreviewBatch{}, nil
+		}
+		defer c.close()
+		if c.model == nil || c.dir == "" || dir == "" || ctx.Err() != nil {
+			return PreviewBatch{}, nil
+		}
+		if !mic && !system {
+			mic = true
+		}
+		batch := PreviewBatch{Frames: c.offset / 2}
+		onCaption, onWarn := collect(&batch)
+		if buf, err := readLivePCM(c.dir, c.offset, mic, system); err == nil && len(buf) > 0 {
+			c.offset += int64(len(buf))
+			batch.Frames = c.offset / 2
+			if err := c.model.Feed(ctx, buf, onCaption, onWarn); err != nil {
+				return PreviewBatch{}, err
+			}
+		}
+		if err := c.model.Flush(ctx, onCaption, onWarn); err != nil {
+			return PreviewBatch{}, err
+		}
+		return batch, nil
 	}
 	if dir == "" {
 		return PreviewBatch{}, os.ErrInvalid
@@ -144,24 +178,21 @@ func (c *captions) readTurns(ctx context.Context, dir, session string, fromFrame
 		c.close()
 		return PreviewBatch{}, err
 	}
-	if len(buf) == 0 {
-		return PreviewBatch{Frames: c.offset / 2}, nil
-	}
-	c.offset += int64(len(buf))
 	batch := PreviewBatch{Frames: c.offset / 2}
-	err = c.model.Feed(ctx, buf, func(text string, start, end int) {
-		batch.Turns = append(batch.Turns, core.Line{
-			Start:   float64(c.baseFrame+int64(start)) / 16000,
-			End:     float64(c.baseFrame+int64(end)) / 16000,
-			Speaker: -1,
-			Text:    text,
-		})
-	}, func(w string) {
-		batch.Warn = w
-	})
-	if err != nil {
-		c.close()
-		return PreviewBatch{}, err
+	onCaption, onWarn := collect(&batch)
+	if len(buf) > 0 {
+		c.offset += int64(len(buf))
+		batch.Frames = c.offset / 2
+		if err := c.model.Feed(ctx, buf, onCaption, onWarn); err != nil {
+			c.close()
+			return PreviewBatch{}, err
+		}
+	}
+	if flush {
+		if err := c.model.Flush(ctx, onCaption, onWarn); err != nil {
+			c.close()
+			return PreviewBatch{}, err
+		}
 	}
 	return batch, nil
 }
@@ -254,7 +285,7 @@ func RunTinyPreviewLoop(ctx context.Context, r Request, emit func(PreviewBatch))
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		batch, err := c.readTurns(ctx, r.Value, r.Was, r.Index, r.Mic, r.System, false)
+		batch, err := c.readTurns(ctx, r.Value, r.Was, r.Index, r.Mic, r.System, false, false)
 		if err != nil {
 			return err
 		}
@@ -263,6 +294,11 @@ func RunTinyPreviewLoop(ctx context.Context, r Request, emit func(PreviewBatch))
 		}
 		select {
 		case <-ctx.Done():
+			flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if tail, err := c.readTurns(flushCtx, r.Value, r.Was, r.Index, r.Mic, r.System, true, false); err == nil && (len(tail.Turns) > 0 || tail.Warn != "") {
+				emit(tail)
+			}
 			return nil
 		case <-ticker.C:
 		}

@@ -29,6 +29,7 @@ struct MapBranch: Codable, Sendable {
     var requiresFilePass: Bool { get }
     var usesSystemLanguage: Bool { get }
     func open(_ audio: URL, from frame: Int) -> AsyncThrowingStream<LiveUpdate, Error>
+    func pause()
     func finish(at frame: Int)
     func cancel()
 }
@@ -36,6 +37,7 @@ struct MapBranch: Codable, Sendable {
 extension LiveTranscriber {
     var requiresFilePass: Bool { false }
     var usesSystemLanguage: Bool { false }
+    func pause() {}
 }
 
 enum LiveUpdate: Sendable {
@@ -115,6 +117,11 @@ struct CompletedCapture: Encodable, Sendable {
         }
     }
 
+    func pause() {
+        guard !finishing, !failed else { return }
+        source.pause()
+    }
+
     func interrupted() { incomplete = true }
 
     func complete(_ frame: Int, clean: Bool) async -> CompletedCapture {
@@ -123,7 +130,7 @@ struct CompletedCapture: Encodable, Sendable {
             source.finish(at: frame)
             // Do not let a stalled recognizer block saving the audio.
             let timer = Task {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 reading.cancel()
             }
             await reading.value

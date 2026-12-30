@@ -1049,6 +1049,15 @@ extension Screens {
             let packsLink = locate("tiny-packs")
             if !packsLink.waitForExistence(timeout: 4) { app.swipeUp(velocity: .slow) }
             XCTAssertTrue(packsLink.waitForExistence(timeout: 5))
+            if !large {
+                let sizeText = lang == "en" ? "About 37–46 MB" : lang == "zh-Hant" ? "約 37–46 MB" : "约 37–46 MB"
+                XCTAssertTrue(app.staticTexts[sizeText].exists, "missing size text: " + sizeText)
+                let unavailable = lang == "en" ? "System transcription is unavailable. Download a language pack."
+                    : lang == "zh-Hant" ? "系統轉寫無法使用，請下載語言套件。"
+                    : "系统转写不可用，请下载语言包。"
+                XCTAssertTrue(app.staticTexts[unavailable].exists, "missing unavailable footer: " + unavailable)
+                XCTAssertFalse(app.staticTexts["未下载语言包时，系统转写可离线备用。"].exists)
+            }
             try await shot("tiny-downloads-" + tag)
             packsLink.tap()
             let zhAction = locate("pack-action-zh.tzf.gz")

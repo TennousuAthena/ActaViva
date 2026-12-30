@@ -115,8 +115,8 @@ func (p *previewSession) finish() {
 	if p == nil {
 		return
 	}
-	if p.asr.Provider == "omlx" && !p.view.System && p.view.State == "listening" {
-		// Send the protocol's stop and drain the acknowledgement off the UI path.
+	if (p.asr.Provider == "omlx" || (p.asr.Provider == "builtin" && p.asr.Model == core.TinyModel)) && !p.view.System && p.view.State == "listening" {
+		// Send the protocol's stop or flush any buffered clause off the UI path.
 		close(p.frames)
 		time.AfterFunc(2*time.Second, p.cancel)
 	} else {
@@ -246,11 +246,14 @@ func (p *previewSession) tiny(ctx context.Context, ready func()) error {
 	defer stream.Close()
 	p.update(func(v *LivePreview) { v.BuiltinModel = core.TinyModel })
 	ready()
-	return p.feed(ctx, func(pcm []byte) error {
-		return stream.Feed(ctx, pcm, func(text string, first, end int) { p.caption(text, true, first, end) }, func(message string) {
-			p.update(func(v *LivePreview) { v.PackNotice = message })
-		})
-	})
+	onCaption := func(text string, first, end int) { p.caption(text, true, first, end) }
+	onWarn := func(message string) { p.update(func(v *LivePreview) { v.PackNotice = message }) }
+	if err := p.feed(ctx, func(pcm []byte) error {
+		return stream.Feed(ctx, pcm, onCaption, onWarn)
+	}); err != nil {
+		return err
+	}
+	return stream.Flush(ctx, onCaption, onWarn)
 }
 
 func (p *previewSession) builtin(ctx context.Context, ready func()) error {

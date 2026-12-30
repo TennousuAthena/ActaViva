@@ -172,6 +172,7 @@ final class Recorder {
         guard state == .recording || state == .interrupted else { return }
         state = .paused
         drain(release: true)
+        preview?.pause()
         feedback.update(.init(.paused, frames: frames))
     }
 

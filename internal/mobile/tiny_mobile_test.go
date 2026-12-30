@@ -200,9 +200,10 @@ func TestIOSTinyPacksMissingRetryPreviewAndMemoryWarning(t *testing.T) {
 }
 
 type fakePreviewSession struct {
-	id     int
-	fed    int
-	closed atomic.Bool
+	id      int
+	fed     int
+	flushed int
+	closed  atomic.Bool
 }
 
 func (f *fakePreviewSession) Feed(_ context.Context, pcm []byte, caption func(string, int, int), _ func(string)) error {
@@ -210,6 +211,14 @@ func (f *fakePreviewSession) Feed(_ context.Context, pcm []byte, caption func(st
 	f.fed += len(pcm)
 	end := f.fed / 2
 	caption(fmt.Sprintf("s%d:%d-%d", f.id, start, end), start, end)
+	return nil
+}
+
+func (f *fakePreviewSession) Flush(_ context.Context, caption func(string, int, int), _ func(string)) error {
+	f.flushed++
+	if f.fed > 0 {
+		caption(fmt.Sprintf("s%d:flush-%d", f.id, f.flushed), f.fed/2, f.fed/2+160)
+	}
 	return nil
 }
 
@@ -285,9 +294,17 @@ func TestIOSTinyPreviewSessionTokenRace(t *testing.T) {
 		t.Fatalf("session 2 continuation rewound or duplicated: sessions=%d reply=%+v", len(sessions), r3)
 	}
 
-	// 6. Matching stop from Session 2 closes Session 2 cleanly.
-	a.call("tinyPreview", core.F{"value": dir, "was": "2", "index": 0, "enabled": true}, nil)
-	if !sessions[1].closed.Load() {
-		t.Fatal("matching stop from session 2 did not close session 2")
+	// 6. Pause flush keeps Session 2 open and emits buffered tail.
+	var rPause PreviewBatch
+	a.call("tinyPreview", core.F{"value": dir, "was": "2", "index": 6400, "model": "flush", "enabled": false}, &rPause)
+	if sessions[1].closed.Load() || len(rPause.Turns) != 1 || !strings.Contains(rPause.Turns[0].Text, "flush-1") {
+		t.Fatalf("pause flush failed: closed=%v reply=%+v", sessions[1].closed.Load(), rPause)
+	}
+
+	// 7. Matching stop from Session 2 flushes final tail and closes Session 2 cleanly.
+	var rStop PreviewBatch
+	a.call("tinyPreview", core.F{"value": dir, "was": "2", "index": 0, "enabled": true}, &rStop)
+	if !sessions[1].closed.Load() || len(rStop.Turns) != 1 || !strings.Contains(rStop.Turns[0].Text, "flush-2") {
+		t.Fatalf("matching stop from session 2 did not flush and close: closed=%v reply=%+v", sessions[1].closed.Load(), rStop)
 	}
 }
