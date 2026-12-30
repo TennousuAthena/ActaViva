@@ -63,4 +63,75 @@ final class PreviewMixTests: XCTestCase {
         // Resamplers have a short lead-in and tail.
         XCTAssertTrue(result[160..<15840].allSatisfy { abs(Int($0) - 16383) < 100 })
     }
+
+    func testRestartFillsOnlyMissingAudioAndPadsTheEnd() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var now = 0.0
+        let clock = Clock { now }
+        let mix = try XCTUnwrap(PreviewMix())
+        let track = Track(url: folder.appendingPathComponent("system.aac"), clock: clock, preview: mix)
+        let pcm = buffer(16000, frames: 1600, level: 0.5)
+        now = 0.1
+        track.push(pcm)
+        clock.setPaused(true)
+        now += 60
+        track.push(pcm)
+        clock.setPaused(false)
+        track.restarting()
+        now += 0.2 // 100 ms lost during the restart, then 100 ms of sound.
+        track.push(pcm)
+        now += 0.1
+        XCTAssertEqual(track.close(at: clock.elapsed()), 6400)
+        let data = samples(mix.read(elapsed: 0.4, flush: true))
+        XCTAssertEqual(data.count, 6400)
+        XCTAssertEqual(data[800], 16383)
+        XCTAssertEqual(data[2400], 0)
+        XCTAssertEqual(data[4000], 16383)
+        XCTAssertEqual(data[5600], 0)
+    }
+
+    func testLateTapAndRestartStayAlignedInAAC() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var now = 0.0
+        let clock = Clock { now }
+        let mic = Track(url: dir.appendingPathComponent("mic.aac"), clock: clock, preview: nil)
+        let tap = Track(url: dir.appendingPathComponent("system.aac"), clock: clock, preview: nil)
+        mic.restarting()
+        tap.restarting()
+        for i in 0..<400 {
+            if i == 100 {
+                clock.setPaused(true)
+                now += 2
+                clock.setPaused(false)
+            }
+            now += 0.01
+            let pcm = buffer(48000, frames: 480, level: 0)
+            if i == 50 || i == 350 { pcm.floatChannelData![0][0] = 0.9 }
+            mic.push(pcm)
+            if i == 310 { tap.restarting() }
+            if i >= 17 && !(110..<310).contains(i) { tap.push(pcm) }
+        }
+        func peaks(_ track: Track) throws -> [Int] {
+            XCTAssertEqual(track.close(at: clock.elapsed()), 192000)
+            let file = try AVAudioFile(forReading: track.url)
+            let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096))
+            var samples = [Float]()
+            while file.framePosition < file.length {
+                let remaining = file.length - file.framePosition
+                try file.read(into: pcm, frameCount: min(4096, AVAudioFrameCount(remaining)))
+                guard pcm.frameLength > 0 else { break }
+                samples.append(contentsOf: UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
+            }
+            XCTAssertEqual(Int64(samples.count), file.length)
+            return try [24000, 168000].map { position in
+                try XCTUnwrap(samples[position..<(position + 4096)].firstIndex { abs($0) > 0.1 })
+            }
+        }
+        let reference = try peaks(mic)
+        XCTAssertEqual(try peaks(tap), reference)
+    }
 }

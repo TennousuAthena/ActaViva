@@ -247,15 +247,21 @@ struct RecorderFailure: LocalizedError {
 /// Seconds since the session started, pauses left out.
 final class Clock: @unchecked Sendable {
     private let lock = NSLock()
-    private let start = uptime()
+    private let now: () -> Double
+    private let start: Double
     private var pausedAt: Double?
     private var pausedFor = 0.0
+
+    init(now: @escaping () -> Double = uptime) {
+        self.now = now
+        start = now()
+    }
 
     var paused: Bool { lock.withLock { pausedAt != nil } }
 
     func setPaused(_ on: Bool) {
         lock.withLock {
-            let now = uptime()
+            let now = self.now()
             if on, pausedAt == nil { pausedAt = now }
             if !on, let at = pausedAt {
                 pausedFor += now - at
@@ -265,7 +271,7 @@ final class Clock: @unchecked Sendable {
     }
 
     func elapsed() -> Double {
-        lock.withLock { max(0, (pausedAt ?? uptime()) - start - pausedFor) }
+        lock.withLock { max(0, (pausedAt ?? now()) - start - pausedFor) }
     }
 }
 
@@ -278,6 +284,7 @@ final class Meter: @unchecked Sendable {
     private var peak: Float = 0
     private var heard = false
     private var signalSinceRestart = false
+    private var buffers = 0
     private var lastBuffer = 0.0
     private var lastSound = uptime()
 
@@ -296,6 +303,7 @@ final class Meter: @unchecked Sendable {
             peak = max(peak, rms)
             if rms >= Self.heardRMS { heard = true; signalSinceRestart = true }
             lastBuffer = now
+            buffers += 1
             if sound { lastSound = now }
         }
     }
@@ -309,17 +317,24 @@ final class Meter: @unchecked Sendable {
         }
     }
 
-    /// Whether it delivers, and how long it gave only zeros, leaving the level be.
-    func health() -> (running: Bool, quietFor: Double) {
+    /// Read the cumulative count and activity together, independently of UI
+    /// level reads. A restart does not erase earlier buffers on this track.
+    func health() -> (running: Bool, quietFor: Double, buffers: Int) {
         lock.withLock {
             let now = uptime()
-            return (now - lastBuffer < 1.5, now - lastSound)
+            return (now - lastBuffer < 1.5, now - lastSound, buffers)
         }
     }
 
     var everHeard: Bool { lock.withLock { heard } }
 
-    func restarted() { lock.withLock { lastSound = uptime(); signalSinceRestart = false } }
+    func restarted() {
+        lock.withLock {
+            lastSound = uptime()
+            lastBuffer = 0
+            signalSinceRestart = false
+        }
+    }
 
     var hasSignal: Bool { lock.withLock { signalSinceRestart } }
 }
@@ -341,6 +356,7 @@ final class Track: @unchecked Sendable {
     private let preview: PreviewMix?
     private var frames: AVAudioFramePosition = 0
     private var broken = false
+    private var align = false
 
     init(url: URL, clock: Clock, preview: PreviewMix?) {
         self.preview = preview
@@ -358,6 +374,13 @@ final class Track: @unchecked Sendable {
         queue.async { [self] in write(buffer, due: due) }
     }
 
+    // Keep the encoder open across a device restart. Even short gaps matter
+    // here, unlike ordinary scheduling jitter between consecutive buffers.
+    func restarting() {
+        meter.restarted()
+        queue.async { [self] in align = true }
+    }
+
     private func write(_ buffer: AVAudioPCMBuffer, due: Double) {
         guard !broken else { return }
         if file == nil, !open(rate: buffer.format.sampleRate) {
@@ -367,7 +390,8 @@ final class Track: @unchecked Sendable {
         }
         guard let file, let format, let pcm = Self.convert(buffer, to: format, using: &converter), pcm.frameLength > 0 else { return }
         let behind = due * format.sampleRate - Double(pcm.frameLength) - Double(frames)
-        if behind > format.sampleRate / 4 { silence(AVAudioFramePosition(behind), format: format) }
+        if behind > (align ? 0 : format.sampleRate / 4) { silence(AVAudioFramePosition(behind.rounded()), format: format) }
+        align = false
         do {
             try file.write(from: pcm)
             // On the file queue, never the Core Audio thread. The two tracks
@@ -440,9 +464,13 @@ final class Track: @unchecked Sendable {
         }
     }
 
-    /// Writes what is queued and closes the file: the frames it has.
-    func close() -> AVAudioFramePosition {
+    /// Fill a final gap too if the recording ended while a device was down.
+    func close(at seconds: Double = 0) -> AVAudioFramePosition {
         queue.sync {
+            if !broken, let format {
+                let end = AVAudioFramePosition((seconds * format.sampleRate).rounded())
+                if end > frames { silence(end - frames, format: format) }
+            }
             file = nil
             return frames
         }
@@ -542,8 +570,9 @@ final class SystemTap {
         note("system: aggregate has \(CA.channels(agg, input: true)) input channels, the unit \(hardware.mChannelsPerFrame), the output device \(mics)")
         if mics > 0 {
             var map: [Int32] = [Int32(mics), Int32(mics + 1)]
-            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 1,
-                                 &map, UInt32(MemoryLayout<Int32>.size * map.count))
+            status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 1,
+                                          &map, UInt32(MemoryLayout<Int32>.size * map.count))
+            guard status == noErr else { throw fail("can't select the tap channels", status) }
         }
 
         var callback = AURenderCallbackStruct(
@@ -802,6 +831,9 @@ final class Session: @unchecked Sendable {
     private var stopped = false
     private var reopenedForSilence = false
     private var outputSilence = OutputSilence()
+    private var recovery = TapRecovery()
+    private var previousBuffers = 0
+    private var selectedMicPresent = false
     private var loggedSystemSound = false
     private var restart: DispatchWorkItem?
     private var wanted: (mic: Bool, system: Bool) = (false, false)
@@ -829,8 +861,11 @@ final class Session: @unchecked Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         control.sync {
             note("start: mic=\(opts.microphone) system=\(opts.system) micAccess=\(Permissions.microphone())")
-            if opts.system { startSystem() }
-            if opts.microphone { startMic() }
+            // VoiceProcessingIO can add two echo-reference inputs to the
+            // output. An aggregate started before that change stops calling
+            // the HAL unit. Build its channel map only once the mic is up.
+            recovery = TapRecovery(output: CA.defaultOutput())
+            restartSources(microphone: opts.microphone, system: opts.system)
         }
         let f = lock.withLock { flags }
         guard (opts.system && !f.systemFailed) || (opts.microphone && !f.micFailed) else {
@@ -839,14 +874,14 @@ final class Session: @unchecked Sendable {
         }
         listen()
         let timer = DispatchSource.makeTimerSource(queue: control)
-        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
         timer.setEventHandler { [weak self] in self?.checkSilence() }
         timer.resume()
         watch = timer
     }
 
     // On the control queue.
-    private func startSystem() {
+    private func startSystem(retrying: Bool = false) {
         guard #available(macOS 14.2, *) else {
             update { $0.systemFailed = true }
             note("system: needs macOS 14.2")
@@ -854,18 +889,19 @@ final class Session: @unchecked Sendable {
         }
         let t = SystemTap(only: opts.onlyPIDs.map { pid_t($0) })
         let track = systemTrack
+        previousBuffers = track?.meter.health().buffers ?? 0
+        track?.restarting()
+        outputSilence = OutputSilence()
+        loggedSystemSound = false
         t.onAudio = { track?.push($0) }
         t.onRateChange = { [weak self] in self?.schedule(system: true) }
         do {
             try t.start()
             tap = t
-            outputSilence = OutputSilence()
-            track?.meter.restarted()
-            loggedSystemSound = false
             note("system: tap started, echo=\(mic?.echoCancel ?? false) access=\(Permissions.system())")
-            update { $0.systemFailed = false; $0.systemName = t.deviceName }
+            update { $0.systemFailed = false; $0.systemSilent = false; $0.systemName = t.deviceName }
         } catch {
-            update { $0.systemFailed = true }
+            update { $0.systemFailed = !retrying }
             note(error.localizedDescription)
         }
     }
@@ -879,38 +915,52 @@ final class Session: @unchecked Sendable {
     // On the control queue.
     private func startMic() {
         let chosen = opts.microphoneUID.isEmpty ? nil : CA.device(uid: opts.microphoneUID)
+        selectedMicPresent = chosen != nil
         if !opts.microphoneUID.isEmpty, chosen == nil { note("mic: \(opts.microphoneUID) is gone, using the default") }
         guard let device = chosen ?? CA.defaultInput() else {
-            update { $0.micFailed = true }
+            mic = nil
+            update { $0.micFailed = true; $0.echo = false }
             note("mic: no input device")
             return
         }
         let m = mic ?? Mic()
         let track = micTrack
+        track?.restarting()
         m.onAudio = { track?.push($0) }
         m.onChange = { [weak self] in self?.schedule(mic: true) }
         do {
-            if let meter = systemTrack?.meter {
-                note("system: before mic, buffers=\(meter.health().running) signal=\(meter.hasSignal) echo=\(m.echoCancel)")
-            }
-            try m.start(device: device, plain: opts.plain)
-            if let meter = systemTrack?.meter, let output = CA.defaultOutput() {
-                note("system: after mic, buffers=\(meter.health().running) signal=\(meter.hasSignal) echo=\(m.echoCancel) outputInputs=\(CA.channels(output, input: true))")
+            do {
+                try m.start(device: device, plain: opts.plain || recovery.plainMic)
+            } catch where recovery.plainMic && !opts.plain {
+                note("mic: plain input failed, restoring voice processing")
+                try m.start(device: device, plain: false)
             }
             mic = m
-            micTrack?.meter.restarted()
             update { $0.micFailed = false; $0.micName = m.deviceName; $0.echo = m.echoCancel }
         } catch {
-            update { $0.micFailed = true }
+            mic = nil
+            update { $0.micFailed = true; $0.echo = false }
             note(error.localizedDescription)
         }
     }
 
     // On the control queue.
     private func stopSources() {
+        stopSystem()
         mic?.stop()
         mic = nil
-        stopSystem()
+    }
+
+    private func restartSources(microphone: Bool, system: Bool, retrying: Bool = false) {
+        for step in SourceStep.order(microphone: opts.microphone && microphone, system: opts.system,
+                                     refreshTap: system, hasMic: mic != nil, hasTap: tap != nil) {
+            switch step {
+            case .stopTap: stopSystem()
+            case .stopMic: mic?.stop()
+            case .startMic: startMic()
+            case .startTap: startSystem(retrying: retrying)
+            }
+        }
     }
 
     /// Starts sources again once the devices settle: a burst of changes,
@@ -925,14 +975,8 @@ final class Session: @unchecked Sendable {
                 guard let self, !self.stopped else { return }
                 let w = self.wanted
                 self.wanted = (false, false)
-                if w.system {
-                    self.stopSystem()
-                    self.startSystem()
-                }
-                if w.mic {
-                    self.mic?.stop()
-                    self.startMic()
-                }
+                let restoreEcho = self.recovery.changeOutput(to: CA.defaultOutput())
+                self.restartSources(microphone: w.mic || restoreEcho, system: w.system)
             }
             restart = work
             control.asyncAfter(deadline: .now() + 0.5, execute: work)
@@ -953,7 +997,13 @@ final class Session: @unchecked Sendable {
             }),
             (kAudioHardwarePropertyDevices, { [weak self] in
                 guard let self, self.opts.microphone, !self.opts.microphoneUID.isEmpty else { return }
-                if CA.device(uid: self.opts.microphoneUID) == nil || self.lock.withLock({ self.flags.micFailed }) { self.schedule(mic: true) }
+                // Creating a private aggregate also fires this notification.
+                // A disconnected USB mic must not start a restart loop.
+                self.control.async {
+                    guard !self.stopped else { return }
+                    let present = CA.device(uid: self.opts.microphoneUID) != nil
+                    if present != self.selectedMicPresent { self.schedule(mic: true) }
+                }
             }),
         ]
         for (selector, act) in watched {
@@ -965,13 +1015,32 @@ final class Session: @unchecked Sendable {
         }
     }
 
-    // Never restart a working tap on this signal: an active stream may be
-    // sending silence. Report the measured condition, not a permission error.
+    // A stream of zeros can be legitimate. Only missing buffers trigger
+    // recovery, and the first two retries never touch the microphone.
     private func checkSystem() {
-        guard let track = systemTrack, tap != nil, opts.onlyPIDs.isEmpty else { return }
+        guard let track = systemTrack, opts.onlyPIDs.isEmpty,
+              !lock.withLock({ flags.systemFailed }) else { return }
         let h = track.meter.health()
-        let active = !clock.paused && CA.otherOutput()
-        let silent = outputSilence.check(now: uptime(), active: active, quietFor: h.quietFor)
+        let paused = clock.paused
+        let active = !paused && CA.otherOutput()
+        let buffers = h.buffers - previousBuffers
+        previousBuffers = h.buffers
+        let action = recovery.check(now: clock.elapsed(), buffers: buffers, paused: paused,
+                                    active: active, echo: mic?.echoCancel == true)
+        switch action {
+        case .rebuild:
+            note("system: no buffers during playback, rebuilding the tap")
+            restartSources(microphone: false, system: true, retrying: true)
+            return
+        case .plainMic:
+            note("system: still no buffers, retrying with a plain microphone; speaker audio may repeat")
+            restartSources(microphone: true, system: true, retrying: true)
+            return
+        case .none, .warn:
+            break
+        }
+        let zeros = outputSilence.check(now: uptime(), active: active && buffers > 0, quietFor: h.quietFor)
+        let silent = action == .warn || zeros
         if !loggedSystemSound && h.running && track.meter.hasSignal {
             loggedSystemSound = true
             note("system: signal detected, echo=\(mic?.echoCancel ?? false)")
@@ -1001,8 +1070,7 @@ final class Session: @unchecked Sendable {
         if !reopenedForSilence {
             reopenedForSilence = true
             note("mic: silent for \(Int(h.quietFor)) s, opening it again")
-            mic?.stop()
-            startMic()
+            restartSources(microphone: true, system: false)
             return
         }
         if !was {
@@ -1032,6 +1100,7 @@ final class Session: @unchecked Sendable {
     func finish() -> Result {
         control.sync {
             stopped = true
+            clock.setPaused(true)
             restart?.cancel()
             watch?.cancel()
             for (addr, block) in listeners {
@@ -1043,7 +1112,7 @@ final class Session: @unchecked Sendable {
         }
         let seconds = clock.elapsed()
         func path(_ track: Track?) -> String {
-            guard let track, track.close() > 0, FileManager.default.fileExists(atPath: track.url.path) else { return "" }
+            guard let track, track.close(at: seconds) > 0, FileManager.default.fileExists(atPath: track.url.path) else { return "" }
             return track.url.path
         }
         let micPath = path(micTrack), systemPath = path(systemTrack)
