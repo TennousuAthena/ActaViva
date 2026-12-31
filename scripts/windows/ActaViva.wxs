@@ -215,14 +215,39 @@
       </Component>
     </ComponentGroup>
 
+    <!-- Detect existing app-managed Open-at-Login registry values so uninstall
+         only invokes reg.exe for values that actually exist, avoiding harmless
+         Error 0x80070001 entries in MSI uninstall logs. -->
+    <Property Id="HAS_LOGIN_RUN_NEW" Secure="yes">
+      <RegistrySearch Id="FindLoginRunNew" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                      Name="moe.kiwi.actaviva" Type="raw" />
+    </Property>
+    <Property Id="HAS_LOGIN_APPROVAL_NEW" Secure="yes">
+      <RegistrySearch Id="FindLoginApprovalNew" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+                      Name="moe.kiwi.actaviva" Type="raw" />
+    </Property>
+    <Property Id="HAS_LOGIN_RUN_OLD" Secure="yes">
+      <RegistrySearch Id="FindLoginRunOld" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                      Name="dev.actaviva.app" Type="raw" />
+    </Property>
+    <Property Id="HAS_LOGIN_APPROVAL_OLD" Secure="yes">
+      <RegistrySearch Id="FindLoginApprovalOld" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+                      Name="dev.actaviva.app" Type="raw" />
+    </Property>
+
     <!-- Remove app-managed Open-at-Login registry values strictly on true uninstall
          (never on install, repair, or upgrade) using WixToolset.Util's WixQuietExec.
+         Conditioned on HAS_LOGIN_* so reg.exe only runs when the value exists.
          Runs as the current user; failures never block uninstallation. -->
     <SetProperty Id="CleanupLoginRunNew"
                  Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v &quot;moe.kiwi.actaviva&quot; /f"
                  Before="CleanupLoginRunNew"
                  Sequence="execute"
-                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HAS_LOGIN_RUN_NEW" />
     <CustomAction Id="CleanupLoginRunNew"
                   BinaryRef="Wix4UtilCA_$(var.UtilCAArch)"
                   DllEntry="WixQuietExec"
@@ -234,7 +259,7 @@
                  Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run&quot; /v &quot;moe.kiwi.actaviva&quot; /f"
                  Before="CleanupLoginApprovalNew"
                  Sequence="execute"
-                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HAS_LOGIN_APPROVAL_NEW" />
     <CustomAction Id="CleanupLoginApprovalNew"
                   BinaryRef="Wix4UtilCA_$(var.UtilCAArch)"
                   DllEntry="WixQuietExec"
@@ -246,7 +271,7 @@
                  Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v &quot;dev.actaviva.app&quot; /f"
                  Before="CleanupLoginRunOld"
                  Sequence="execute"
-                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HAS_LOGIN_RUN_OLD" />
     <CustomAction Id="CleanupLoginRunOld"
                   BinaryRef="Wix4UtilCA_$(var.UtilCAArch)"
                   DllEntry="WixQuietExec"
@@ -258,7 +283,7 @@
                  Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run&quot; /v &quot;dev.actaviva.app&quot; /f"
                  Before="CleanupLoginApprovalOld"
                  Sequence="execute"
-                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HAS_LOGIN_APPROVAL_OLD" />
     <CustomAction Id="CleanupLoginApprovalOld"
                   BinaryRef="Wix4UtilCA_$(var.UtilCAArch)"
                   DllEntry="WixQuietExec"
@@ -268,13 +293,13 @@
 
     <InstallExecuteSequence>
       <Custom Action="CleanupLoginRunNew" Before="CleanupLoginApprovalNew"
-              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HAS_LOGIN_RUN_NEW" />
       <Custom Action="CleanupLoginApprovalNew" Before="CleanupLoginRunOld"
-              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HAS_LOGIN_APPROVAL_NEW" />
       <Custom Action="CleanupLoginRunOld" Before="CleanupLoginApprovalOld"
-              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HAS_LOGIN_RUN_OLD" />
       <Custom Action="CleanupLoginApprovalOld" Before="InstallFinalize"
-              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HAS_LOGIN_APPROVAL_OLD" />
     </InstallExecuteSequence>
 
     <Feature Id="MainFeature" Title="ActaViva" Level="1">

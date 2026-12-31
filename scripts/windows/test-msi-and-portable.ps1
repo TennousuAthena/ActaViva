@@ -14,10 +14,11 @@ param(
     [string]$CandidateMSI = '',
     [string]$CandidatePortableZip = '',
     [string]$Previous084Exe = 'previous/actaviva-setup-0.8.4-amd64.exe',
-    [string]$PreviousRC1Exe = 'previous/actaviva-setup-0.9.1-amd64.exe'
+    [string]$PreviousRC1Exe = 'previous/actaviva-setup-0.9.1-amd64.exe',
+    [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:UPGRADE_RUNNER -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+if (-not $SelfTest -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:UPGRADE_RUNNER -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows')) {
     throw 'A disposable GitHub-hosted Windows runner is required'
 }
 
@@ -28,32 +29,7 @@ $hklmBase = 'HKLM:\Software\Microsoft\Windows\CurrentVersion'
 $hkcuWowBase = 'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion'
 $hklmWowBase = 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion'
 $extensions = 'm4a mp3 wav aac flac ogg opus amr caf aiff mp4 mov m4v mkv webm'.Split(' ')
-$userPrograms = [Environment]::GetFolderPath('Programs')
-$commonPrograms = [Environment]::GetFolderPath('CommonPrograms')
-$desktop = [Environment]::GetFolderPath('DesktopDirectory')
-$defaultUserDir = Join-Path $env:LOCALAPPDATA 'Programs\ActaViva'
-$defaultMachineDir = Join-Path $env:ProgramFiles 'ActaViva'
-$currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$root = Join-Path $env:RUNNER_TEMP ('actaviva-win-e2e-' + [Guid]::NewGuid().ToString('N'))
-$logs = (New-Item -Path 'windows-e2e-logs' -ItemType Directory -Force).FullName
-$summaryPath = Join-Path $logs 'summary.log'
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
-$shell = New-Object -ComObject WScript.Shell
-$env:MYGO_LOCALE = 'en'
-
-if (-not $CandidateMSI) {
-    $found = @(Get-ChildItem candidate-msi -Recurse -File -Filter 'ActaViva-*-windows-x64.msi')
-    if ($found.Count -ne 1) { throw "Expected 1 x64 MSI, found $($found.Count)" }
-    $CandidateMSI = $found[0].FullName
-}
-if (-not $CandidatePortableZip) {
-    $found = @(Get-ChildItem candidate-windows -Recurse -File -Filter 'ActaViva-*-windows-x64-portable.zip')
-    if ($found.Count -ne 1) { throw "Expected 1 x64 portable zip, found $($found.Count)" }
-    $CandidatePortableZip = $found[0].FullName
-}
-$Previous084Exe = (Resolve-Path $Previous084Exe).Path
-$PreviousRC1Exe = (Resolve-Path $PreviousRC1Exe).Path
-
 $script:CurrentStep = 'init'
 $script:LastMsiLog = ''
 $script:SuiteDeadline = [DateTime]::UtcNow.AddMinutes(15)
@@ -61,6 +37,38 @@ $script:GroupResults = [Collections.Generic.List[hashtable]]::new()
 $otherAppName = 'ActaVivaTestOtherApp'
 $otherAppCmd = '"C:\Program Files\OtherApp\other.exe" --background'
 $otherAppFlag = [byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+if ($SelfTest) {
+    $root = Join-Path ([IO.Path]::GetTempPath()) ('actaviva-win-e2e-selftest-' + [Guid]::NewGuid().ToString('N'))
+    $logs = (New-Item -Path (Join-Path $root 'logs') -ItemType Directory -Force).FullName
+    $summaryPath = Join-Path $logs 'summary.log'
+    $currentSid = 'S-1-5-21-1000-2000-3000-500'
+} else {
+    $userPrograms = [Environment]::GetFolderPath('Programs')
+    $commonPrograms = [Environment]::GetFolderPath('CommonPrograms')
+    $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+    $defaultUserDir = Join-Path $env:LOCALAPPDATA 'Programs\ActaViva'
+    $defaultMachineDir = Join-Path $env:ProgramFiles 'ActaViva'
+    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $root = Join-Path $env:RUNNER_TEMP ('actaviva-win-e2e-' + [Guid]::NewGuid().ToString('N'))
+    $logs = (New-Item -Path 'windows-e2e-logs' -ItemType Directory -Force).FullName
+    $summaryPath = Join-Path $logs 'summary.log'
+    $shell = New-Object -ComObject WScript.Shell
+    $env:MYGO_LOCALE = 'en'
+
+    if (-not $CandidateMSI) {
+        $found = @(Get-ChildItem candidate-msi -Recurse -File -Filter 'ActaViva-*-windows-x64.msi')
+        if ($found.Count -ne 1) { throw "Expected 1 x64 MSI, found $($found.Count)" }
+        $CandidateMSI = $found[0].FullName
+    }
+    if (-not $CandidatePortableZip) {
+        $found = @(Get-ChildItem candidate-windows -Recurse -File -Filter 'ActaViva-*-windows-x64-portable.zip')
+        if ($found.Count -ne 1) { throw "Expected 1 x64 portable zip, found $($found.Count)" }
+        $CandidatePortableZip = $found[0].FullName
+    }
+    $Previous084Exe = (Resolve-Path $Previous084Exe).Path
+    $PreviousRC1Exe = (Resolve-Path $PreviousRC1Exe).Path
+}
 
 function Write-Step([string]$msg) {
     $script:CurrentStep = $msg
@@ -169,7 +177,7 @@ function Get-AllUninstallRecords {
             })
         }
     }
-    return ,$out.ToArray()
+    return $out.ToArray()
 }
 function Get-UserDataRecords {
     $out = [Collections.Generic.List[hashtable]]::new()
@@ -191,7 +199,7 @@ function Get-UserDataRecords {
             }
         }
     }
-    return ,$out.ToArray()
+    return $out.ToArray()
 }
 function Dump-AllUninstallEntries([string]$context) {
     $arp = @(Get-AllUninstallRecords)
@@ -209,6 +217,48 @@ function Dump-AllUninstallEntries([string]$context) {
         Write-Step "    UserData\$($u.SID)\$($u.ProductHex) LocalPackage='$($u.LocalPackage)' InstallLocation='$($u.InstallLocation)'"
     }
 }
+function Test-UninstallStateRecords {
+    param(
+        [hashtable[]]$Arp,
+        [hashtable[]]$UserData,
+        [ValidateSet('ElevatedPerUser', 'PerMachine', 'None')][string]$Scope,
+        [string]$ExpectedProductCode = '',
+        [string]$CurrentUserSid = '',
+        [string]$Context = ''
+    )
+    $arpList = @($Arp | Where-Object { $null -ne $_ })
+    $udList = @($UserData | Where-Object { $null -ne $_ })
+    $legacy = @($arpList | Where-Object { $_.KeyName -in @($oldId, $newId) })
+    Assert-True ($legacy.Count -eq 0) "Legacy NSIS Uninstall entry still present ($Context): $(($legacy | ForEach-Object { "$($_.Hive)\$($_.KeyName)" }) -join ', ')"
+
+    if ($Scope -eq 'None') {
+        Assert-True ($arpList.Count -eq 0) "Expected 0 Uninstall entries ($Context), found $($arpList.Count)"
+        $ownUd = @($udList | Where-Object { $_.SID -in @($CurrentUserSid, 'S-1-5-18') })
+        Assert-True ($ownUd.Count -eq 0) "Expected 0 UserData entries for current user / LocalSystem ($Context), found $($ownUd.Count)"
+        return ''
+    }
+
+    Assert-True ($arpList.Count -eq 1) "Expected exactly 1 Uninstall entry across all hives ($Context), found $($arpList.Count)"
+    $entry = $arpList[0]
+    Assert-True ($entry.KeyName -match '^\{[0-9A-Fa-f-]+\}$') "Expected GUID ProductCode in Uninstall ($Context), got '$($entry.KeyName)'"
+    if ($ExpectedProductCode) {
+        Assert-True ($entry.KeyName -ieq $ExpectedProductCode) "Expected ProductCode $ExpectedProductCode ($Context), got $($entry.KeyName)"
+    }
+
+    if ($Scope -eq 'ElevatedPerUser') {
+        $userUd = @($udList | Where-Object { $_.SID -eq $CurrentUserSid })
+        $sysUd = @($udList | Where-Object { $_.SID -eq 'S-1-5-18' })
+        Assert-True ($userUd.Count -eq 1) "Expected 1 UserData record under current user SID $CurrentUserSid ($Context), found $($userUd.Count)"
+        Assert-True ($sysUd.Count -eq 0) "Unexpected per-machine S-1-5-18 UserData record during per-user install ($Context)"
+    } elseif ($Scope -eq 'PerMachine') {
+        Assert-True ($entry.Hive -eq 'HKLM64') "Expected per-machine Uninstall entry in HKLM64 ($Context), got $($entry.Hive)"
+        $sysUd = @($udList | Where-Object { $_.SID -eq 'S-1-5-18' })
+        $userUd = @($udList | Where-Object { $_.SID -eq $CurrentUserSid })
+        Assert-True ($sysUd.Count -eq 1) "Expected 1 UserData record under S-1-5-18 ($Context), found $($sysUd.Count)"
+        Assert-True ($userUd.Count -eq 0) "Unexpected per-user UserData record under $CurrentUserSid during per-machine install ($Context)"
+    }
+    return $entry.KeyName
+}
 # Windows Installer's RegisterProduct writes ARP Uninstall keys for per-user MSIs
 # to HKCU for non-elevated standard users, and to HKLM64 (with UserData under the
 # current user's SID rather than S-1-5-18) when installed by an elevated admin
@@ -224,47 +274,31 @@ function Assert-UninstallState {
     Dump-AllUninstallEntries $Context
     $arp = @(Get-AllUninstallRecords)
     $ud = @(Get-UserDataRecords)
-    $legacy = @($arp | Where-Object { $_.KeyName -in @($oldId, $newId) })
-    Assert-True ($legacy.Count -eq 0) "Legacy NSIS Uninstall entry still present ($Context): $(($legacy | ForEach-Object { "$($_.Hive)\$($_.KeyName)" }) -join ', ')"
-
-    if ($Scope -eq 'None') {
-        Assert-True ($arp.Count -eq 0) "Expected 0 Uninstall entries ($Context), found $($arp.Count)"
-        $ownUd = @($ud | Where-Object { $_.SID -in @($currentSid, 'S-1-5-18') })
-        Assert-True ($ownUd.Count -eq 0) "Expected 0 UserData entries for current user / LocalSystem ($Context), found $($ownUd.Count)"
-        return ''
-    }
-
-    Assert-True ($arp.Count -eq 1) "Expected exactly 1 Uninstall entry across all hives ($Context), found $($arp.Count)"
-    $entry = $arp[0]
-    Assert-True ($entry.KeyName -match '^\{[0-9A-Fa-f-]+\}$') "Expected GUID ProductCode in Uninstall ($Context), got '$($entry.KeyName)'"
-    if ($ExpectedProductCode) {
-        Assert-True ($entry.KeyName -ieq $ExpectedProductCode) "Expected ProductCode $ExpectedProductCode ($Context), got $($entry.KeyName)"
-    }
-
-    if ($Scope -eq 'ElevatedPerUser') {
-        $userUd = @($ud | Where-Object { $_.SID -eq $currentSid })
-        $sysUd = @($ud | Where-Object { $_.SID -eq 'S-1-5-18' })
-        Assert-True ($userUd.Count -eq 1) "Expected 1 UserData record under current user SID $currentSid ($Context), found $($userUd.Count)"
-        Assert-True ($sysUd.Count -eq 0) "Unexpected per-machine S-1-5-18 UserData record during per-user install ($Context)"
-    } elseif ($Scope -eq 'PerMachine') {
-        Assert-True ($entry.Hive -eq 'HKLM64') "Expected per-machine Uninstall entry in HKLM64 ($Context), got $($entry.Hive)"
-        $sysUd = @($ud | Where-Object { $_.SID -eq 'S-1-5-18' })
-        $userUd = @($ud | Where-Object { $_.SID -eq $currentSid })
-        Assert-True ($sysUd.Count -eq 1) "Expected 1 UserData record under S-1-5-18 ($Context), found $($sysUd.Count)"
-        Assert-True ($userUd.Count -eq 0) "Unexpected per-user UserData record under $currentSid during per-machine install ($Context)"
-    }
-    return $entry.KeyName
+    return Test-UninstallStateRecords -Arp $arp -UserData $ud -Scope $Scope -ExpectedProductCode $ExpectedProductCode -CurrentUserSid $currentSid -Context $Context
 }
 function Assert-MsiLogHasRollback([string]$logPath, [string]$context, [bool]$requireInstallFiles) {
     Assert-True (Test-Path -LiteralPath $logPath) "Missing MSI log at $logPath ($context)"
     if ($requireInstallFiles) {
-        $sawInstall = Select-String -LiteralPath $logPath -Pattern 'ActionStart\(Name=InstallFiles|Doing action: InstallFiles' -Quiet
-        Assert-True $sawInstall "MSI log $logPath did not show InstallFiles executing ($context)"
+        $sawExecInstall = Select-String -LiteralPath $logPath -Pattern 'Executing op: ActionStart\(Name=InstallFiles' -Quiet
+        $sawFileCopy = Select-String -LiteralPath $logPath -Pattern 'Executing op: FileCopy\(' -Quiet
+        Assert-True ($sawExecInstall -and $sawFileCopy) "MSI log $logPath did not execute deferred InstallFiles FileCopy ($context; sawExecInstall=$sawExecInstall sawFileCopy=$sawFileCopy)"
     }
-    $sawRollback = Select-String -LiteralPath $logPath -Pattern 'Action: Rollback|Executing op: ActionStart\(Name=Rollback|Rollback:|RollbackCleanup' -Quiet
-    Assert-True $sawRollback "MSI log $logPath did not record rollback execution ($context)"
+    $sawRollback = Select-String -LiteralPath $logPath -Pattern 'Executing op: ActionStart\(Name=Rollback|Rolling back action:|Action: Rollback' -Quiet
+    Assert-True $sawRollback "MSI log $logPath did not record actual rollback execution ($context)"
+}
+function Format-MsiArguments([string]$action, [string]$msi, [string]$extra, [string]$logFile) {
+    Assert-True (-not [string]::IsNullOrWhiteSpace($action)) 'Format-MsiArguments requires non-empty action'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($msi)) 'Format-MsiArguments requires non-empty msi path'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($logFile)) 'Format-MsiArguments requires non-empty log path'
+    $parts = @($action, "`"$msi`"")
+    if (-not [string]::IsNullOrWhiteSpace($extra)) { $parts += $extra }
+    $parts += @('/qn', '/norestart', '/l*v', "`"$logFile`"")
+    return ($parts -join ' ')
 }
 function Invoke-Proc($file, $arguments, $step, [int[]]$expected = @(0), [int]$timeoutSec = 120) {
+    if ($file -ieq 'msiexec.exe') {
+        Assert-True (-not [string]::IsNullOrWhiteSpace([string]$arguments)) "$step received empty arguments for msiexec.exe"
+    }
     Write-Step "$step : $file $arguments"
     $info = [Diagnostics.ProcessStartInfo]::new($file, $arguments)
     $info.UseShellExecute = $false
@@ -283,10 +317,8 @@ function Invoke-Proc($file, $arguments, $step, [int[]]$expected = @(0), [int]$ti
 function Invoke-Msi([string]$action, [string]$msi, [string]$extra, [string]$step, [int[]]$expected = @(0), [int]$timeoutSec = 120) {
     $logFile = Join-Path $logs (($step -replace '[^a-zA-Z0-9_-]', '_') + '.msi.log')
     $script:LastMsiLog = $logFile
-    $parts = @($action, "`"$msi`"")
-    if ($extra) { $parts += $extra }
-    $parts += @('/qn', '/norestart', '/l*v', "`"$logFile`"")
-    return Invoke-Proc 'msiexec.exe' ($parts -join ' ') $step $expected $timeoutSec
+    $argStr = Format-MsiArguments $action $msi $extra $logFile
+    return Invoke-Proc 'msiexec.exe' $argStr $step $expected $timeoutSec
 }
 function Start-GuiWithFileLogs([string]$exe, [string]$homeDir, [string]$vpDir, [string]$roamingAppData, [string]$outFile, [string]$errFile) {
     $origHome = $env:ACTAVIVA_HOME
@@ -499,7 +531,102 @@ function New-FailingRollbackMSI([string]$srcMsi, [string]$dstMsi) {
     [GC]::WaitForPendingFinalizers()
 }
 
+function Invoke-PureHelperSelfTests {
+    Write-Step '=== SELF-TEST: Pure helper verification ==='
+
+    # 1. Verify List.ToArray() pipeline return semantics (empty must count as 0, never 1).
+    $emitList = {
+        param([int]$n)
+        $list = [Collections.Generic.List[hashtable]]::new()
+        for ($i = 0; $i -lt $n; $i++) { $list.Add(@{ Index = $i }) }
+        return $list.ToArray()
+    }
+    Assert-True (@(& $emitList 0).Count -eq 0) 'SelfTest: empty list return must have Count == 0'
+    Assert-True (@(& $emitList 1).Count -eq 1) 'SelfTest: 1-item list return must have Count == 1'
+    Assert-True (@(& $emitList 2).Count -eq 2) 'SelfTest: 2-item list return must have Count == 2'
+    if ($SelfTest) {
+        Assert-True (@(Get-AllUninstallRecords).Count -eq 0) 'SelfTest: Get-AllUninstallRecords on empty hives must have Count == 0'
+        Assert-True (@(Get-UserDataRecords).Count -eq 0) 'SelfTest: Get-UserDataRecords on empty hives must have Count == 0'
+    }
+
+    # 2. Verify Test-UninstallStateRecords across None / ElevatedPerUser / PerMachine / error cases.
+    $sid = 'S-1-5-21-1000-2000-3000-500'
+    $guid1 = '{7CB35F3B-E7E3-49B5-B928-742ABCF053CD}'
+    $guid2 = '{A48641E3-FB96-4352-B962-D4F951971DF7}'
+    $emptyArp = @()
+    $emptyUd = @()
+    $noneRes = Test-UninstallStateRecords -Arp $emptyArp -UserData $emptyUd -Scope None -CurrentUserSid $sid -Context 'selftest-none'
+    Assert-True ($noneRes -eq '') 'SelfTest: Scope=None should return empty string'
+
+    $elevArp = @(@{ Hive = 'HKLM64'; KeyName = $guid1; DisplayName = 'ActaViva' })
+    $userUd = @(@{ SID = $sid; ProductHex = 'HEX1' })
+    $sysUd = @(@{ SID = 'S-1-5-18'; ProductHex = 'HEX1' })
+    $gotCode = Test-UninstallStateRecords -Arp $elevArp -UserData $userUd -Scope ElevatedPerUser -ExpectedProductCode $guid1 -CurrentUserSid $sid -Context 'selftest-elev-user'
+    Assert-True ($gotCode -eq $guid1) 'SelfTest: ElevatedPerUser returned wrong ProductCode'
+    $gotMachine = Test-UninstallStateRecords -Arp $elevArp -UserData $sysUd -Scope PerMachine -ExpectedProductCode $guid1 -CurrentUserSid $sid -Context 'selftest-machine'
+    Assert-True ($gotMachine -eq $guid1) 'SelfTest: PerMachine returned wrong ProductCode'
+
+    $expectThrow = {
+        param([string]$label, [scriptblock]$block)
+        $threw = $false
+        try { & $block | Out-Null } catch { $threw = $true }
+        Assert-True $threw "SelfTest expected failure for: $label"
+    }
+    & $expectThrow 'ElevatedPerUser with empty list' { Test-UninstallStateRecords -Arp @() -UserData @() -Scope ElevatedPerUser -CurrentUserSid $sid -Context 'selftest-empty-elev' }
+    & $expectThrow 'None with leftover entry' { Test-UninstallStateRecords -Arp $elevArp -UserData $userUd -Scope None -CurrentUserSid $sid -Context 'selftest-nonempty-none' }
+    & $expectThrow 'ElevatedPerUser with S-1-5-18 UserData' { Test-UninstallStateRecords -Arp $elevArp -UserData $sysUd -Scope ElevatedPerUser -CurrentUserSid $sid -Context 'selftest-wrong-sid' }
+    & $expectThrow 'PerMachine with HKCU64 entry' { Test-UninstallStateRecords -Arp @(@{ Hive = 'HKCU64'; KeyName = $guid1 }) -UserData $sysUd -Scope PerMachine -CurrentUserSid $sid -Context 'selftest-wrong-hive' }
+    & $expectThrow 'Duplicate entries across hives' { Test-UninstallStateRecords -Arp @(@{ Hive = 'HKLM64'; KeyName = $guid1 }, @{ Hive = 'HKCU64'; KeyName = $guid2 }) -UserData $userUd -Scope ElevatedPerUser -CurrentUserSid $sid -Context 'selftest-dup' }
+    & $expectThrow 'Legacy dev.actaviva.app key present' { Test-UninstallStateRecords -Arp @(@{ Hive = 'HKCU64'; KeyName = $oldId }) -UserData @() -Scope None -CurrentUserSid $sid -Context 'selftest-legacy' }
+
+    # 3. Verify Format-MsiArguments and non-empty guards.
+    $fmt = Format-MsiArguments '/i' 'C:\tmp\Acta Viva.msi' 'ALLUSERS=1' 'C:\logs\t.msi.log'
+    Assert-True ($fmt -eq '/i "C:\tmp\Acta Viva.msi" ALLUSERS=1 /qn /norestart /l*v "C:\logs\t.msi.log"') "SelfTest: unexpected MSI args: $fmt"
+    $fmtNoExtra = Format-MsiArguments '/x' 'C:\tmp\a.msi' '' 'C:\logs\u.msi.log'
+    Assert-True ($fmtNoExtra -eq '/x "C:\tmp\a.msi" /qn /norestart /l*v "C:\logs\u.msi.log"') "SelfTest: unexpected MSI args without extra: $fmtNoExtra"
+    & $expectThrow 'Format-MsiArguments empty action' { Format-MsiArguments '' 'a.msi' '' 'a.log' }
+    & $expectThrow 'Format-MsiArguments empty msi' { Format-MsiArguments '/i' '' '' 'a.log' }
+
+    # 4. Verify Assert-MsiLogHasRollback rejects script-gen-only cancels and accepts real rollbacks.
+    $rbDir = Join-Path $logs 'selftest-logs'
+    New-Item -ItemType Directory -Path $rbDir -Force | Out-Null
+    $scriptGenOnly = Join-Path $rbDir 'scriptgen-only.log'
+    [IO.File]::WriteAllText($scriptGenOnly, "Doing action: InstallFiles`r`nExecuting op: RollbackInfo(,CleanupAction=RollbackCleanup)`r`n", $utf8NoBom)
+    & $expectThrow 'Rollback check rejects script-gen-only cancel' { Assert-MsiLogHasRollback $scriptGenOnly 'selftest-scriptgen' $true }
+
+    $noRollback = Join-Path $rbDir 'no-rollback.log'
+    [IO.File]::WriteAllText($noRollback, "Executing op: ActionStart(Name=InstallFiles,Description=Copying)`r`nExecuting op: FileCopy(SourceName=ActaViva.exe)`r`n", $utf8NoBom)
+    & $expectThrow 'Rollback check rejects install without rollback' { Assert-MsiLogHasRollback $noRollback 'selftest-norollback' $true }
+
+    $realRollback = Join-Path $rbDir 'real-rollback.log'
+    [IO.File]::WriteAllText($realRollback, "Executing op: ActionStart(Name=InstallFiles,Description=Copying)`r`nExecuting op: FileCopy(SourceName=ActaViva.exe)`r`nExecuting op: ActionStart(Name=Rollback,Description=Rolling back)`r`n", $utf8NoBom)
+    Assert-MsiLogHasRollback $realRollback 'selftest-realrollback' $true
+
+    # 5. Verify embedded scripts & source guards using PowerShell's real parser.
+    $selfText = Get-Content -LiteralPath $PSCommandPath -Raw
+    Assert-True ($selfText -notmatch 'return\s+,') 'SelfTest: forbidden unary-comma return found in script'
+    Assert-True ($selfText -notmatch 'function\s+[^\r\n]*\[string\]\$args\b') 'SelfTest: forbidden $args parameter name found in script'
+    foreach ($marker in '$childScript', '$cancelScript') {
+        $rx = [regex]::Escape($marker) + "\s*=\s*@'\r?\n([\s\S]*?)\r?\n'@"
+        $m = [regex]::Match($selfText, $rx)
+        Assert-True $m.Success "SelfTest: could not extract embedded $marker"
+        $parseErrs = $null
+        [void][System.Management.Automation.Language.Parser]::ParseInput($m.Groups[1].Value, [ref]$null, [ref]$parseErrs)
+        Assert-True ($parseErrs.Count -eq 0) "SelfTest: parse errors in embedded ${marker}: $($parseErrs -join '; ')"
+    }
+
+    # 6. Verify Write-Step flushes directly to summary.log.
+    $summaryContent = Read-TextShared $summaryPath
+    Assert-True ($summaryContent -match 'SELF-TEST: Pure helper verification') 'SelfTest: summary.log did not flush immediately'
+    Write-Step '=== SELF-TEST PASS ==='
+}
+
 New-Item -ItemType Directory -Path $root -Force | Out-Null
+Invoke-PureHelperSelfTests
+if ($SelfTest) {
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    exit 0
+}
 
 # Seed an unrelated third-party startup entry to verify MSI uninstall only
 # removes ActaViva's own Run / StartupApproved values and never touches others.
@@ -580,9 +707,10 @@ function Assert-StrictNonAdminHKCU($tag) {
         throw "Non-admin HKCU entry is not an MSI ProductCode ($tag): $($cu64[0].PSChildName)"
     }
 }
-function Run-WaitProc([string]$file, [string]$args, [string]$step, [int[]]$expect = @(0), [int]$timeoutSec = 120) {
-    Log-Child "$step : $file $args"
-    $p = Start-Process -FilePath $file -ArgumentList $args -PassThru
+function Run-WaitProc([string]$file, [string]$arguments, [string]$step, [int[]]$expect = @(0), [int]$timeoutSec = 120) {
+    if ([string]::IsNullOrWhiteSpace($arguments)) { throw "$step received empty arguments for $file" }
+    Log-Child "$step : $file $arguments"
+    $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
     try {
         if (-not $p.WaitForExit($timeoutSec * 1000)) {
             try { $p.Kill($true) } catch {}
@@ -594,8 +722,10 @@ function Run-WaitProc([string]$file, [string]$args, [string]$step, [int[]]$expec
     } finally { $p.Dispose() }
 }
 function Run-Msi($act, $step, [int[]]$expect = @(0)) {
+    if ([string]::IsNullOrWhiteSpace($act) -or [string]::IsNullOrWhiteSpace($msi)) { throw "Run-Msi missing action or msi path ($step)" }
     $lf = "$logDir\$step.msi.log"
-    $null = Run-WaitProc 'msiexec.exe' "$act `"$msi`" /qn /norestart /l*v `"$lf`"" $step $expect 120
+    $msiArgs = "$act `"$msi`" /qn /norestart /l*v `"$lf`""
+    $null = Run-WaitProc 'msiexec.exe' $msiArgs $step $expect 120
     return $lf
 }
 
@@ -661,10 +791,11 @@ try {
     Set-Acl -LiteralPath $exePath -AclObject $exeAcl
 }
 
-$sawInstall = Select-String -LiteralPath $rbLog -Pattern 'ActionStart\(Name=InstallFiles|Doing action: InstallFiles' -Quiet
-$sawRollback = Select-String -LiteralPath $rbLog -Pattern 'Action: Rollback|Executing op: ActionStart\(Name=Rollback|Rollback:|RollbackCleanup' -Quiet
-if (-not $sawInstall) { throw 'Non-admin disk-write rollback log did not show InstallFiles executing' }
-if (-not $sawRollback) { throw 'Non-admin disk-write rollback log did not record Rollback execution' }
+$sawExecInstall = Select-String -LiteralPath $rbLog -Pattern 'Executing op: ActionStart\(Name=InstallFiles' -Quiet
+$sawFileCopy = Select-String -LiteralPath $rbLog -Pattern 'Executing op: FileCopy\(' -Quiet
+$sawRollback = Select-String -LiteralPath $rbLog -Pattern 'Executing op: ActionStart\(Name=Rollback|Rolling back action:|Action: Rollback' -Quiet
+if (-not ($sawExecInstall -and $sawFileCopy)) { throw "Non-admin disk-write rollback log did not execute deferred InstallFiles FileCopy (sawExecInstall=$sawExecInstall sawFileCopy=$sawFileCopy)" }
+if (-not $sawRollback) { throw 'Non-admin disk-write rollback log did not record actual Rollback execution' }
 if ((Get-FileHash $exePath).Hash -ne $oldExeHash) { throw 'Non-admin disk-write rollback altered 0.8.4 ActaViva.exe' }
 if (-not (Test-Path -LiteralPath "$userDir\Uninstall.exe") -or (Get-FileHash "$userDir\Uninstall.exe").Hash -ne $oldUninstHash) {
     throw 'Non-admin disk-write rollback did not restore 0.8.4 Uninstall.exe'
@@ -1058,14 +1189,17 @@ Log-Child 'ALL NON-ADMIN CHECKS PASSED'
         Open-And-Close-GUI $rbExe $rbHome $rbVP $rbCfg $false "$rbCfg\$oldId\window-state.json"
         Write-Step 'PASS: 8a Post-copy deferred failure rollback'
 
-        # 8b. User cancel during InstallFiles via MsiSetExternalUI (run in bounded child pwsh).
+        # 8b. User cancel during deferred InstallFiles AFTER at least one new file
+        # (.msi-managed) has been copied on disk, so Windows Installer executes a
+        # real rollback (not a script-generation-only abort).
         $cancelLog = Join-Path $logs 'Rollback_UserCancel_InstallFiles.msi.log'
         $script:LastMsiLog = $cancelLog
         $cancelScriptPath = Join-Path $root 'run-cancel-test.ps1'
         $cancelScript = @'
-param([string]$MsiPath, [string]$LogPath)
+param([string]$MsiPath, [string]$LogPath, [string]$MarkerPath)
 Add-Type -TypeDefinition @"
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 public static class MsiCancelHelper {
     public delegate int InstallUIHandler(IntPtr context, uint messageType, [MarshalAs(UnmanagedType.LPWStr)] string message);
@@ -1077,26 +1211,39 @@ public static class MsiCancelHelper {
     public static extern uint MsiEnableLog(uint dwLogMode, string szLogFile, uint dwLogAttributes);
     [DllImport("msi.dll", CharSet = CharSet.Unicode)]
     public static extern uint MsiInstallProduct(string szPackagePath, string szCommandLine);
-    public static uint InstallAndCancelOnCopy(string msiPath, string cmdLine, string logPath) {
+    public static uint InstallAndCancelOnCopy(string msiPath, string cmdLine, string logPath, string markerPath) {
         IntPtr hwnd = IntPtr.Zero;
         MsiSetInternalUI(2, ref hwnd); // INSTALLUILEVEL_NONE
         if (!string.IsNullOrEmpty(logPath)) {
             MsiEnableLog(0x00001FFF, logPath, 0);
         }
-        bool sawInstallFiles = false;
+        bool inInstallFiles = false;
+        int actionDataSeen = 0;
+        bool cancelled = false;
         InstallUIHandler handler = (ctx, msgType, msg) => {
             uint type = msgType & 0xFF000000;
-            if (msg != null && msg.IndexOf("InstallFiles", StringComparison.OrdinalIgnoreCase) >= 0) {
-                sawInstallFiles = true;
+            if (type == 0x08000000 && msg != null) { // INSTALLMESSAGE_ACTIONSTART
+                inInstallFiles = msg.IndexOf("InstallFiles", StringComparison.OrdinalIgnoreCase) >= 0;
             }
-            if (sawInstallFiles && type == 0x0A000000) { // INSTALLMESSAGE_PROGRESS
+            if (inInstallFiles && type == 0x09000000 && !string.IsNullOrEmpty(msg)) { // INSTALLMESSAGE_ACTIONDATA
+                actionDataSeen++;
+            }
+            // Wait until the deferred execution phase has physically written at least
+            // the first payload file (.msi-managed) to disk (never cancel during
+            // immediate script generation before files are touched).
+            bool markerWritten = !string.IsNullOrEmpty(markerPath) && File.Exists(markerPath);
+            if (!cancelled && markerWritten && (type == 0x09000000 || type == 0x0A000000)) {
+                cancelled = true;
+                Console.WriteLine("[cancel-helper] cancelling after marker written on disk (actionDataSeen=" + actionDataSeen + ", msgType=0x" + type.ToString("X8") + ")");
                 return 2; // IDCANCEL
             }
             return 1; // IDOK
         };
         var prev = MsiSetExternalUI(handler, 0x00000100 | 0x00000200 | 0x00000400, IntPtr.Zero);
         try {
-            return MsiInstallProduct(msiPath, cmdLine);
+            uint rc = MsiInstallProduct(msiPath, cmdLine);
+            Console.WriteLine("[cancel-helper] MsiInstallProduct rc=" + rc + " cancelled=" + cancelled + " actionDataSeen=" + actionDataSeen);
+            return rc;
         } finally {
             MsiSetExternalUI(prev, 0, IntPtr.Zero);
             MsiEnableLog(0, null, 0);
@@ -1105,12 +1252,12 @@ public static class MsiCancelHelper {
     }
 }
 "@
-$rc = [MsiCancelHelper]::InstallAndCancelOnCopy($MsiPath, 'REBOOT=ReallySuppress', $LogPath)
+$rc = [MsiCancelHelper]::InstallAndCancelOnCopy($MsiPath, 'REBOOT=ReallySuppress', $LogPath, $MarkerPath)
 exit ([int]$rc)
 '@
         Set-Content -LiteralPath $cancelScriptPath -Value $cancelScript -Encoding utf8
         $pwshExe = (Get-Command pwsh).Source
-        $cancelCode = Invoke-Proc $pwshExe "-NoProfile -ExecutionPolicy Bypass -File `"$cancelScriptPath`" -MsiPath `"$CandidateMSI`" -LogPath `"$cancelLog`"" 'Rollback_UserCancel_InstallFiles' @(1602) 120
+        $cancelCode = Invoke-Proc $pwshExe "-NoProfile -ExecutionPolicy Bypass -File `"$cancelScriptPath`" -MsiPath `"$CandidateMSI`" -LogPath `"$cancelLog`" -MarkerPath `"$defaultUserDir\.msi-managed`"" 'Rollback_UserCancel_InstallFiles' @(1602) 120
         Write-Step "User cancel test exit=$cancelCode"
         Assert-MsiLogHasRollback $cancelLog '8b user cancel' $true
         Assert-True ((Get-FileHash $rbExe).Hash -eq $rbOrigExeHash) 'User-cancel rollback did not restore 0.8.4 ActaViva.exe'

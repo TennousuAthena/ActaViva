@@ -16,6 +16,8 @@ import (
 )
 
 func TestShutdownAppStopsBackgroundDBLoopsBeforeClose(t *testing.T) {
+	tmpHome := t.TempDir()
+	tmpVP := t.TempDir()
 	origHome := core.Home
 	origVP := core.VoiceprintDir
 	origDB := core.DB
@@ -28,6 +30,7 @@ func TestShutdownAppStopsBackgroundDBLoopsBeforeClose(t *testing.T) {
 	t.Cleanup(func() {
 		close(blockUI)
 		_ = shutdownAppWithTimeout(2 * time.Second)
+		core.Close()
 		badgeMu.Lock()
 		setBadgeCount = origBadge
 		badgeMu.Unlock()
@@ -36,8 +39,8 @@ func TestShutdownAppStopsBackgroundDBLoopsBeforeClose(t *testing.T) {
 		core.DB = origDB
 	})
 
-	core.Home = t.TempDir()
-	core.VoiceprintDir = t.TempDir()
+	core.Home = tmpHome
+	core.VoiceprintDir = tmpVP
 	core.DB = nil
 
 	for cycle := range 5 {
@@ -119,6 +122,8 @@ func writeStubWAV(path string, rate, samples int) error {
 }
 
 func TestShutdownWhileRecoverLiveFinishesWithBlockedMainThread(t *testing.T) {
+	tmpHome := t.TempDir()
+	tmpVP := t.TempDir()
 	origHome, origVP, origDB, origMedia := core.Home, core.VoiceprintDir, core.DB, core.Media
 	blockMain := make(chan struct{})
 	badgeMu.Lock()
@@ -137,6 +142,7 @@ func TestShutdownWhileRecoverLiveFinishesWithBlockedMainThread(t *testing.T) {
 	t.Cleanup(func() {
 		close(blockMain)
 		_ = shutdownAppWithTimeout(2 * time.Second)
+		core.Close()
 		badgeMu.Lock()
 		setBadgeCount = origBadge
 		badgeMu.Unlock()
@@ -146,8 +152,8 @@ func TestShutdownWhileRecoverLiveFinishesWithBlockedMainThread(t *testing.T) {
 		core.Home, core.VoiceprintDir, core.DB, core.Media = origHome, origVP, origDB, origMedia
 	})
 
-	core.Home = t.TempDir()
-	core.VoiceprintDir = t.TempDir()
+	core.Home = tmpHome
+	core.VoiceprintDir = tmpVP
 	core.DB = nil
 	if err := core.Open(); err != nil {
 		t.Fatalf("core.Open: %v", err)
@@ -196,14 +202,16 @@ func TestShutdownWhileRecoverLiveFinishesWithBlockedMainThread(t *testing.T) {
 }
 
 func TestShutdownTimeoutLeavesDBOpenWhileHandlerStillRuns(t *testing.T) {
+	tmpHome := t.TempDir()
+	tmpVP := t.TempDir()
 	origHome, origVP, origDB := core.Home, core.VoiceprintDir, core.DB
 	t.Cleanup(func() {
 		core.Close()
 		core.Home, core.VoiceprintDir, core.DB = origHome, origVP, origDB
 	})
 
-	core.Home = t.TempDir()
-	core.VoiceprintDir = t.TempDir()
+	core.Home = tmpHome
+	core.VoiceprintDir = tmpVP
 	core.DB = nil
 	if err := core.Open(); err != nil {
 		t.Fatalf("core.Open: %v", err)
@@ -267,6 +275,8 @@ func TestShutdownTimeoutLeavesDBOpenWhileHandlerStillRuns(t *testing.T) {
 }
 
 func TestSessionEndingQuitSignalsExit(t *testing.T) {
+	tmpHome := t.TempDir()
+	tmpVP := t.TempDir()
 	origPost := postSessionEndQuit
 	origHome, origVP, origDB := core.Home, core.VoiceprintDir, core.DB
 	t.Cleanup(func() {
@@ -276,8 +286,8 @@ func TestSessionEndingQuitSignalsExit(t *testing.T) {
 		core.Home, core.VoiceprintDir, core.DB = origHome, origVP, origDB
 	})
 
-	core.Home = t.TempDir()
-	core.VoiceprintDir = t.TempDir()
+	core.Home = tmpHome
+	core.VoiceprintDir = tmpVP
 	core.DB = nil
 	if err := core.Open(); err != nil {
 		t.Fatalf("core.Open: %v", err)
@@ -299,6 +309,8 @@ func TestSessionEndingQuitSignalsExit(t *testing.T) {
 }
 
 func TestNormalQuitDoesNotSignalSessionEndExit(t *testing.T) {
+	tmpHome := t.TempDir()
+	tmpVP := t.TempDir()
 	origPost := postSessionEndQuit
 	origHome, origVP, origDB := core.Home, core.VoiceprintDir, core.DB
 	t.Cleanup(func() {
@@ -308,8 +320,8 @@ func TestNormalQuitDoesNotSignalSessionEndExit(t *testing.T) {
 		core.Home, core.VoiceprintDir, core.DB = origHome, origVP, origDB
 	})
 
-	core.Home = t.TempDir()
-	core.VoiceprintDir = t.TempDir()
+	core.Home = tmpHome
+	core.VoiceprintDir = tmpVP
 	core.DB = nil
 	if err := core.Open(); err != nil {
 		t.Fatalf("core.Open: %v", err)

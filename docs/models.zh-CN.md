@@ -8,7 +8,7 @@
 
 | 选项 | 模型与处理位置 |
 | --- | --- |
-| 内置 · 轻量 | TinyASR，适用于 macOS、Linux 和 Windows 桌面版。按语言下载，在本机预览和转写。 |
+| 内置 · 轻量 | TinyASR，适用于 macOS、Linux 和 Windows 桌面版。按语言下载，在本机离线转写（Mac 上亦可用于实时字幕）。 |
 | 内置 · 标准 | Qwen3-ASR 0.6B，MLX 4 位量化，约 713 MB。需要 Apple 芯片和 macOS 15 或更高版本。 |
 | 内置 · 高精度 | Qwen3-ASR 1.7B，MLX 4 位量化，约 2.2 GB。系统要求同上。 |
 | 本机服务 | Mac 新建录音库时优先使用已加载语音模型的 oMLX。桌面版还支持 whisper.cpp 和兼容 OpenAI 的接口。请核对实际服务地址。 |

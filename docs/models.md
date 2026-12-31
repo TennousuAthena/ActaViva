@@ -8,7 +8,7 @@ Open **Settings → Models → Transcription** and select the recognition langua
 
 | Option | What runs where |
 | --- | --- |
-| Built-in · Lightweight | TinyASR on macOS, Linux and Windows desktops. Download individual language packs for on-device captions and transcription. |
+| Built-in · Lightweight | TinyASR on macOS, Linux and Windows desktops. Download individual language packs for on-device transcription (and live captions on Mac). |
 | Built-in · Standard | Qwen3-ASR 0.6B, MLX 4-bit, about 713 MB on Apple silicon with macOS 15+ |
 | Built-in · High accuracy | Qwen3-ASR 1.7B, MLX 4-bit, about 2.2 GB on the same Macs |
 | Local service | A new Mac library prefers oMLX if a speech model is available. Other desktop options include whisper.cpp and OpenAI-compatible services. Check the address of the server. |

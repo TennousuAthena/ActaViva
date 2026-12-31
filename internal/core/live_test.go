@@ -82,14 +82,16 @@ func writeNonSilentWAV(path string, rate, samples int) error {
 }
 
 func TestFinishLiveCancelPreservesTracksAndRecoversOnce(t *testing.T) {
+	tmpHome := t.TempDir()
+	tmpVP := t.TempDir()
 	origHome, origVP, origDB, origMedia, origFind := Home, VoiceprintDir, DB, Media, findTool
 	t.Cleanup(func() {
 		Close()
 		Home, VoiceprintDir, DB, Media, findTool = origHome, origVP, origDB, origMedia, origFind
 	})
 
-	Home = t.TempDir()
-	VoiceprintDir = t.TempDir()
+	Home = tmpHome
+	VoiceprintDir = tmpVP
 	DB = nil
 	findTool = func(string) string { return "" } // force Media engine path without external ffmpeg
 	if err := Open(); err != nil {
