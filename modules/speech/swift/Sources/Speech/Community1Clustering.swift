@@ -12,6 +12,11 @@
 // ActaViva changes:
 // - Renamed types with a Local prefix and internal visibility so they coexist
 //   with SpeechVAD and compile under iOS CheckImplementationOnly.
+// - Replaced the (2N-1)x(2N-1) distance matrix and O(N^2) candidate heap in
+//   centroidLinkageLabels with a compressed upper-triangular matrix over N
+//   reused active slots and per-slot right-only nearest-neighbor tracking,
+//   preserving exact Double arithmetic, Lance-Williams operand order, and
+//   (distance, minNodeID, maxNodeID) tie-breaking.
 // - No algorithmic or parameter changes.
 #if canImport(CoreML)
 import Foundation
@@ -166,70 +171,6 @@ struct Community1ClusterResult {
     let centroids: [[Float]]
 }
 
-private struct Community1DistanceCandidate {
-    let squaredDistance: Double
-    let left: Int
-    let right: Int
-
-    static func orderedBefore(
-        _ lhs: Community1DistanceCandidate,
-        _ rhs: Community1DistanceCandidate
-    ) -> Bool {
-        if lhs.squaredDistance != rhs.squaredDistance {
-            return lhs.squaredDistance < rhs.squaredDistance
-        }
-        if lhs.left != rhs.left { return lhs.left < rhs.left }
-        return lhs.right < rhs.right
-    }
-}
-
-private struct Community1DistanceHeap {
-    private var storage = [Community1DistanceCandidate]()
-
-    mutating func reserveCapacity(_ capacity: Int) {
-        storage.reserveCapacity(capacity)
-    }
-
-    mutating func push(_ candidate: Community1DistanceCandidate) {
-        storage.append(candidate)
-        var child = storage.count - 1
-        while child > 0 {
-            let parent = (child - 1) / 2
-            guard Community1DistanceCandidate.orderedBefore(
-                storage[child], storage[parent]
-            ) else { break }
-            storage.swapAt(child, parent)
-            child = parent
-        }
-    }
-
-    mutating func pop() -> Community1DistanceCandidate? {
-        guard !storage.isEmpty else { return nil }
-        if storage.count == 1 { return storage.removeLast() }
-        let result = storage[0]
-        storage[0] = storage.removeLast()
-        var parent = 0
-        while true {
-            let left = parent * 2 + 1
-            guard left < storage.count else { break }
-            let right = left + 1
-            let child: Int
-            if right < storage.count,
-               Community1DistanceCandidate.orderedBefore(storage[right], storage[left]) {
-                child = right
-            } else {
-                child = left
-            }
-            guard Community1DistanceCandidate.orderedBefore(
-                storage[child], storage[parent]
-            ) else { break }
-            storage.swapAt(parent, child)
-            parent = child
-        }
-        return result
-    }
-}
-
 /// Native host implementation of Community-1's AHC initialization and VBx loop.
 enum LocalCommunity1Clustering {
     static func cluster(
@@ -351,48 +292,97 @@ enum LocalCommunity1Clustering {
         guard embeddings.count > 1 else { return [0] }
 
         let count = embeddings.count
-        let nodeCount = 2 * count - 1
-        let normalized = embeddings.map { embedding -> [Double] in
-            var value = embedding.map(Double.init)
-            normalize(&value)
-            return value
-        }
-        var sizes = [Int](repeating: 0, count: nodeCount)
-        for index in 0..<count { sizes[index] = 1 }
-        var maximumSubtreeDistanceSquared = [Double](repeating: 0, count: nodeCount)
-        var representative = Array(repeating: 0, count: nodeCount)
-        for index in 0..<count { representative[index] = index }
-        var active = [Bool](repeating: false, count: nodeCount)
-        for index in 0..<count { active[index] = true }
+        let dim = embeddings[0].count
 
-        // Centroid linkage can be updated exactly from the previous squared
-        // distances. Keeping a lazy min-heap avoids the O(n^3) full scan that
-        // otherwise dominates long recordings with one embedding per second.
-        var distances = [Double](
-            repeating: .infinity,
-            count: nodeCount * nodeCount
-        )
-        func distanceIndex(_ left: Int, _ right: Int) -> Int {
-            left * nodeCount + right
-        }
-        func setDistance(_ value: Double, _ left: Int, _ right: Int) {
-            distances[distanceIndex(left, right)] = value
-            distances[distanceIndex(right, left)] = value
+        // Strict total order on unordered active pairs matching the reference
+        // heap's (squaredDistance, minNodeID, maxNodeID) tie-breaking.
+        @inline(__always)
+        func pairBetter(
+            _ d1: Double, _ a1: Int, _ b1: Int,
+            _ d2: Double, _ a2: Int, _ b2: Int
+        ) -> Bool {
+            if d1 != d2 { return d1 < d2 }
+            if a1 != a2 { return a1 < a2 }
+            return b1 < b2
         }
 
-        var candidates = Community1DistanceHeap()
-        candidates.reserveCapacity(count * (count - 1) / 2)
-        for left in 0..<(count - 1) {
-            for right in (left + 1)..<count {
-                let distance = squaredDistance(normalized[left], normalized[right])
-                setDistance(distance, left, right)
-                candidates.push(.init(
-                    squaredDistance: distance,
-                    left: left,
-                    right: right
-                ))
+        // Compressed upper-triangular matrix over N active slots (N*(N-1)/2
+        // Doubles, 8x smaller than (2N-1)^2). For slot i < slot j:
+        //   index = rowBase[i] + j
+        var rowBase = [Int](repeating: 0, count: count)
+        for i in 0..<count {
+            rowBase[i] = i * count - (i * (i + 1)) / 2 - i - 1
+        }
+        var distances = [Double](repeating: 0, count: count * (count - 1) / 2)
+
+        // Per-slot right-only nearest neighbor: for each active slot s,
+        // nnSlot[s] is the active slot t > s minimizing the global pair key
+        // (distance, min(nodeId[s], nodeId[t]), max(nodeId[s], nodeId[t])).
+        var nnSlot = [Int](repeating: -1, count: count)
+        var nnDist = [Double](repeating: .infinity, count: count)
+
+        // Initialize normalized vectors in a flat contiguous buffer (released
+        // before the merge loop) and populate initial upper-triangle distances
+        // plus each slot's right-only nearest neighbor in one pass.
+        do {
+            var flat = [Double](repeating: 0, count: count * dim)
+            flat.withUnsafeMutableBufferPointer { dst in
+                guard let dstBase = dst.baseAddress else { return }
+                for i in 0..<count {
+                    let src = embeddings[i]
+                    let off = i * dim
+                    var normSq = 0.0
+                    for k in 0..<dim {
+                        let v = Double(src[k])
+                        dstBase[off + k] = v
+                        normSq += v * v
+                    }
+                    let norm = sqrt(normSq)
+                    if norm > 0 {
+                        for k in 0..<dim {
+                            dstBase[off + k] /= norm
+                        }
+                    }
+                }
+            }
+            flat.withUnsafeBufferPointer { buf in
+                distances.withUnsafeMutableBufferPointer { distBuf in
+                    guard let base = buf.baseAddress, let dBase = distBuf.baseAddress else { return }
+                    for left in 0..<(count - 1) {
+                        let leftOff = left * dim
+                        let rBase = rowBase[left]
+                        var bestRight = left + 1
+                        var bestDist = Double.infinity
+                        for right in (left + 1)..<count {
+                            let rightOff = right * dim
+                            var sum = 0.0
+                            for k in 0..<dim {
+                                let diff = base[leftOff + k] - base[rightOff + k]
+                                sum += diff * diff
+                            }
+                            dBase[rBase + right] = sum
+                            // Initially nodeId[s] == s and left < right, so ties
+                            // always prefer the smaller `right` visited first.
+                            if sum < bestDist {
+                                bestDist = sum
+                                bestRight = right
+                            }
+                        }
+                        nnSlot[left] = bestRight
+                        nnDist[left] = bestDist
+                    }
+                }
             }
         }
+
+        var nodeId = Array(0..<count)
+        var sizes = [Int](repeating: 1, count: count)
+        var maximumSubtreeDistanceSquared = [Double](repeating: 0, count: count)
+        var representative = Array(0..<count)
+        var activeSlots = Array(0..<count)
+        var slotPos = Array(0..<count)
+        var dirtySlots = [Int]()
+        dirtySlots.reserveCapacity(64)
 
         var parent = Array(0..<count)
         func root(_ value: Int, _ parent: inout [Int]) -> Int {
@@ -412,63 +402,181 @@ enum LocalCommunity1Clustering {
             if a != b { parent[b] = a }
         }
 
-        for mergeIndex in 0..<(count - 1) {
-            var best: Community1DistanceCandidate?
-            while let candidate = candidates.pop() {
-                if active[candidate.left], active[candidate.right] {
-                    best = candidate
-                    break
+        let thresholdSquared = Double(threshold) * Double(threshold)
+
+        distances.withUnsafeMutableBufferPointer { distBuf in
+            guard let dBase = distBuf.baseAddress else { return }
+
+            for mergeIndex in 0..<(count - 1) {
+                // Global minimum active pair is guaranteed to be (s, nnSlot[s])
+                // for some active slot s (with s < nnSlot[s]).
+                var keepSlot = -1
+                var dropSlot = -1
+                var bestDistSq = Double.infinity
+                var bestMinNode = Int.max
+                var bestMaxNode = Int.max
+
+                let activeCount = activeSlots.count
+                for idx in 0..<(activeCount - 1) {
+                    let s = activeSlots[idx]
+                    let t = nnSlot[s]
+                    if t < 0 { continue }
+                    let d = nnDist[s]
+                    if d > bestDistSq { continue }
+                    let ns = nodeId[s]
+                    let nt = nodeId[t]
+                    let mn = ns < nt ? ns : nt
+                    let mx = ns < nt ? nt : ns
+                    if keepSlot < 0 || pairBetter(d, mn, mx, bestDistSq, bestMinNode, bestMaxNode) {
+                        keepSlot = s
+                        dropSlot = t
+                        bestDistSq = d
+                        bestMinNode = mn
+                        bestMaxNode = mx
+                    }
+                }
+                guard keepSlot >= 0 else { break }
+
+                // Preserve exact left/right orientation by original node ID so
+                // representative selection and Lance-Williams operand order
+                // match the reference bit-for-bit.
+                let leftSlot: Int
+                let rightSlot: Int
+                if nodeId[keepSlot] < nodeId[dropSlot] {
+                    leftSlot = keepSlot
+                    rightSlot = dropSlot
+                } else {
+                    leftSlot = dropSlot
+                    rightSlot = keepSlot
+                }
+
+                let merged = count + mergeIndex
+                let leftSize = Double(sizes[leftSlot])
+                let rightSize = Double(sizes[rightSlot])
+                let total = leftSize + rightSize
+                let mergedRep = representative[leftSlot]
+                let mergedMaxDistSq = max(
+                    bestDistSq,
+                    max(
+                        maximumSubtreeDistanceSquared[leftSlot],
+                        maximumSubtreeDistanceSquared[rightSlot]
+                    )
+                )
+                if mergedMaxDistSq <= thresholdSquared {
+                    unite(representative[leftSlot], representative[rightSlot], &parent)
+                }
+
+                // Deactivate dropSlot from the sorted activeSlots list.
+                let dropPos = slotPos[dropSlot]
+                activeSlots.remove(at: dropPos)
+                for p in dropPos..<activeSlots.count {
+                    slotPos[activeSlots[p]] = p
+                }
+                slotPos[dropSlot] = -1
+                nnSlot[dropSlot] = -1
+                nnDist[dropSlot] = .infinity
+
+                // Reuse keepSlot for the merged cluster.
+                nodeId[keepSlot] = merged
+                sizes[keepSlot] = Int(total)
+                representative[keepSlot] = mergedRep
+                maximumSubtreeDistanceSquared[keepSlot] = mergedMaxDistSq
+
+                var keepBestSlot = -1
+                var keepBestDist = Double.infinity
+                var keepBestMin = Int.max
+                var keepBestMax = Int.max
+                dirtySlots.removeAll(keepingCapacity: true)
+
+                let leftRow = rowBase[leftSlot]
+                let rightRow = rowBase[rightSlot]
+                let keepRow = rowBase[keepSlot]
+                let leftRatio = leftSize / total
+                let rightRatio = rightSize / total
+                let crossTerm = leftSize * rightSize / (total * total) * bestDistSq
+
+                for otherSlot in activeSlots where otherSlot != keepSlot {
+                    let leftDistance = leftSlot < otherSlot
+                        ? dBase[leftRow + otherSlot]
+                        : dBase[rowBase[otherSlot] + leftSlot]
+                    let rightDistance = rightSlot < otherSlot
+                        ? dBase[rightRow + otherSlot]
+                        : dBase[rowBase[otherSlot] + rightSlot]
+                    // Lance-Williams update for UPGMC (centroid linkage),
+                    // preserving exact Double arithmetic and operand order.
+                    let mergedDistance = max(
+                        0,
+                        leftRatio * leftDistance
+                            + rightRatio * rightDistance
+                            - crossTerm
+                    )
+
+                    if keepSlot < otherSlot {
+                        dBase[keepRow + otherSlot] = mergedDistance
+                        let otherNode = nodeId[otherSlot]
+                        let candMin = otherNode < merged ? otherNode : merged
+                        let candMax = otherNode < merged ? merged : otherNode
+                        if keepBestSlot < 0
+                            || pairBetter(mergedDistance, candMin, candMax, keepBestDist, keepBestMin, keepBestMax) {
+                            keepBestSlot = otherSlot
+                            keepBestDist = mergedDistance
+                            keepBestMin = candMin
+                            keepBestMax = candMax
+                        }
+                        if otherSlot < dropSlot, nnSlot[otherSlot] == dropSlot {
+                            dirtySlots.append(otherSlot)
+                        }
+                    } else {
+                        dBase[rowBase[otherSlot] + keepSlot] = mergedDistance
+                        let curNN = nnSlot[otherSlot]
+                        if curNN == keepSlot || curNN == dropSlot {
+                            dirtySlots.append(otherSlot)
+                        } else if curNN >= 0 {
+                            let otherNode = nodeId[otherSlot]
+                            let curNode = nodeId[curNN]
+                            let curMin = otherNode < curNode ? otherNode : curNode
+                            let curMax = otherNode < curNode ? curNode : otherNode
+                            let candMin = otherNode < merged ? otherNode : merged
+                            let candMax = otherNode < merged ? merged : otherNode
+                            if pairBetter(mergedDistance, candMin, candMax, nnDist[otherSlot], curMin, curMax) {
+                                nnSlot[otherSlot] = keepSlot
+                                nnDist[otherSlot] = mergedDistance
+                            }
+                        }
+                    }
+                }
+
+                nnSlot[keepSlot] = keepBestSlot
+                nnDist[keepSlot] = keepBestDist
+
+                for dirty in dirtySlots {
+                    let pos = slotPos[dirty]
+                    let rBase = rowBase[dirty]
+                    let dirtyNode = nodeId[dirty]
+                    var bestT = -1
+                    var bestD = Double.infinity
+                    var bestMn = Int.max
+                    var bestMx = Int.max
+                    if pos >= 0, pos + 1 < activeSlots.count {
+                        for idx in (pos + 1)..<activeSlots.count {
+                            let t = activeSlots[idx]
+                            let d = dBase[rBase + t]
+                            if d > bestD { continue }
+                            let tn = nodeId[t]
+                            let mn = dirtyNode < tn ? dirtyNode : tn
+                            let mx = dirtyNode < tn ? tn : dirtyNode
+                            if bestT < 0 || pairBetter(d, mn, mx, bestD, bestMn, bestMx) {
+                                bestT = t
+                                bestD = d
+                                bestMn = mn
+                                bestMx = mx
+                            }
+                        }
+                    }
+                    nnSlot[dirty] = bestT
+                    nnDist[dirty] = bestD
                 }
             }
-            guard let best else { break }
-            let bestLeft = best.left
-            let bestRight = best.right
-
-            let merged = count + mergeIndex
-            let leftSize = Double(sizes[bestLeft])
-            let rightSize = Double(sizes[bestRight])
-            let total = leftSize + rightSize
-            sizes[merged] = Int(total)
-            representative[merged] = representative[bestLeft]
-            maximumSubtreeDistanceSquared[merged] = max(
-                best.squaredDistance,
-                max(
-                    maximumSubtreeDistanceSquared[bestLeft],
-                    maximumSubtreeDistanceSquared[bestRight]
-                )
-            )
-            if maximumSubtreeDistanceSquared[merged]
-                <= Double(threshold) * Double(threshold) {
-                unite(
-                    representative[bestLeft],
-                    representative[bestRight],
-                    &parent
-                )
-            }
-
-            for other in 0..<merged where active[other]
-                && other != bestLeft && other != bestRight {
-                // Lance-Williams update for UPGMC (centroid linkage), applied
-                // to squared Euclidean distances.
-                let leftDistance = distances[distanceIndex(bestLeft, other)]
-                let rightDistance = distances[distanceIndex(bestRight, other)]
-                let mergedDistance = max(
-                    0,
-                    leftSize / total * leftDistance
-                        + rightSize / total * rightDistance
-                        - leftSize * rightSize / (total * total)
-                            * best.squaredDistance
-                )
-                setDistance(mergedDistance, merged, other)
-                candidates.push(.init(
-                    squaredDistance: mergedDistance,
-                    left: min(merged, other),
-                    right: max(merged, other)
-                ))
-            }
-            active[bestLeft] = false
-            active[bestRight] = false
-            active[merged] = true
         }
 
         var compact = [Int: Int]()
