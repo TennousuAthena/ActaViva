@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"actaviva/internal/sqlite"
@@ -605,6 +606,11 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 	return "done", saveASRGaps(rec.ID, t.Gaps)
 }
 
+// diarizeStallTimeout caps how long diarization (including an automatic first-run
+// model download) may go without any progress before we skip speaker separation
+// so the transcript still appears.
+var diarizeStallTimeout = 90 * time.Second
+
 func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
 	if rec.Stages["diarize"] == "imported" {
 		return "imported", nil
@@ -620,7 +626,42 @@ func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (
 		return "", err
 	}
 	target := filepath.Join(RecDir(rec.ID), "diarization.json")
-	raw, err := Speech.Diarize(ctx, wav, rec.NumSpeakers, progress)
+	dctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		stalled atomic.Bool
+		timerMu sync.Mutex
+		timer   *time.Timer
+	)
+	timeout := diarizeStallTimeout
+	if timeout > 0 {
+		timer = time.AfterFunc(timeout, func() {
+			stalled.Store(true)
+			cancel()
+		})
+	}
+	stopTimer := func() {
+		if timer == nil {
+			return
+		}
+		timerMu.Lock()
+		timer.Stop()
+		timerMu.Unlock()
+	}
+	defer stopTimer()
+	raw, err := Speech.Diarize(dctx, wav, rec.NumSpeakers, func(v float64) {
+		if timer != nil {
+			timerMu.Lock()
+			if !stalled.Load() {
+				timer.Reset(timeout)
+			}
+			timerMu.Unlock()
+		}
+		if progress != nil && v >= 0 {
+			progress(v)
+		}
+	})
+	stopTimer()
 	if err == nil {
 		err = os.WriteFile(target, raw, 0o644)
 	}
@@ -628,7 +669,11 @@ func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		logf("%s: diarization failed, keeping one voice: %v", rec.ID, err)
+		if stalled.Load() {
+			logf("%s: diarization stalled without progress for %s, keeping one voice", rec.ID, timeout)
+		} else {
+			logf("%s: diarization failed, keeping one voice: %v", rec.ID, err)
+		}
 		_ = os.Remove(target)
 		return "skipped", nil
 	}

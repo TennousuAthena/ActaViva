@@ -20,6 +20,7 @@ let package = Package(
             .product(name: "Qwen3ASR", package: "speech-swift"),
             .product(name: "MLX", package: "mlx-swift"),
         ]),
+        .testTarget(name: "SpeechTests", dependencies: ["Speech"]),
     ],
     swiftLanguageModes: [.v5]
 )

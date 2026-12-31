@@ -92,7 +92,7 @@ func hubOf(s string) speech.Hub {
 type speechEngine struct{ e speech.Engine }
 
 func (s speechEngine) Diarize(ctx context.Context, wav string, speakers int, progress func(float64)) ([]byte, error) {
-	raw, err := s.e.Diarize(ctx, wav, speakers, running(progress))
+	raw, err := s.e.Diarize(ctx, wav, speakers, diarizeProgress(progress))
 	return raw, speechError(err)
 }
 
@@ -126,11 +126,17 @@ func (s speechEngine) Transcribe(ctx context.Context, wav, lang, model, hint str
 	return core.SpeechTranscript{Segments: segs, Model: t.Model, Seconds: t.Seconds}, nil
 }
 
-// running reports how far a call has run, not its models' downloads.
-func running(progress func(float64)) func(speech.Progress) error {
+// diarizeProgress reports running progress and sends a negative heartbeat while
+// the model is fetching or loading so the pipeline's stall guard knows it is alive.
+func diarizeProgress(progress func(float64)) func(speech.Progress) error {
 	return func(p speech.Progress) error {
-		if progress != nil && p.Stage == speech.Running {
+		if progress == nil {
+			return nil
+		}
+		if p.Stage == speech.Running {
 			progress(p.Fraction)
+		} else {
+			progress(-1)
 		}
 		return nil
 	}
