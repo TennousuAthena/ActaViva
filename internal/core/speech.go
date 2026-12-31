@@ -40,6 +40,22 @@ type OfflineSpeech interface {
 	Available(ctx context.Context, feature, locale string) bool
 }
 
+// DiarizeStage distinguishes model download from local loading and inference so
+// stageDiarize applies its stall timeout only while downloading models.
+type DiarizeStage int
+
+const (
+	DiarizeFetching DiarizeStage = iota
+	DiarizeLoading
+	DiarizeRunning
+)
+
+// StagedDiarizer is optionally implemented by engines that may download models
+// during Diarize and can report which stage is running.
+type StagedDiarizer interface {
+	DiarizeStaged(ctx context.Context, wav string, speakers int, progress func(stage DiarizeStage, fraction float64)) ([]byte, error)
+}
+
 func CanEmbed(ctx context.Context) bool {
 	if host, ok := Speech.(OfflineSpeech); ok {
 		return host.Available(ctx, "voice", "")

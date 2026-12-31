@@ -79,6 +79,9 @@ final class SpeechEngine: Engine, @unchecked Sendable {
         let audio = try read(path)
         let k = Catalog.community1
         try await downloads.ensure(k, progress: reporter)
+        // Signal that any model download is complete (or unnecessary when
+        // cached locally) before acquiring the model lane or compiling Core ML.
+        try reporter.report(Progress(stage: .loading, model: k.id, fraction: 0, seconds: 0), force: true)
         let result = try await diarizer.with(k.id, load: { try await self.loadCommunity1(reporter) }) { pipeline -> DiarizationResult in
             let bounds = Community1SpeakerBounds(exact: speakers > 0 ? speakers : nil, minimum: 1, maximum: nil)
             var stopped: Error?

@@ -606,10 +606,10 @@ func stageTranscribe(ctx context.Context, rec *Recording, progress func(float64)
 	return "done", saveASRGaps(rec.ID, t.Gaps)
 }
 
-// diarizeStallTimeout caps how long diarization (including an automatic first-run
-// model download) may go without any progress before we skip speaker separation
-// so the transcript still appears.
-var diarizeStallTimeout = 90 * time.Second
+// diarizeFetchStallTimeout caps how long diarization may spend waiting for or
+// downloading a model without progress before skipping speaker separation so
+// the transcript still appears. Model loading and inference are never timed out.
+var diarizeFetchStallTimeout = 90 * time.Second
 
 func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (string, error) {
 	if rec.Stages["diarize"] == "imported" {
@@ -626,42 +626,85 @@ func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (
 		return "", err
 	}
 	target := filepath.Join(RecDir(rec.ID), "diarization.json")
-	dctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var (
+		raw     []byte
 		stalled atomic.Bool
-		timerMu sync.Mutex
-		timer   *time.Timer
+		timeout = diarizeFetchStallTimeout
 	)
-	timeout := diarizeStallTimeout
-	if timeout > 0 {
-		timer = time.AfterFunc(timeout, func() {
-			stalled.Store(true)
-			cancel()
-		})
-	}
-	stopTimer := func() {
-		if timer == nil {
-			return
-		}
-		timerMu.Lock()
-		timer.Stop()
-		timerMu.Unlock()
-	}
-	defer stopTimer()
-	raw, err := Speech.Diarize(dctx, wav, rec.NumSpeakers, func(v float64) {
-		if timer != nil {
+	if sd, ok := Speech.(StagedDiarizer); ok {
+		dctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var (
+			timerMu sync.Mutex
+			timer   *time.Timer
+			armed   bool
+			done    bool
+		)
+		arm := func() {
+			if timeout <= 0 {
+				return
+			}
 			timerMu.Lock()
-			if !stalled.Load() {
+			defer timerMu.Unlock()
+			if done || stalled.Load() {
+				return
+			}
+			armed = true
+			if timer == nil {
+				timer = time.AfterFunc(timeout, func() {
+					timerMu.Lock()
+					if !armed || done {
+						timerMu.Unlock()
+						return
+					}
+					armed = false
+					stalled.Store(true)
+					timerMu.Unlock()
+					cancel()
+				})
+			} else {
 				timer.Reset(timeout)
+			}
+		}
+		disarm := func() {
+			timerMu.Lock()
+			armed = false
+			if timer != nil {
+				timer.Stop()
 			}
 			timerMu.Unlock()
 		}
-		if progress != nil && v >= 0 {
-			progress(v)
+		finish := func() {
+			timerMu.Lock()
+			done = true
+			armed = false
+			if timer != nil {
+				timer.Stop()
+			}
+			timerMu.Unlock()
 		}
-	})
-	stopTimer()
+		defer finish()
+		// Start armed so waiting on a download gate or probing hubs before the
+		// first progress callback cannot stall indefinitely. When the model is
+		// already local, the engine reports DiarizeLoading immediately and disarms.
+		arm()
+		raw, err = sd.DiarizeStaged(dctx, wav, rec.NumSpeakers, func(stage DiarizeStage, fraction float64) {
+			switch stage {
+			case DiarizeFetching:
+				arm()
+			case DiarizeLoading:
+				disarm()
+			case DiarizeRunning:
+				disarm()
+				if progress != nil && fraction >= 0 {
+					progress(fraction)
+				}
+			}
+		})
+		finish()
+	} else {
+		raw, err = Speech.Diarize(ctx, wav, rec.NumSpeakers, progress)
+	}
 	if err == nil {
 		err = os.WriteFile(target, raw, 0o644)
 	}
@@ -670,7 +713,7 @@ func stageDiarize(ctx context.Context, rec *Recording, progress func(float64)) (
 			return "", ctx.Err()
 		}
 		if stalled.Load() {
-			logf("%s: diarization stalled without progress for %s, keeping one voice", rec.ID, timeout)
+			logf("%s: diarization model download stalled without progress for %s, keeping one voice", rec.ID, timeout)
 		} else {
 			logf("%s: diarization failed, keeping one voice: %v", rec.ID, err)
 		}

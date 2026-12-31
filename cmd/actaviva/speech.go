@@ -92,7 +92,12 @@ func hubOf(s string) speech.Hub {
 type speechEngine struct{ e speech.Engine }
 
 func (s speechEngine) Diarize(ctx context.Context, wav string, speakers int, progress func(float64)) ([]byte, error) {
-	raw, err := s.e.Diarize(ctx, wav, speakers, diarizeProgress(progress))
+	raw, err := s.e.Diarize(ctx, wav, speakers, running(progress))
+	return raw, speechError(err)
+}
+
+func (s speechEngine) DiarizeStaged(ctx context.Context, wav string, speakers int, progress func(core.DiarizeStage, float64)) ([]byte, error) {
+	raw, err := s.e.Diarize(ctx, wav, speakers, stagedDiarizeProgress(progress))
 	return raw, speechError(err)
 }
 
@@ -126,17 +131,30 @@ func (s speechEngine) Transcribe(ctx context.Context, wav, lang, model, hint str
 	return core.SpeechTranscript{Segments: segs, Model: t.Model, Seconds: t.Seconds}, nil
 }
 
-// diarizeProgress reports running progress and sends a negative heartbeat while
-// the model is fetching or loading so the pipeline's stall guard knows it is alive.
-func diarizeProgress(progress func(float64)) func(speech.Progress) error {
+// running reports how far a call has run, not its models' downloads.
+func running(progress func(float64)) func(speech.Progress) error {
+	return func(p speech.Progress) error {
+		if progress != nil && p.Stage == speech.Running {
+			progress(p.Fraction)
+		}
+		return nil
+	}
+}
+
+// stagedDiarizeProgress maps speech engine stages to core.DiarizeStage so
+// stageDiarize applies its stall timeout only while downloading models.
+func stagedDiarizeProgress(progress func(core.DiarizeStage, float64)) func(speech.Progress) error {
 	return func(p speech.Progress) error {
 		if progress == nil {
 			return nil
 		}
-		if p.Stage == speech.Running {
-			progress(p.Fraction)
-		} else {
-			progress(-1)
+		switch p.Stage {
+		case speech.Fetching:
+			progress(core.DiarizeFetching, p.Fraction)
+		case speech.Loading:
+			progress(core.DiarizeLoading, p.Fraction)
+		case speech.Running:
+			progress(core.DiarizeRunning, p.Fraction)
 		}
 		return nil
 	}
