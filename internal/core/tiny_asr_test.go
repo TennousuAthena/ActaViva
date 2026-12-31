@@ -12,9 +12,12 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -759,4 +762,532 @@ func TestTinyPartialMissingPackAndRetry(t *testing.T) {
 	if notice := ASRGapNotice(recID); notice != "" {
 		t.Fatalf("expected cleared gap notice, got %q", notice)
 	}
+}
+
+type tinyChunkReader struct {
+	ctx       context.Context
+	data      []byte
+	offset    int
+	first     int
+	chunk     int
+	interval  time.Duration
+	stallAt   int // >= 0: stall forever after sending this many bytes
+	sentFirst bool
+}
+
+func (r *tinyChunkReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if r.offset >= len(r.data) {
+		return 0, io.EOF
+	}
+	if r.stallAt >= 0 && r.offset >= r.stallAt {
+		<-r.ctx.Done()
+		return 0, r.ctx.Err()
+	}
+	var want int
+	if !r.sentFirst && r.first > 0 {
+		r.sentFirst = true
+		want = r.first
+	} else {
+		if r.interval > 0 {
+			timer := time.NewTimer(r.interval)
+			select {
+			case <-r.ctx.Done():
+				timer.Stop()
+				return 0, r.ctx.Err()
+			case <-timer.C:
+			}
+		}
+		want = r.chunk
+		if want <= 0 {
+			want = len(r.data) - r.offset
+		}
+	}
+	if r.stallAt >= 0 && r.offset+want > r.stallAt {
+		want = r.stallAt - r.offset
+	}
+	if want > len(p) {
+		want = len(p)
+	}
+	if want > len(r.data)-r.offset {
+		want = len(r.data) - r.offset
+	}
+	n := copy(p, r.data[r.offset:r.offset+want])
+	r.offset += n
+	return n, nil
+}
+
+func assertNoTinyPartials(t *testing.T, pack string) {
+	t.Helper()
+	dir := filepath.Dir(tinyPath(pack))
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".partial-") {
+			t.Fatalf("leftover partial file: %s", e.Name())
+		}
+	}
+}
+
+func setupTinyDownloadFixture(t *testing.T, pack string, payload []byte) {
+	t.Helper()
+	oldHome, oldAssets := Home, tinyAssets
+	Home = t.TempDir()
+	tinyAssets = maps.Clone(oldAssets)
+	t.Cleanup(func() {
+		Home = oldHome
+		tinyAssets = oldAssets
+	})
+	sum := fmt.Sprintf("%x", sha256.Sum256(payload))
+	for _, name := range tinyFiles(pack) {
+		tinyAssets[name] = tinyAsset{int64(len(payload)), sum}
+	}
+}
+
+func TestTinyDownloadFailoverAndTimeouts(t *testing.T) {
+	fastPolicy := tinyDownloadPolicy{
+		headerTimeout:  40 * time.Millisecond,
+		slowWindow:     60 * time.Millisecond,
+		minBytesPerSec: 50 * 1024, // 50 KB/s (~3 KB per 60ms)
+		stallTimeout:   140 * time.Millisecond,
+		tick:           10 * time.Millisecond,
+	}
+	pack := tinyCodes["zh"]
+	checkCleanReq := func(t *testing.T, req *http.Request) {
+		t.Helper()
+		if req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" || req.URL.RawQuery != "" {
+			t.Errorf("request leaked headers/query: %v %v", req.Header, req.URL.RawQuery)
+		}
+	}
+
+	t.Run("header_timeout_fails_over_and_sticks", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("a"), 8*1024)
+		setupTinyDownloadFixture(t, pack, payload)
+		t.Setenv("HF_TOKEN", "secret-never-sent")
+		var mu sync.Mutex
+		var calls []string
+		rt := releaseTransport(func(req *http.Request) (*http.Response, error) {
+			checkCleanReq(t, req)
+			mu.Lock()
+			calls = append(calls, req.URL.Host)
+			mu.Unlock()
+			if req.URL.Host == "huggingface.co" {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(payload))}, nil
+		})
+		if err := downloadTinyPackWithPolicy(t.Context(), pack, "", nil, rt, fastPolicy); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"huggingface.co", "hf-mirror.com", "hf-mirror.com", "hf-mirror.com"}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+		assertNoTinyPartials(t, pack)
+		for _, f := range tinyFiles(pack) {
+			if !tinyPresent(f) {
+				t.Fatalf("missing installed file %s", f)
+			}
+		}
+	})
+
+	t.Run("slow_transfer_fails_over_monotonic_progress_and_sticks", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("b"), 16*1024)
+		setupTinyDownloadFixture(t, pack, payload)
+		var mu sync.Mutex
+		var calls []string
+		rt := releaseTransport(func(req *http.Request) (*http.Response, error) {
+			checkCleanReq(t, req)
+			mu.Lock()
+			calls = append(calls, req.URL.Host)
+			mu.Unlock()
+			if req.URL.Host == "huggingface.co" {
+				// 1 KB immediately (triggers progress), then ~1 KB/s (< 50 KB/s).
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(&tinyChunkReader{
+						ctx:      req.Context(),
+						data:     payload,
+						first:    1024,
+						chunk:    16,
+						interval: 15 * time.Millisecond,
+						stallAt:  -1,
+					}),
+				}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(payload))}, nil
+		})
+		var fracs []float64
+		if err := downloadTinyPackWithPolicy(t.Context(), pack, "", func(f float64) {
+			fracs = append(fracs, f)
+		}, rt, fastPolicy); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"huggingface.co", "hf-mirror.com", "hf-mirror.com", "hf-mirror.com"}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+		if len(fracs) < 2 || fracs[len(fracs)-1] != 1 {
+			t.Fatalf("unexpected progress series: %v", fracs)
+		}
+		for i, f := range fracs {
+			if f < 0 || f > 1 {
+				t.Fatalf("progress out of range: %v", fracs)
+			}
+			if i > 0 && f < fracs[i-1] {
+				t.Fatalf("progress regressed: %v", fracs)
+			}
+		}
+		assertNoTinyPartials(t, pack)
+	})
+
+	t.Run("mid_stream_stall_auto_fails_over", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("c"), 16*1024)
+		setupTinyDownloadFixture(t, pack, payload)
+		var mu sync.Mutex
+		var calls []string
+		rt := releaseTransport(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calls = append(calls, req.URL.Host)
+			mu.Unlock()
+			if req.URL.Host == "huggingface.co" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(&tinyChunkReader{
+						ctx:     req.Context(),
+						data:    payload,
+						first:   1024,
+						stallAt: 1024,
+					}),
+				}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(payload))}, nil
+		})
+		if err := downloadTinyPackWithPolicy(t.Context(), pack, "", nil, rt, fastPolicy); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"huggingface.co", "hf-mirror.com", "hf-mirror.com", "hf-mirror.com"}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+		assertNoTinyPartials(t, pack)
+	})
+
+	t.Run("first_source_error_fails_over", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("d"), 4*1024)
+		setupTinyDownloadFixture(t, pack, payload)
+		rt := releaseTransport(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host == "huggingface.co" {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(payload))}, nil
+		})
+		if err := downloadTinyPackWithPolicy(t.Context(), pack, "", nil, rt, fastPolicy); err != nil {
+			t.Fatal(err)
+		}
+		assertNoTinyPartials(t, pack)
+	})
+
+	t.Run("both_sources_slow_last_completes_without_pingpong", func(t *testing.T) {
+		// 1000 bytes sent as 5x200B every 20ms (~10 KB/s: slower than 50 KB/s
+		// slowWindow threshold, but keeps delivering well inside stallTimeout).
+		payload := bytes.Repeat([]byte("e"), 1000)
+		setupTinyDownloadFixture(t, pack, payload)
+		var mu sync.Mutex
+		var calls []string
+		rt := releaseTransport(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calls = append(calls, req.URL.Host)
+			mu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(&tinyChunkReader{
+					ctx:      req.Context(),
+					data:     payload,
+					first:    200,
+					chunk:    200,
+					interval: 20 * time.Millisecond,
+					stallAt:  -1,
+				}),
+			}, nil
+		})
+		if err := downloadTinyPackWithPolicy(t.Context(), pack, "", nil, rt, fastPolicy); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"huggingface.co", "hf-mirror.com", "hf-mirror.com", "hf-mirror.com"}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+		assertNoTinyPartials(t, pack)
+	})
+
+	t.Run("explicit_hub_never_switches_and_only_errors_on_stall", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("f"), 1000)
+		for _, tc := range []struct{ hub, wantHost string }{
+			{"huggingface", "huggingface.co"},
+			{"mirror", "hf-mirror.com"},
+		} {
+			// Slow but steady download must complete on explicit hub.
+			setupTinyDownloadFixture(t, pack, payload)
+			var mu sync.Mutex
+			var calls []string
+			slowRT := releaseTransport(func(req *http.Request) (*http.Response, error) {
+				mu.Lock()
+				calls = append(calls, req.URL.Host)
+				mu.Unlock()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(&tinyChunkReader{
+						ctx:      req.Context(),
+						data:     payload,
+						first:    200,
+						chunk:    200,
+						interval: 20 * time.Millisecond,
+						stallAt:  -1,
+					}),
+				}, nil
+			})
+			if err := downloadTinyPackWithPolicy(t.Context(), pack, tc.hub, nil, slowRT, fastPolicy); err != nil {
+				t.Fatalf("%s slow steady failed: %v", tc.hub, err)
+			}
+			for _, h := range calls {
+				if h != tc.wantHost {
+					t.Fatalf("%s switched to %s", tc.hub, h)
+				}
+			}
+
+			// Complete stall on explicit hub fails with errTinyStall (not data error) without switching.
+			setupTinyDownloadFixture(t, pack, payload)
+			calls = nil
+			stallRT := releaseTransport(func(req *http.Request) (*http.Response, error) {
+				mu.Lock()
+				calls = append(calls, req.URL.Host)
+				mu.Unlock()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(&tinyChunkReader{
+						ctx:     req.Context(),
+						data:    payload,
+						first:   100,
+						stallAt: 100,
+					}),
+				}, nil
+			})
+			err := downloadTinyPackWithPolicy(t.Context(), pack, tc.hub, nil, stallRT, fastPolicy)
+			if !errors.Is(err, errTinyStall) || IsTinyDataError(err) {
+				t.Fatalf("%s expected errTinyStall, got %v", tc.hub, err)
+			}
+			if !slices.Equal(calls, []string{tc.wantHost}) {
+				t.Fatalf("%s stall calls = %v, want [%s]", tc.hub, calls, tc.wantHost)
+			}
+			assertNoTinyPartials(t, pack)
+
+			// Hanging headers on explicit hub also fail with errTinyStall without switching.
+			setupTinyDownloadFixture(t, pack, payload)
+			calls = nil
+			hangHeaderRT := releaseTransport(func(req *http.Request) (*http.Response, error) {
+				mu.Lock()
+				calls = append(calls, req.URL.Host)
+				mu.Unlock()
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			})
+			err = downloadTinyPackWithPolicy(t.Context(), pack, tc.hub, nil, hangHeaderRT, fastPolicy)
+			if !errors.Is(err, errTinyStall) || IsTinyDataError(err) {
+				t.Fatalf("%s header hang expected errTinyStall, got %v", tc.hub, err)
+			}
+			if !slices.Equal(calls, []string{tc.wantHost}) {
+				t.Fatalf("%s header hang calls = %v, want [%s]", tc.hub, calls, tc.wantHost)
+			}
+			assertNoTinyPartials(t, pack)
+		}
+	})
+
+	t.Run("cancel_during_failover_is_immediate_and_cleans_partials", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("g"), 16*1024)
+		setupTinyDownloadFixture(t, pack, payload)
+		ctx, cancel := context.WithCancel(t.Context())
+		var mu sync.Mutex
+		var calls []string
+		rt := releaseTransport(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calls = append(calls, req.URL.Host)
+			mu.Unlock()
+			if req.URL.Host == "huggingface.co" {
+				// Trigger slow failover to mirror.
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(&tinyChunkReader{
+						ctx:     req.Context(),
+						data:    payload,
+						first:   1024,
+						stallAt: 1024,
+					}),
+				}, nil
+			}
+			// Cancel while mirror is transferring after failover.
+			go func() {
+				time.Sleep(15 * time.Millisecond)
+				cancel()
+			}()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(&tinyChunkReader{
+					ctx:     req.Context(),
+					data:    payload,
+					first:   1024,
+					stallAt: 1024,
+				}),
+			}, nil
+		})
+		start := time.Now()
+		err := downloadTinyPackWithPolicy(ctx, pack, "", nil, rt, fastPolicy)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("cancel took too long: %v", elapsed)
+		}
+		if !slices.Equal(calls, []string{"huggingface.co", "hf-mirror.com"}) {
+			t.Fatalf("unexpected calls: %v", calls)
+		}
+		assertNoTinyPartials(t, pack)
+
+		// Also verify cancelling before first source times out never touches mirror.
+		setupTinyDownloadFixture(t, pack, payload)
+		ctx2, cancel2 := context.WithCancel(t.Context())
+		calls = nil
+		rt2 := releaseTransport(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calls = append(calls, req.URL.Host)
+			mu.Unlock()
+			go func() {
+				time.Sleep(10 * time.Millisecond)
+				cancel2()
+			}()
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		})
+		if err := downloadTinyPackWithPolicy(ctx2, pack, "", nil, rt2, fastPolicy); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if !slices.Equal(calls, []string{"huggingface.co"}) {
+			t.Fatalf("cancelled download still tried fallback: %v", calls)
+		}
+		assertNoTinyPartials(t, pack)
+	})
+
+	t.Run("real_http_transport_unblocks_on_slow_and_cancel", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("h"), 16*1024)
+		setupTinyDownloadFixture(t, pack, payload)
+		slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fl, _ := w.(http.Flusher)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(payload[:512])
+			if fl != nil {
+				fl.Flush()
+			}
+			<-r.Context().Done()
+		}))
+		defer slowSrv.Close()
+		fastSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(payload)
+		}))
+		defer fastSrv.Close()
+
+		base := http.DefaultTransport.(*http.Transport).Clone()
+		defer base.CloseIdleConnections()
+		rt := releaseTransport(func(req *http.Request) (*http.Response, error) {
+			cloned := req.Clone(req.Context())
+			target := fastSrv.URL
+			if req.URL.Host == "huggingface.co" {
+				target = slowSrv.URL
+			}
+			u, err := http.NewRequestWithContext(req.Context(), http.MethodGet, target+req.URL.Path, nil)
+			if err != nil {
+				return nil, err
+			}
+			cloned.URL = u.URL
+			cloned.Host = u.Host
+			return base.RoundTrip(cloned)
+		})
+		if err := downloadTinyPackWithPolicy(t.Context(), pack, "", nil, rt, fastPolicy); err != nil {
+			t.Fatal(err)
+		}
+		assertNoTinyPartials(t, pack)
+	})
+}
+
+type tinyLiveCountBody struct {
+	io.ReadCloser
+	t0    time.Time
+	host  string
+	path  string
+	bytes atomic.Int64
+	logf  func(string, ...any)
+}
+
+func (b *tinyLiveCountBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.bytes.Add(int64(n))
+	}
+	return n, err
+}
+
+func (b *tinyLiveCountBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.logf("BODY DONE host=%s path=%s bytes=%d elapsed=%s", b.host, filepath.Base(b.path), b.bytes.Load(), time.Since(b.t0).Round(time.Millisecond))
+	return err
+}
+
+// Live test, off by default and never in CI:
+// ACTAVIVA_TINY_LIVE_AUTO=1 go test -v -count=1 -run TestTinyDownloadAutoLive ./internal/core
+func TestTinyDownloadAutoLive(t *testing.T) {
+	if os.Getenv("ACTAVIVA_TINY_LIVE_AUTO") != "1" {
+		t.Skip("set ACTAVIVA_TINY_LIVE_AUTO=1 to run live auto download test")
+	}
+	oldHome := Home
+	Home = t.TempDir()
+	defer func() { Home = oldHome }()
+
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	defer base.CloseIdleConnections()
+	rt := releaseTransport(func(req *http.Request) (*http.Response, error) {
+		t0 := time.Now()
+		resp, err := base.RoundTrip(req)
+		if err != nil {
+			t.Logf("REQ FAIL host=%s path=%s elapsed=%s err=%v", req.URL.Host, filepath.Base(req.URL.Path), time.Since(t0).Round(time.Millisecond), err)
+			return nil, err
+		}
+		t.Logf("REQ RESP host=%s path=%s status=%d header_elapsed=%s", req.URL.Host, filepath.Base(req.URL.Path), resp.StatusCode, time.Since(t0).Round(time.Millisecond))
+		if resp.StatusCode == http.StatusOK {
+			resp.Body = &tinyLiveCountBody{ReadCloser: resp.Body, t0: t0, host: req.URL.Host, path: req.URL.Path, logf: t.Logf}
+		}
+		return resp, nil
+	})
+
+	start := time.Now()
+	var prev float64
+	if err := downloadTinyPackWithPolicy(t.Context(), tinyCodes["zh"], "", func(f float64) {
+		if f < prev || f > 1 {
+			t.Errorf("invalid progress transition: %v -> %v", prev, f)
+		}
+		prev = f
+	}, rt, defaultTinyDownloadPolicy); err != nil {
+		t.Fatalf("live auto download failed after %s: %v", time.Since(start).Round(time.Millisecond), err)
+	}
+	t.Logf("TOTAL ELAPSED=%s final_progress=%.4f", time.Since(start).Round(time.Millisecond), prev)
+	for _, f := range tinyFiles(tinyCodes["zh"]) {
+		if !tinyPresent(f) {
+			t.Fatalf("missing file %s", f)
+		}
+	}
+	assertNoTinyPartials(t, tinyCodes["zh"])
 }

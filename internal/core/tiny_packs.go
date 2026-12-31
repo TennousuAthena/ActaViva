@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"actaviva/internal/i18n"
@@ -257,12 +258,16 @@ func tinyRead(file string) ([]byte, error) {
 }
 
 type tinyCounter struct {
+	ctx     context.Context
 	written int64
 	next    int64
 	notify  func(int64)
 }
 
 func (c *tinyCounter) Write(p []byte) (int, error) {
+	if c.ctx != nil && c.ctx.Err() != nil {
+		return 0, c.ctx.Err()
+	}
 	c.written += int64(len(p))
 	if c.written >= c.next {
 		c.notify(c.written)
@@ -281,7 +286,7 @@ func tinyInstall(ctx context.Context, r io.Reader, path string, a tinyAsset, not
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	err = tinyVerify(io.TeeReader(r, io.MultiWriter(tmp, &tinyCounter{notify: notify})), a)
+	err = tinyVerify(io.TeeReader(r, io.MultiWriter(tmp, &tinyCounter{ctx: ctx, notify: notify})), a)
 	closeErr := tmp.Close()
 	if err != nil {
 		return err
@@ -295,15 +300,206 @@ func tinyInstall(ctx context.Context, r io.Reader, path string, a tinyAsset, not
 	return os.Rename(tmp.Name(), path)
 }
 
+type tinyDownloadPolicy struct {
+	headerTimeout  time.Duration
+	slowWindow     time.Duration
+	minBytesPerSec int64
+	stallTimeout   time.Duration
+	tick           time.Duration
+}
+
+// defaultTinyDownloadPolicy fails over quickly under "auto" when huggingface.co
+// hangs on headers or trickles at unusable speed, while letting a slow but
+// steady last/explicit source complete as long as bytes keep arriving.
+var defaultTinyDownloadPolicy = tinyDownloadPolicy{
+	headerTimeout:  8 * time.Second,
+	slowWindow:     10 * time.Second,
+	minBytesPerSec: 50 * 1024, // 50 KB/s (~500 KB per 10s window)
+	stallTimeout:   30 * time.Second,
+}
+
+func (p tinyDownloadPolicy) normalized() tinyDownloadPolicy {
+	if p.headerTimeout <= 0 {
+		p.headerTimeout = defaultTinyDownloadPolicy.headerTimeout
+	}
+	if p.slowWindow <= 0 {
+		p.slowWindow = defaultTinyDownloadPolicy.slowWindow
+	}
+	if p.minBytesPerSec <= 0 {
+		p.minBytesPerSec = defaultTinyDownloadPolicy.minBytesPerSec
+	}
+	if p.stallTimeout <= 0 {
+		p.stallTimeout = defaultTinyDownloadPolicy.stallTimeout
+	}
+	if p.tick <= 0 {
+		t := min(p.stallTimeout/4, p.slowWindow/4)
+		if t > time.Second {
+			t = time.Second
+		}
+		if t < 5*time.Millisecond {
+			t = 5 * time.Millisecond
+		}
+		p.tick = t
+	}
+	return p
+}
+
+var (
+	errTinySlow  = errors.New("TinyASR source too slow")
+	errTinyStall = errors.New("TinyASR download stalled")
+)
+
+const (
+	tinyAbortNone int32 = iota
+	tinyAbortHeader
+	tinyAbortSlow
+	tinyAbortStall
+)
+
+type tinyWatchReader struct {
+	r        io.Reader
+	bytes    *atomic.Int64
+	lastNano *atomic.Int64
+}
+
+func (w *tinyWatchReader) Read(p []byte) (int, error) {
+	n, err := w.r.Read(p)
+	if n > 0 {
+		w.bytes.Add(int64(n))
+		w.lastNano.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+func downloadTinyFile(ctx context.Context, client *http.Client, host, file string, a tinyAsset, hasFallback bool, policy tinyDownloadPolicy, report func(int64)) error {
+	url := "https://" + host + "/TelegramMessenger/TinyASR/resolve/" + tinyRevision + "/models/" + file
+	if WaveLoopbackOnly {
+		url = "http://127.0.0.1:18443/packs/" + file
+	}
+	attemptCtx, cancelAttempt := context.WithCancel(ctx)
+	defer cancelAttempt()
+
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+
+	var abortReason atomic.Int32
+	headerWait := policy.stallTimeout
+	if hasFallback && policy.headerTimeout < headerWait {
+		headerWait = policy.headerTimeout
+	}
+	headerTimer := time.AfterFunc(headerWait, func() {
+		if abortReason.CompareAndSwap(tinyAbortNone, tinyAbortHeader) {
+			cancelAttempt()
+		}
+	})
+	resp, err := client.Do(req)
+	headerTimer.Stop()
+
+	if ctx.Err() != nil {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return ctx.Err()
+	}
+	if abortReason.Load() == tinyAbortHeader {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if hasFallback {
+			return errTinySlow
+		}
+		return errTinyStall
+	}
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("http %d", resp.StatusCode)
+	}
+
+	var received atomic.Int64
+	var lastNano atomic.Int64
+	now := time.Now()
+	lastNano.Store(now.UnixNano())
+	stopWatch := make(chan struct{})
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		ticker := time.NewTicker(policy.tick)
+		defer ticker.Stop()
+		windowStart := now
+		var windowBytes int64
+		for {
+			select {
+			case <-stopWatch:
+				return
+			case <-attemptCtx.Done():
+				return
+			case t := <-ticker.C:
+				last := time.Unix(0, lastNano.Load())
+				if t.Sub(last) >= policy.stallTimeout {
+					if abortReason.CompareAndSwap(tinyAbortNone, tinyAbortStall) {
+						cancelAttempt()
+					}
+					return
+				}
+				if hasFallback && t.Sub(windowStart) >= policy.slowWindow {
+					cur := received.Load()
+					delta := cur - windowBytes
+					elapsed := t.Sub(windowStart).Seconds()
+					if elapsed > 0 && float64(delta) < float64(policy.minBytesPerSec)*elapsed {
+						if abortReason.CompareAndSwap(tinyAbortNone, tinyAbortSlow) {
+							cancelAttempt()
+						}
+						return
+					}
+					windowStart = t
+					windowBytes = cur
+				}
+			}
+		}
+	}()
+
+	err = tinyInstall(attemptCtx, &tinyWatchReader{r: resp.Body, bytes: &received, lastNano: &lastNano}, tinyPath(file), a, report)
+	close(stopWatch)
+	<-watchDone
+
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil {
+		return nil
+	}
+	switch abortReason.Load() {
+	case tinyAbortSlow:
+		return errTinySlow
+	case tinyAbortStall:
+		if hasFallback {
+			return errTinySlow
+		}
+		return errTinyStall
+	default:
+		return err
+	}
+}
+
 // Serialize explicit requests for shared files. A cancelled waiter performs
 // no network I/O. This client never receives a token, cookies or user keys.
 var tinyDownloads = make(chan struct{}, 1)
 
 func DownloadTinyPack(ctx context.Context, pack, hub string, progress func(float64)) error {
-	return downloadTinyPack(ctx, pack, hub, progress, nil)
+	return downloadTinyPackWithPolicy(ctx, pack, hub, progress, nil, defaultTinyDownloadPolicy)
 }
 
 func downloadTinyPack(ctx context.Context, pack, hub string, progress func(float64), transport http.RoundTripper) error {
+	return downloadTinyPackWithPolicy(ctx, pack, hub, progress, transport, defaultTinyDownloadPolicy)
+}
+
+func downloadTinyPackWithPolicy(ctx context.Context, pack, hub string, progress func(float64), transport http.RoundTripper, policy tinyDownloadPolicy) error {
 	if !IsTinyPack(pack) {
 		return i18n.Error("模型不存在")
 	}
@@ -313,6 +509,7 @@ func downloadTinyPack(ctx context.Context, pack, hub string, progress func(float
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	policy = policy.normalized()
 	hosts := []string{"huggingface.co", "hf-mirror.com"}
 	if hub == "mirror" {
 		hosts = hosts[1:]
@@ -335,51 +532,61 @@ func downloadTinyPack(ctx context.Context, pack, hub string, progress func(float
 		todo = append(todo, file)
 		total += tinyAssets[file].size
 	}
-	client := http.Client{Transport: transport, Timeout: 30 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	// No fixed wall-clock client.Timeout: headerTimeout, slowWindow and
+	// stallTimeout detect hung/unusable transfers without killing a slow
+	// but steady download on the last available source.
+	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if WaveLoopbackOnly || req.URL.Scheme != "https" || req.URL.User != nil || len(via) > 8 {
 			return errTinyData
 		}
+		req.Header.Del("Authorization")
+		req.Header.Del("Cookie")
 		return nil
 	}}
+	var maxFraction float64
+	report := func(n int64) {
+		if progress == nil || total <= 0 {
+			return
+		}
+		f := float64(done+n) / float64(total)
+		if f > 1 {
+			f = 1
+		}
+		if f > maxFraction {
+			maxFraction = f
+			progress(f)
+		}
+	}
 	for _, file := range todo {
 		a := tinyAssets[file]
 		var err error
-		for _, host := range hosts {
+		slowBeforeWinner := false
+		winnerIdx := -1
+		for i, host := range hosts {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			url := "https://" + host + "/TelegramMessenger/TinyASR/resolve/" + tinyRevision + "/models/" + file
-			if WaveLoopbackOnly {
-				url = "http://127.0.0.1:18443/packs/" + file
-			}
-			req, buildErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-			if buildErr != nil {
-				return buildErr
-			}
-			req.Header.Set("Accept-Encoding", "identity")
-			var resp *http.Response
-			resp, err = client.Do(req)
-			if err != nil {
-				continue
-			}
-			if resp.StatusCode != http.StatusOK {
-				err = fmt.Errorf("http %d", resp.StatusCode)
-			} else {
-				err = tinyInstall(ctx, resp.Body, tinyPath(file), a, func(n int64) {
-					if progress != nil {
-						progress(min(1, float64(done+n)/float64(total)))
-					}
-				})
-			}
-			resp.Body.Close()
+			hasFallback := i < len(hosts)-1
+			err = downloadTinyFile(ctx, client, host, file, a, hasFallback, policy, report)
 			if err == nil {
+				winnerIdx = i
 				break
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errors.Is(err, errTinySlow) {
+				slowBeforeWinner = true
 			}
 		}
 		if err != nil {
 			return err
 		}
+		if winnerIdx > 0 && slowBeforeWinner {
+			hosts = hosts[winnerIdx:]
+		}
 		done += a.size
+		report(0)
 	}
 	return nil
 }
