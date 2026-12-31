@@ -27,7 +27,7 @@ import (
 )
 
 const archiveVersion = 1
-const archiveSchema = 6 // The format shipped with 0.9.0, independent of the live DB.
+const archiveSchema = 6 // Archive schema introduced for 0.9.x (frozen 0.9.0 fixture), independent of the live DB.
 
 var archiveTables = []string{"recordings", "lines", "todos", "insights", "corrections", "transcript_history", "folders", "vocab", "people", "voices", "voice_samples"}
 

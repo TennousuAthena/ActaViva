@@ -13,7 +13,7 @@ import (
 )
 
 // Pride Versioning: PROUD.DEFAULT.SHAME. Keep package versions numeric.
-const Version = "0.9.0"
+const Version = "0.9.1"
 
 const websiteURL = "https://actaviva.kiwi.moe"
 const githubURL = "https://github.com/TennousuAthena/ActaViva"

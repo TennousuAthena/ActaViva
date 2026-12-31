@@ -24,7 +24,7 @@ On first launch, choose whether to import a text sample with notes and tasks. It
 
 ## Export your library before 1.0.0
 
-Version 0.9.0 still uses `dev.actaviva.app`. Sign the HAP with the same identity as the existing installation and update in place. Version 1.0.0 will use a different app identifier, so HarmonyOS will give it a separate sandbox. Keep the old app until you have checked the restored library. The 0.9.0 interface only offers export.
+Version 0.9.1 still uses `dev.actaviva.app`. Sign the HAP with the same identity as the existing installation and update in place. Version 1.0.0 will use a different app identifier, so HarmonyOS will give it a separate sandbox. Keep the old app until you have checked the restored library. The 0.9.1 interface only offers export.
 
 Stop recording and recover any unfinished recordings. Choose **Settings → General → Export library** and save a new `.actaviva` file outside the sandbox. Allow roughly the size of the library at the destination, including about 115 MB per hour of audio. Keep the app open until it reports success. You can cancel and start again. Discard any partial file after an interruption. Export again if you change the library.
 
