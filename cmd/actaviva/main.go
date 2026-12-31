@@ -269,6 +269,15 @@ func (Library) SetAppearance(value string) error {
 
 func tr(text string, a ...any) string { return i18n.T(text, a...) }
 
+func shutdownApp() {
+	updates.stop()
+	stopDesktopLoops()
+	stopMedia()
+	stopAgents()
+	core.Queue.Stop()
+	core.Close()
+}
+
 // File associations and deep links are desktop launches. Everything else
 // with an argument belongs to the CLI, including a misspelled command.
 func cliLaunch(args []string) bool {
@@ -329,12 +338,7 @@ func main() {
 		}
 	})
 	mygo.App.OnBeforeQuit(holdQuit)
-	mygo.App.OnQuit(func() {
-		updates.stop()
-		stopAgents()
-		core.Queue.Stop()
-		core.Close()
-	})
+	mygo.App.OnQuit(shutdownApp)
 	mygo.App.WhenReady(func() {
 		setupLogging()
 		if !checkRuntimeReady() {
@@ -370,10 +374,8 @@ func main() {
 			log.Printf("queue: %v", err)
 		} else {
 			processing = true
-			go recoverLive()
 		}
-		go flushChanges()
-		go watchTouched()
+		startDesktopLoops(processing)
 		updateBadge()
 		openMainWindow()
 		opened.Lock()

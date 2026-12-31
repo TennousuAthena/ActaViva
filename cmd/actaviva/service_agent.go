@@ -5,6 +5,7 @@ package main
 
 import (
 	"actaviva/internal/i18n"
+	"context"
 	"encoding/json"
 	"log"
 	"net"
@@ -71,8 +72,17 @@ func serveAgents() {
 
 func stopAgents() {
 	agents.Lock()
-	defer agents.Unlock()
-	stopAgentsLocked()
+	srv := agents.server
+	agents.server, agents.addr, agents.err = nil, "", ""
+	agents.Unlock()
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
+	}
 }
 
 func stopAgentsLocked() {

@@ -176,7 +176,7 @@ func (Library) Status() Status {
 			Provider: core.LLMProvider(s.LLM), Destinations: destinations},
 		ASR: ASRStatus{Provider: s.ASR.Provider, Name: core.ASRName(s.ASR), Local: core.ASRLocal(s.ASR),
 			Up: s.ASR.Provider != "" && (s.ASR.Provider != "omlx" || !core.ProviderOf("omlx").AtDefault(s.ASR.BaseURL) || omlxCache.up)},
-		Kinds: kinds, KindList: core.KindList(), Stages: stageNames(), Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: mediaBase}
+		Kinds: kinds, KindList: core.KindList(), Stages: stageNames(), Owner: s.OwnerName, Home: core.Home, Processing: processing, MediaBase: currentMediaBase()}
 	if row != nil {
 		st.Total, st.Failed, st.Seconds = int(row.I("total")), int(row.I("failed")), row.F("seconds")
 	}
@@ -368,7 +368,7 @@ func (Library) Recording(id string) (Detail, error) {
 	}
 	if name := playbackFile(rec); name != "" {
 		out.HasAudio = true
-		out.AudioURL = mediaBase + id + "/" + name
+		out.AudioURL = currentMediaBase() + id + "/" + name
 	}
 	out.AutoFixed, out.AutoFixes = core.AutoFixes(id)
 	out.Folder = rec.Folder

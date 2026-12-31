@@ -811,9 +811,12 @@ func holdQuit(e *mygo.QuitEvent) {
 
 // recoverLive saves the recordings left unfinished when the app last
 // stopped.
-func recoverLive() {
+func recoverLive(ctx context.Context) {
 	for _, dir := range core.PendingLive("") {
-		id, err := core.FinishLive(context.Background(), dir, nil)
+		if ctx.Err() != nil {
+			return
+		}
+		id, err := core.FinishLive(ctx, dir, nil)
 		if err != nil {
 			log.Printf("live: recovering %s: %v", dir, err)
 			continue

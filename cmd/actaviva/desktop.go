@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net"
 	"net/http"
@@ -40,13 +41,23 @@ var RecordingChanged = mygo.NewEvent[Change]("recording:changed")
 var Navigate = mygo.NewEvent[string]("navigate")
 
 var (
-	appMenu    *mygo.Menu
-	mainWindow *mygo.Window
-	windowMu   sync.Mutex
-	pendingNav string
-	pageReady  bool
-	mediaBase  string
-	processing bool
+	appMenu       *mygo.Menu
+	mainWindow    *mygo.Window
+	windowMu      sync.Mutex
+	pendingNav    string
+	pageReady     bool
+	mediaBase     string
+	mediaMu       sync.Mutex
+	mediaServer   *http.Server
+	processing    bool
+	badgeMu       sync.RWMutex
+	setBadgeCount = mygo.App.SetBadgeCount
+	badgeOnce     sync.Once
+	badgeCh       = make(chan int, 1)
+
+	bgMu     sync.Mutex
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
 )
 
 // MARK: - Changes, coalesced
@@ -66,39 +77,103 @@ func noteChange(id string, outside bool) {
 	pending.Unlock()
 }
 
-func flushChanges() {
-	for range time.Tick(200 * time.Millisecond) {
-		pending.Lock()
-		ids := pending.ids
-		pending.ids = map[string]bool{}
-		pending.Unlock()
-		if len(ids) == 0 {
-			continue
-		}
-		for id, outside := range ids {
-			if id == "" { // folders
-				_ = LibraryChanged.Broadcast(true)
+func startDesktopLoops(runRecover bool) {
+	startDesktopLoopsWithIntervals(runRecover, 200*time.Millisecond, time.Second)
+}
+
+func startDesktopLoopsWithIntervals(runRecover bool, flushEvery, touchEvery time.Duration) {
+	bgMu.Lock()
+	if bgCancel != nil {
+		bgMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	bgCancel = cancel
+	if runRecover {
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			recoverLive(ctx)
+		}()
+	}
+	bgWG.Add(2)
+	go func() {
+		defer bgWG.Done()
+		flushChanges(ctx, flushEvery)
+	}()
+	go func() {
+		defer bgWG.Done()
+		watchTouched(ctx, touchEvery)
+	}()
+	bgMu.Unlock()
+}
+
+// stopDesktopLoops cancels and waits for background pollers and startup
+// recovery before core.Close tears down the database.
+func stopDesktopLoops() {
+	bgMu.Lock()
+	cancel := bgCancel
+	bgCancel = nil
+	bgMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	bgWG.Wait()
+}
+
+func flushChanges(ctx context.Context, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pending.Lock()
+			ids := pending.ids
+			pending.ids = map[string]bool{}
+			pending.Unlock()
+			if len(ids) == 0 {
 				continue
 			}
-			rec := core.GetRec(id)
-			if rec == nil {
-				_ = RecordingChanged.Broadcast(Change{ID: id, Deleted: true})
-				continue
+			for id, outside := range ids {
+				if ctx.Err() != nil {
+					return
+				}
+				if id == "" { // folders
+					_ = LibraryChanged.Broadcast(true)
+					continue
+				}
+				rec := core.GetRec(id)
+				if rec == nil {
+					_ = RecordingChanged.Broadcast(Change{ID: id, Deleted: true})
+					continue
+				}
+				_ = RecordingChanged.Broadcast(Change{ID: id, Status: rec.Status, Stage: rec.Stage, StageLabel: stageLabel(rec),
+					Progress: rec.Progress, Error: rec.Error, NotesStatus: rec.NotesStatus, ExportError: rec.ExportError, Title: rec.Title, Outside: outside})
 			}
-			_ = RecordingChanged.Broadcast(Change{ID: id, Status: rec.Status, Stage: rec.Stage, StageLabel: stageLabel(rec),
-				Progress: rec.Progress, Error: rec.Error, NotesStatus: rec.NotesStatus, ExportError: rec.ExportError, Title: rec.Title, Outside: outside})
+			if ctx.Err() != nil {
+				return
+			}
+			updateBadge()
 		}
-		updateBadge()
 	}
 }
 
 // watchTouched shows what an agent or the command line changes in the
 // library, which happens in their own process.
-func watchTouched() {
+func watchTouched(ctx context.Context, every time.Duration) {
 	core.TakeTouched() // from while the app was closed
-	for range time.Tick(time.Second) {
-		for _, id := range core.TakeTouched() {
-			noteChange(id, true)
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for _, id := range core.TakeTouched() {
+				noteChange(id, true)
+			}
 		}
 	}
 }
@@ -109,7 +184,34 @@ func updateBadge() {
 	if row != nil {
 		n = int(row.I("c"))
 	}
-	mygo.App.SetBadgeCount(n)
+	// Dispatch dock badge updates off the DB poller goroutine: SetBadgeCount
+	// synchronizes with the main UI thread (onMain), which runs OnQuit and
+	// waits for stopDesktopLoops(). Keeping the UI call non-blocking avoids
+	// deadlocking shutdown while still ensuring all DB reads finish before Close.
+	badgeOnce.Do(func() {
+		go func() {
+			for count := range badgeCh {
+				badgeMu.RLock()
+				fn := setBadgeCount
+				badgeMu.RUnlock()
+				if fn != nil {
+					fn(count)
+				}
+			}
+		}()
+	})
+	select {
+	case badgeCh <- n:
+	default:
+		select {
+		case <-badgeCh:
+		default:
+		}
+		select {
+		case badgeCh <- n:
+		default:
+		}
+	}
 }
 
 // MARK: - Audio
@@ -128,7 +230,7 @@ func serveMedia() {
 		ln.Close()
 		return
 	}
-	mediaBase = "http://" + ln.Addr().String() + "/" + token + "/"
+	base := "http://" + ln.Addr().String() + "/" + token + "/"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/"+token+"/", func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"+token+"/"), "/")
@@ -170,7 +272,37 @@ func serveMedia() {
 		}
 		http.NotFound(w, r)
 	})
-	go func() { _ = http.Serve(ln, mux) }()
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	mediaMu.Lock()
+	if mediaServer != nil {
+		_ = mediaServer.Close()
+	}
+	mediaServer = srv
+	mediaBase = base
+	mediaMu.Unlock()
+	go func() { _ = srv.Serve(ln) }()
+}
+
+func currentMediaBase() string {
+	mediaMu.Lock()
+	defer mediaMu.Unlock()
+	return mediaBase
+}
+
+func stopMedia() {
+	mediaMu.Lock()
+	srv := mediaServer
+	mediaServer = nil
+	mediaBase = ""
+	mediaMu.Unlock()
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
+	}
 }
 
 // MARK: - Window
