@@ -427,7 +427,8 @@ export interface LiveSource {
   echo_cancel: boolean;
   /**
    * Problem is "", "denied" (not allowed), "silent" (only silence, as a
-   * muted microphone) or "failed".
+   * muted microphone), "quiet" (system audio capturing with no sound right
+   * now) or "failed".
    */
   problem: string;
 }

@@ -36,13 +36,23 @@ func init() {
 		return
 	}
 	meeting, _ := strconv.ParseFloat(os.Getenv("ACTAVIVA_FAKE_MEETING"), 64)
+	var micProblem, sysProblem recorder.Problem
+	if raw := os.Getenv("ACTAVIVA_FAKE_PROBLEMS"); raw != "" {
+		parts := strings.SplitN(raw, ",", 2)
+		micProblem = recorder.Problem(strings.TrimSpace(parts[0]))
+		if len(parts) > 1 {
+			sysProblem = recorder.Problem(strings.TrimSpace(parts[1]))
+		}
+	}
 	live.made = true
-	live.rec = &fakeRecorder{mic: files[0], system: files[1], meeting: meeting}
+	live.rec = &fakeRecorder{mic: files[0], system: files[1], meeting: meeting, micProblem: micProblem, sysProblem: sysProblem}
 }
 
 type fakeRecorder struct {
 	mic, system string
 	meeting     float64
+	micProblem  recorder.Problem
+	sysProblem  recorder.Problem
 	mu          sync.Mutex
 	opts        recorder.Options
 	cmds        map[string]*exec.Cmd
@@ -170,10 +180,15 @@ func (f *fakeRecorder) State() recorder.State {
 			level = float64(l[int(t*25)%len(l)]) / 255 * 0.06
 		}
 		device := "系统音频"
+		prob := f.sysProblem
 		if name == "mic" {
 			device = "测试麦克风"
+			prob = f.micProblem
 		}
-		return recorder.Source{On: true, Running: true, Level: math.Min(1, level), Heard: true, Device: device, EchoCancel: name == "mic", Problem: recorder.Working}
+		if prob == "" || !f.pausedAt.IsZero() {
+			prob = recorder.Working
+		}
+		return recorder.Source{On: true, Running: prob != recorder.Failed, Level: math.Min(1, level), Heard: true, Device: device, EchoCancel: name == "mic", Problem: prob}
 	}
 	return recorder.State{Recording: true, Paused: !f.pausedAt.IsZero(), Seconds: t,
 		Microphone: src("mic", f.opts.Microphone), System: src("system", f.opts.System)}

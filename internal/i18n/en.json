@@ -558,6 +558,7 @@
  "录制来源": "Sources",
  "未授权": "Not allowed",
  "无声音": "No sound",
+ "暂无声音": "No sound yet",
  "录制失败": "Failed",
  "{0} · 未启用回声消除": "{0} · Echo cancellation is off",
  "正在保存录音": "Saving the recording",

@@ -47,7 +47,8 @@ type LiveSource struct {
 	Device     string `json:"device"`
 	EchoCancel bool   `json:"echo_cancel"`
 	// Problem is "", "denied" (not allowed), "silent" (only silence, as a
-	// muted microphone) or "failed".
+	// muted microphone), "quiet" (system audio capturing with no sound right
+	// now) or "failed".
 	Problem string `json:"problem"`
 }
 

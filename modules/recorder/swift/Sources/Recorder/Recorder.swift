@@ -813,6 +813,34 @@ struct OutputSilence {
     }
 }
 
+enum SystemStatus: Equatable, Sendable {
+    case ok
+    case quiet
+    case failed
+
+    static func evaluate(action: TapRecovery.Action, zeros: Bool) -> SystemStatus {
+        if action == .warn { return .failed }
+        if zeros { return .quiet }
+        return .ok
+    }
+
+    var logLabel: String {
+        switch self {
+        case .ok: return "ok"
+        case .quiet: return "quiet"
+        case .failed: return "warn"
+        }
+    }
+
+    var problem: Problem {
+        switch self {
+        case .ok: return .working
+        case .quiet: return .quiet
+        case .failed: return .failed
+        }
+    }
+}
+
 /// What one recording records: its two tracks, the sources feeding them,
 /// and the watch over devices that come and go. Sources start and stop on
 /// the control queue; what State reads is behind the lock.
@@ -841,7 +869,8 @@ final class Session: @unchecked Sendable {
     private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
     private struct Flags {
-        var micFailed = false, systemFailed = false, micSilent = false, systemSilent = false
+        var micFailed = false, systemFailed = false, micSilent = false
+        var systemStatus = SystemStatus.ok
         var micName = "", echo = false, systemName = ""
     }
     private let lock = NSLock()
@@ -899,7 +928,7 @@ final class Session: @unchecked Sendable {
             try t.start()
             tap = t
             note("system: tap started, echo=\(mic?.echoCancel ?? false) access=\(Permissions.system())")
-            update { $0.systemFailed = false; $0.systemSilent = false; $0.systemName = t.deviceName }
+            update { $0.systemFailed = false; $0.systemStatus = .ok; $0.systemName = t.deviceName }
         } catch {
             update { $0.systemFailed = !retrying }
             note(error.localizedDescription)
@@ -1040,14 +1069,14 @@ final class Session: @unchecked Sendable {
             break
         }
         let zeros = outputSilence.check(now: uptime(), active: active && buffers > 0, quietFor: h.quietFor)
-        let silent = action == .warn || zeros
+        let status = SystemStatus.evaluate(action: action, zeros: zeros)
         if !loggedSystemSound && h.running && track.meter.hasSignal {
             loggedSystemSound = true
             note("system: signal detected, echo=\(mic?.echoCancel ?? false)")
         }
-        if silent != lock.withLock({ flags.systemSilent }) {
-            note("system: silent=\(silent) otherOutput=\(active) buffers=\(h.running) echo=\(mic?.echoCancel ?? false) quietSeconds=\(Int(h.quietFor))")
-            update { $0.systemSilent = silent }
+        if status != lock.withLock({ flags.systemStatus }) {
+            note("system: status=\(status.logLabel) otherOutput=\(active) buffers=\(h.running) echo=\(mic?.echoCancel ?? false) quietSeconds=\(Int(h.quietFor))")
+            update { $0.systemStatus = status }
         }
     }
 
@@ -1081,20 +1110,22 @@ final class Session: @unchecked Sendable {
 
     func state() -> State {
         let f = lock.withLock { flags }
-        func source(_ on: Bool, _ track: Track?, _ permission: Permission, _ failed: Bool, _ silent: Bool,
+        func source(_ on: Bool, _ track: Track?, _ permission: Permission, _ problem: Problem,
                     _ device: String, _ echo: Bool) -> Source {
             guard on, let track else {
                 return Source(on: false, running: false, level: 0, heard: false, device: "", echoCancel: false, problem: .working)
             }
             let m = track.meter.take()
-            let problem: Problem = permission == .denied ? .notAllowed : failed ? .failed : silent ? .silent : .working
-            return Source(on: true, running: m.running, level: Double(m.level), heard: m.heard, device: device, echoCancel: echo, problem: problem)
+            let resolved: Problem = permission == .denied ? .notAllowed : problem
+            return Source(on: true, running: m.running, level: Double(m.level), heard: m.heard, device: device, echoCancel: echo, problem: resolved)
         }
+        let micProblem: Problem = f.micFailed ? .failed : f.micSilent ? .silent : .working
+        let systemProblem: Problem = f.systemFailed ? .failed : f.systemStatus.problem
         return State(recording: true, paused: clock.paused, seconds: clock.elapsed(),
                      microphone: source(opts.microphone, micTrack, opts.microphone ? Permissions.microphone() : .granted,
-                                        f.micFailed, f.micSilent, f.micName, f.echo),
+                                        micProblem, f.micName, f.echo),
                      system: source(opts.system, systemTrack, opts.system ? Permissions.system() : .granted,
-                                    f.systemFailed, f.systemSilent, f.systemName, false))
+                                    systemProblem, f.systemName, false))
     }
 
     func finish() -> Result {

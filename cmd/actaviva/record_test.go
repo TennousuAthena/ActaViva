@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 	"time"
+
+	"actaviva/modules/recorder"
 )
 
 func TestEndWatchFollowsTheMeetingApp(t *testing.T) {
@@ -73,6 +75,26 @@ func TestClockTitleKeepsItsWidth(t *testing.T) {
 	for in, want := range map[float64]string{0: "\u20070:00", 245: "\u20074:05", 754: "12:34", 3723: "1:02:03"} {
 		if got := clockTitle(in); got != want {
 			t.Fatalf("%v: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSourceProblemMapping(t *testing.T) {
+	cases := []struct {
+		in     recorder.Source
+		denied bool
+		want   string
+	}{
+		{recorder.Source{On: true, Problem: recorder.Working}, false, ""},
+		{recorder.Source{On: true, Problem: recorder.Quiet}, false, "quiet"},
+		{recorder.Source{On: true, Problem: recorder.Silent}, false, "silent"},
+		{recorder.Source{On: true, Problem: recorder.Failed}, false, "failed"},
+		{recorder.Source{On: true, Problem: recorder.NotAllowed}, false, "denied"},
+		{recorder.Source{On: true, Problem: recorder.Working}, true, "denied"},
+	}
+	for _, tc := range cases {
+		if got := source(tc.in, tc.denied).Problem; got != tc.want {
+			t.Fatalf("source(%+v, %v).Problem = %q, want %q", tc.in, tc.denied, got, tc.want)
 		}
 	}
 }

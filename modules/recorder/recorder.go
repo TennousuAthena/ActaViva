@@ -104,6 +104,9 @@ const (
 	// Silent is a source that gives nothing but silence, as a muted
 	// microphone does.
 	Silent Problem = "silent"
+	// Quiet is a source delivering buffers normally with no audible sound
+	// right now (for example system audio while nothing plays).
+	Quiet Problem = "quiet"
 	// Failed is a source that couldn't start, or stopped.
 	Failed Problem = "failed"
 )
