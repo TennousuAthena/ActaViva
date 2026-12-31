@@ -44,12 +44,23 @@ if (-not $CandidatePortableZip) {
 $Previous084Exe = (Resolve-Path $Previous084Exe).Path
 $PreviousRC1Exe = (Resolve-Path $PreviousRC1Exe).Path
 
+$script:CurrentStep = 'init'
+$script:LastMsiLog = ''
+$otherAppName = 'ActaVivaTestOtherApp'
+$otherAppCmd = '"C:\Program Files\OtherApp\other.exe" --background'
+$otherAppFlag = [byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
 function Write-Step([string]$msg) {
+    $script:CurrentStep = $msg
     Write-Host "[win-e2e] $msg"
     Add-Content -LiteralPath "$logs\summary.log" -Value $msg
 }
 function Assert-True([bool]$ok, [string]$what) {
     if (-not $ok) { Write-Step "FAIL: $what"; throw $what }
+}
+function Assert-OtherStartupUntouched([string]$context) {
+    Assert-True ((Read-Reg "$hkcuBase\Run" $otherAppName) -eq $otherAppCmd) "Unrelated startup Run entry altered ($context)"
+    Assert-True (((Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $otherAppName) -join ',') -eq ($otherAppFlag -join ',')) "Unrelated StartupApproved entry altered ($context)"
 }
 function Read-Reg($path, $name) {
     $k = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
@@ -75,6 +86,7 @@ function Invoke-Proc($file, $arguments, $step, [int[]]$expected = @(0)) {
 }
 function Invoke-Msi([string]$action, [string]$msi, [string]$extra, [string]$step, [int[]]$expected = @(0)) {
     $logFile = Join-Path $logs (($step -replace '[^a-zA-Z0-9_-]', '_') + '.msi.log')
+    $script:LastMsiLog = $logFile
     $args = "$action `"$msi`" $extra /qn /norestart /l*v `"$logFile`""
     return Invoke-Proc 'msiexec.exe' $args $step $expected
 }
@@ -155,6 +167,15 @@ public static class MsiCancelHelper {
 
 New-Item -ItemType Directory -Path $root -Force | Out-Null
 
+# Seed an unrelated third-party startup entry to verify MSI uninstall only
+# removes ActaViva's own Run / StartupApproved values and never touches others.
+foreach ($p in "$hkcuBase\Run", "$hkcuBase\Explorer\StartupApproved\Run") {
+    if (-not (Test-Path $p)) { New-Item $p -Force | Out-Null }
+}
+New-ItemProperty "$hkcuBase\Run" -Name $otherAppName -PropertyType String -Value $otherAppCmd -Force | Out-Null
+New-ItemProperty "$hkcuBase\Explorer\StartupApproved\Run" -Name $otherAppName -PropertyType Binary -Value $otherAppFlag -Force | Out-Null
+
+try {
 # ============================================================================
 # 1. PORTABLE ZIP END-TO-END
 # ============================================================================
@@ -343,9 +364,11 @@ foreach ($loc in 'default', 'custom') {
     }
     Assert-True ((Get-FileHash $probe).Hash -eq $probeHash) "Library changed on uninstall ($loc)"
     Assert-True (Test-Path -LiteralPath "$cfgDir\$newId\window-state.json") "Window state deleted on uninstall ($loc)"
-    # Clean login test keys before next iteration (MSI leaves user-created Run keys untouched).
-    Remove-ItemProperty "$hkcuBase\Run" -Name $newId -ErrorAction SilentlyContinue
-    Remove-ItemProperty "$hkcuBase\Explorer\StartupApproved\Run" -Name $newId -ErrorAction SilentlyContinue
+    Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $newId)) "Login Run value remained after MSI uninstall ($loc)"
+    Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $newId)) "Login StartupApproved value remained after MSI uninstall ($loc)"
+    Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $oldId)) "Legacy login Run value remained after MSI uninstall ($loc)"
+    Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $oldId)) "Legacy login StartupApproved value remained after MSI uninstall ($loc)"
+    Assert-OtherStartupUntouched "after 0.8.4 takeover uninstall ($loc)"
 }
 Write-Step 'PASS: In-Place Takeover from 0.8.4 (default + custom)'
 
@@ -401,9 +424,9 @@ $secondProductCode = New-ClonedProductCodeMSI $CandidateMSI $secondMsi
 Write-Step "Cloned same-version MSI with new ProductCode=$secondProductCode"
 
 $sameCases = @(
-    @{ Name = 'PerUser_Default'; InstallExtra = ''; UpgradeExtra = ''; Hive = $hkcuBase; ExpectedDir = $defaultUserDir },
-    @{ Name = 'PerUser_Custom';  InstallExtra = "INSTALLFOLDER=`"$root\Custom MSI Dir`""; UpgradeExtra = ''; Hive = $hkcuBase; ExpectedDir = "$root\Custom MSI Dir" },
-    @{ Name = 'PerMachine';      InstallExtra = 'ALLUSERS=1'; UpgradeExtra = 'ALLUSERS=1'; Hive = $hklmBase; ExpectedDir = $defaultMachineDir }
+    @{ Name = 'PerUser_Default'; InstallExtra = ''; UpgradeExtra = ''; Hive = $hkcuBase; ExpectedDir = $defaultUserDir; LoginEnabled = $true },
+    @{ Name = 'PerUser_Custom';  InstallExtra = "INSTALLFOLDER=`"$root\Custom MSI Dir`""; UpgradeExtra = ''; Hive = $hkcuBase; ExpectedDir = "$root\Custom MSI Dir"; LoginEnabled = $false },
+    @{ Name = 'PerMachine';      InstallExtra = 'ALLUSERS=1'; UpgradeExtra = 'ALLUSERS=1'; Hive = $hklmBase; ExpectedDir = $defaultMachineDir; LoginEnabled = $true }
 )
 foreach ($scCase in $sameCases) {
     $svHome = Join-Path $root ("sv-home-" + $scCase.Name)
@@ -418,6 +441,12 @@ foreach ($scCase in $sameCases) {
     Assert-True ($firstEntries.Count -eq 1) "Expected 1 uninstall entry after first MSI ($($scCase.Name))"
     $firstCode = $firstEntries[0].PSChildName
 
+    # Seed app-managed Open-at-Login state (enabled or disabled) before same-version upgrade.
+    $svLoginCmd = "`"$(Join-Path $scCase.ExpectedDir 'ActaViva.exe')`" --mygo-opened-at-login"
+    $svFlag = [byte[]]::new(12); $svFlag[0] = if ($scCase.LoginEnabled) { 2 } else { 3 }
+    New-ItemProperty "$hkcuBase\Run" -Name $newId -PropertyType String -Value $svLoginCmd -Force | Out-Null
+    New-ItemProperty "$hkcuBase\Explorer\StartupApproved\Run" -Name $newId -PropertyType Binary -Value $svFlag -Force | Out-Null
+
     # Upgrade with same version (0.9.1) and different ProductCode (note: no INSTALLFOLDER passed for custom dir!).
     Invoke-Msi '/i' $secondMsi $scCase.UpgradeExtra ("SameVer_Second_" + $scCase.Name)
     $afterEntries = @(Get-UninstallEntries $scCase.Hive)
@@ -427,10 +456,18 @@ foreach ($scCase in $sameCases) {
     Assert-True (Test-Path -LiteralPath (Join-Path $scCase.ExpectedDir '.msi-managed')) "Expected .msi-managed in $($scCase.ExpectedDir)"
     Assert-True ((Get-Content -LiteralPath $svProbe -Raw) -eq ('same-version-probe-' + $scCase.Name)) "Library probe changed ($($scCase.Name))"
     Assert-True (Test-Path -LiteralPath (Join-Path $svHome 'settings.json')) "Settings missing ($($scCase.Name))"
+    # Same-version upgrade must NOT trigger uninstall login cleanup; enabled/disabled state stays unchanged.
+    Assert-True ((Read-Reg "$hkcuBase\Run" $newId) -eq $svLoginCmd) "Same-version upgrade altered login Run entry ($($scCase.Name))"
+    Assert-True (((Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $newId) -join ',') -eq ($svFlag -join ',')) "Same-version upgrade altered login StartupApproved state ($($scCase.Name))"
+    Assert-OtherStartupUntouched "after same-version upgrade ($($scCase.Name))"
 
+    # True uninstall must remove ActaViva's login entries while keeping other apps untouched.
     Invoke-Msi '/x' $secondMsi $scCase.UpgradeExtra ("SameVer_Uninstall_" + $scCase.Name)
     Assert-True (@(Get-UninstallEntries $scCase.Hive).Count -eq 0) "Uninstall entry remained after same-version cleanup ($($scCase.Name))"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $scCase.ExpectedDir 'ActaViva.exe'))) "Exe remained after same-version cleanup ($($scCase.Name))"
+    Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $newId)) "Login Run value remained after MSI uninstall ($($scCase.Name))"
+    Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $newId)) "Login StartupApproved value remained after MSI uninstall ($($scCase.Name))"
+    Assert-OtherStartupUntouched "after same-version uninstall ($($scCase.Name))"
 }
 Write-Step 'PASS: Same-Version, Different-ProductCode MSI Upgrade'
 
@@ -532,5 +569,23 @@ if (Test-Path -LiteralPath "$defaultUserDir\Uninstall.exe") {
     Start-Sleep -Seconds 3
 }
 Invoke-Msi '/x' $CandidateMSI '' 'Cleanup_Observed_MSI' @(0, 1605)
-Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+Assert-OtherStartupUntouched 'at end of suite'
 Write-Step 'ALL WINDOWS MSI AND PORTABLE TESTS COMPLETED'
+} catch {
+    $failLine = "[win-e2e] FAILED at step '$($script:CurrentStep)' (line $($_.InvocationInfo.ScriptLineNumber)): $($_.Exception.Message)"
+    Write-Host $failLine
+    Add-Content -LiteralPath "$logs\summary.log" -Value $failLine
+    if ($script:LastMsiLog -and (Test-Path -LiteralPath $script:LastMsiLog)) {
+        Write-Host "[win-e2e] Relevant lines from $($script:LastMsiLog):"
+        $interesting = Select-String -LiteralPath $script:LastMsiLog -Pattern 'Return value 3|Error [0-9]+|WixQuietExec|CAQuietExec|LaunchConditions' | Select-Object -Last 30
+        foreach ($m in $interesting) {
+            Write-Host "  $($m.Line)"
+            Add-Content -LiteralPath "$logs\summary.log" -Value "  [msi.log] $($m.Line)"
+        }
+    }
+    throw
+} finally {
+    Remove-ItemProperty "$hkcuBase\Run" -Name $otherAppName -ErrorAction SilentlyContinue
+    Remove-ItemProperty "$hkcuBase\Explorer\StartupApproved\Run" -Name $otherAppName -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}

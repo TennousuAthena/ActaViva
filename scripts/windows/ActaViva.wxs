@@ -20,9 +20,8 @@
 
     <!-- Force replacing unversioned DLLs (Sqlitecore.dll, tinyasr.dll), same-version
          ActaViva.exe (e.g. 0.9.1-rc.1 EXE -> 0.9.1 MSI), and existing shortcuts. -->
-    <SetProperty Id="REINSTALLMODE" Value="amus" Before="FindRelatedProducts" Sequence="first">
-      <![CDATA[NOT REINSTALLMODE]]>
-    </SetProperty>
+    <SetProperty Id="REINSTALLMODE" Value="amus" Condition="NOT REINSTALLMODE"
+                 Before="FindRelatedProducts" Sequence="first" />
 
     <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
@@ -71,18 +70,14 @@
     <!-- In-place takeover for per-user upgrades: reuse the exact existing folder
          (including custom folders) before CostFinalize. Check ALLUSERS = 2 so
          passing ALLUSERS=1 without clearing MSIINSTALLPERUSER stays per-machine. -->
-    <SetDirectory Id="INSTALLFOLDER" Value="[OLD_NSIS_RC1_DIR]" Sequence="both">
-      <![CDATA[ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND OLD_NSIS_RC1_DIR AND NOT Installed]]>
-    </SetDirectory>
-    <SetDirectory Id="INSTALLFOLDER" Value="[OLD_NSIS_084_DIR]" Sequence="both">
-      <![CDATA[ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND NOT OLD_NSIS_RC1_DIR AND OLD_NSIS_084_DIR AND NOT Installed]]>
-    </SetDirectory>
-    <SetDirectory Id="INSTALLFOLDER" Value="[PREV_MSI_USER_DIR]" Sequence="both">
-      <![CDATA[ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND PREV_MSI_USER_DIR AND NOT OLD_NSIS_RC1_DIR AND NOT OLD_NSIS_084_DIR AND NOT Installed]]>
-    </SetDirectory>
-    <SetDirectory Id="INSTALLFOLDER" Value="[PREV_MSI_MACHINE_DIR]" Sequence="both">
-      <![CDATA[ALLUSERS = 1 AND PREV_MSI_MACHINE_DIR AND NOT Installed]]>
-    </SetDirectory>
+    <SetDirectory Id="INSTALLFOLDER" Action="SetDirFromRC1" Value="[OLD_NSIS_RC1_DIR]" Sequence="both"
+                  Condition="ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND OLD_NSIS_RC1_DIR AND NOT Installed" />
+    <SetDirectory Id="INSTALLFOLDER" Action="SetDirFrom084" Value="[OLD_NSIS_084_DIR]" Sequence="both"
+                  Condition="ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND NOT OLD_NSIS_RC1_DIR AND OLD_NSIS_084_DIR AND NOT Installed" />
+    <SetDirectory Id="INSTALLFOLDER" Action="SetDirFromPrevMSIUser" Value="[PREV_MSI_USER_DIR]" Sequence="both"
+                  Condition="ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND PREV_MSI_USER_DIR AND NOT OLD_NSIS_RC1_DIR AND NOT OLD_NSIS_084_DIR AND NOT INSTALLFOLDER AND NOT Installed" />
+    <SetDirectory Id="INSTALLFOLDER" Action="SetDirFromPrevMSIMachine" Value="[PREV_MSI_MACHINE_DIR]" Sequence="both"
+                  Condition="ALLUSERS = 1 AND PREV_MSI_MACHINE_DIR AND NOT INSTALLFOLDER AND NOT Installed" />
 
     <!-- Interactive installs prompt to close a running ActaViva; silent installs
          request a graceful close via WM_CLOSE without reboot prompts. -->
@@ -205,10 +200,72 @@
         <RemoveRegistryValue Root="HKCU" Key="Software\Classes\.$(var.Ext)\OpenWithProgids"
                              Name="dev.actaviva.app.$(var.Ext)" />
         <RemoveRegistryKey Root="HKCU" Key="Software\Classes\dev.actaviva.app.$(var.Ext)"
-                           Action="removeOnUninstall" />
+                           Action="removeOnInstall" />
         <?endforeach?>
       </Component>
     </ComponentGroup>
+
+    <!-- Remove app-managed Open-at-Login registry values strictly on true uninstall
+         (never on install, repair, or upgrade) using WixToolset.Util's WixQuietExec.
+         Runs as the current user; failures never block uninstallation. -->
+    <SetProperty Id="CleanupLoginRunNew"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v &quot;moe.kiwi.actaviva&quot; /f"
+                 Before="CleanupLoginRunNew"
+                 Sequence="execute"
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <CustomAction Id="CleanupLoginRunNew"
+                  BinaryRef="Wix4UtilCA_$(var.UtilCAArch)"
+                  DllEntry="WixQuietExec"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <SetProperty Id="CleanupLoginApprovalNew"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run&quot; /v &quot;moe.kiwi.actaviva&quot; /f"
+                 Before="CleanupLoginApprovalNew"
+                 Sequence="execute"
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <CustomAction Id="CleanupLoginApprovalNew"
+                  BinaryRef="Wix4UtilCA_$(var.UtilCAArch)"
+                  DllEntry="WixQuietExec"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <SetProperty Id="CleanupLoginRunOld"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v &quot;dev.actaviva.app&quot; /f"
+                 Before="CleanupLoginRunOld"
+                 Sequence="execute"
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <CustomAction Id="CleanupLoginRunOld"
+                  BinaryRef="Wix4UtilCA_$(var.UtilCAArch)"
+                  DllEntry="WixQuietExec"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <SetProperty Id="CleanupLoginApprovalOld"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run&quot; /v &quot;dev.actaviva.app&quot; /f"
+                 Before="CleanupLoginApprovalOld"
+                 Sequence="execute"
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <CustomAction Id="CleanupLoginApprovalOld"
+                  BinaryRef="Wix4UtilCA_$(var.UtilCAArch)"
+                  DllEntry="WixQuietExec"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CleanupLoginRunNew" Before="CleanupLoginApprovalNew"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CleanupLoginApprovalNew" Before="CleanupLoginRunOld"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CleanupLoginRunOld" Before="CleanupLoginApprovalOld"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CleanupLoginApprovalOld" Before="InstallFinalize"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
 
     <Feature Id="MainFeature" Title="ActaViva" Level="1">
       <ComponentGroupRef Id="AppFiles" />

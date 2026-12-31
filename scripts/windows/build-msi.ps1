@@ -3,6 +3,7 @@
 param(
     [string]$BinariesRoot = 'build',
     [string]$OutDir = 'build/windows-msi',
+    [string]$LogDir = 'build/windows-msi-logs',
     [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -16,19 +17,51 @@ if (-not $Version) {
 }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ("actaviva-wix-" + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $work, $OutDir -Force | Out-Null
+New-Item -ItemType Directory -Path $work, $OutDir, $LogDir -Force | Out-Null
+$summaryLog = Join-Path $LogDir 'build-msi.log'
+$script:CurrentStep = 'init'
+
+function Write-BuildStep([string]$msg) {
+    $script:CurrentStep = $msg
+    $line = "[build-msi] $msg"
+    Write-Host $line
+    Add-Content -LiteralPath $summaryLog -Value $line
+}
+
+function Invoke-Logged([string]$stepName, [string]$logFileName, [string]$exe, [string[]]$arguments) {
+    Write-BuildStep $stepName
+    $logPath = Join-Path $LogDir $logFileName
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $exe @arguments 2>&1 | ForEach-Object { $_.ToString() }
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+    if ($output) {
+        $output | Set-Content -LiteralPath $logPath -Encoding utf8
+        $output | ForEach-Object { Write-Host $_ }
+    } else {
+        Set-Content -LiteralPath $logPath -Value '(no output)' -Encoding utf8
+    }
+    Add-Content -LiteralPath $summaryLog -Value "  exit=$exitCode log=$logFileName"
+    if ($exitCode -ne 0) {
+        throw "Step '$stepName' failed with exit code $exitCode (see $logPath)"
+    }
+}
+
 try {
     $toolDir = Join-Path $work 'tools'
-    Write-Host "Installing pinned WiX CLI $wixVersion"
-    & dotnet tool install --tool-path $toolDir wix --version $wixVersion
-    if ($LASTEXITCODE -ne 0) { throw "dotnet tool install wix $wixVersion failed" }
+    Invoke-Logged "Install pinned WiX CLI $wixVersion" 'dotnet-install-wix.log' `
+        'dotnet' @('tool', 'install', '--tool-path', $toolDir, 'wix', '--version', $wixVersion)
     $wix = Join-Path $toolDir 'wix.exe'
-    & $wix --version
+    Invoke-Logged 'Check WiX CLI version' 'wix-version.log' $wix @('--version')
 
     foreach ($ext in "WixToolset.UI.wixext/$wixVersion", "WixToolset.Util.wixext/$wixVersion") {
-        Write-Host "Adding pinned WiX extension $ext"
-        & $wix extension add -g $ext
-        if ($LASTEXITCODE -ne 0) { throw "wix extension add $ext failed" }
+        $safeExt = ($ext -replace '[^a-zA-Z0-9._-]', '_')
+        Invoke-Logged "Add pinned WiX extension $ext" "wix-ext-$safeExt.log" `
+            $wix @('extension', 'add', '-g', $ext)
     }
 
     # Verify Scope="perUserOrMachine" support directly in WiX 5.0.2 with a minimal probe.
@@ -52,12 +85,11 @@ try {
   </Package>
 </Wix>
 "@ | Set-Content -LiteralPath $probeWxs -Encoding utf8
-    Write-Host 'Probing Scope="perUserOrMachine" in WiX 5.0.2'
-    & $wix build -arch x64 $probeWxs -o $probeMsi
-    if ($LASTEXITCODE -ne 0) { throw 'WiX 5.0.2 Scope="perUserOrMachine" probe FAILED' }
-    Write-Host 'Verified: WiX 5.0.2 supports Scope="perUserOrMachine"'
+    Invoke-Logged 'Probe Scope=perUserOrMachine in WiX 5.0.2' 'wix-probe.log' `
+        $wix @('build', '-arch', 'x64', $probeWxs, '-o', $probeMsi)
 
     # Convert resources/icon.png into a PNG-compressed Windows ICO (supported Vista+).
+    Write-BuildStep 'Generate AppIcon.ico, License.rtf and .msi-managed marker'
     $pngBytes = [IO.File]::ReadAllBytes((Join-Path $repoRoot 'resources\icon.png'))
     $icoPath = Join-Path $work 'AppIcon.ico'
     $ms = New-Object IO.MemoryStream
@@ -89,8 +121,8 @@ try {
 
     $wxs = Join-Path $PSScriptRoot 'ActaViva.wxs'
     $targets = @(
-        @{ GoArch = 'amd64'; WixArch = 'x64';   Label = 'x64' },
-        @{ GoArch = 'arm64'; WixArch = 'arm64'; Label = 'arm64' }
+        @{ GoArch = 'amd64'; WixArch = 'x64';   UtilCAArch = 'X64'; Label = 'x64' },
+        @{ GoArch = 'arm64'; WixArch = 'arm64'; UtilCAArch = 'A64'; Label = 'arm64' }
     )
     foreach ($t in $targets) {
         $binDir = Join-Path $BinariesRoot ("windows-" + $t.GoArch)
@@ -98,24 +130,32 @@ try {
             throw "Missing compiled Windows binary in $binDir"
         }
         $outMsi = Join-Path $OutDir ("ActaViva-$Version-windows-$($t.Label).msi")
-        Write-Host "Building $outMsi (arch=$($t.WixArch))"
         # Suppress only ICE61 because Pride Versioning keeps 3-segment versions (e.g. 0.9.1 RC -> 0.9.1 final)
         # so AllowSameVersionUpgrades="yes" is intentional. All other ICE checks stay active.
-        & $wix build `
-            -arch $t.WixArch `
-            -sice ICE61 `
-            -ext "WixToolset.UI.wixext/$wixVersion" `
-            -ext "WixToolset.Util.wixext/$wixVersion" `
-            -d "Version=$Version" `
-            -d "BinDir=$((Resolve-Path $binDir).Path)" `
-            -d "IconPath=$icoPath" `
-            -d "LicenseRtf=$licenseRtf" `
-            -d "MSIMarkerPath=$msiMarker" `
-            $wxs `
-            -o $outMsi
-        if ($LASTEXITCODE -ne 0) { throw "wix build failed for $($t.Label)" }
-        Get-Item -LiteralPath $outMsi | Select-Object Name, Length | Format-Table -AutoSize
+        Invoke-Logged "Build $outMsi (arch=$($t.WixArch))" "wix-build-$($t.Label).log" $wix @(
+            'build',
+            '-arch', $t.WixArch,
+            '-sice', 'ICE61',
+            '-ext', "WixToolset.UI.wixext/$wixVersion",
+            '-ext', "WixToolset.Util.wixext/$wixVersion",
+            '-d', "Version=$Version",
+            '-d', "UtilCAArch=$($t.UtilCAArch)",
+            '-d', "BinDir=$((Resolve-Path $binDir).Path)",
+            '-d', "IconPath=$icoPath",
+            '-d', "LicenseRtf=$licenseRtf",
+            '-d', "MSIMarkerPath=$msiMarker",
+            $wxs,
+            '-o', $outMsi
+        )
+        $item = Get-Item -LiteralPath $outMsi
+        Write-BuildStep "Built $($item.Name) ($($item.Length) bytes)"
     }
+    Write-BuildStep 'ALL MSI BUILDS SUCCEEDED'
+} catch {
+    $errMsg = "[build-msi] FAILED at step '$($script:CurrentStep)' (line $($_.InvocationInfo.ScriptLineNumber)): $($_.Exception.Message)"
+    Write-Host $errMsg
+    Add-Content -LiteralPath $summaryLog -Value $errMsg
+    throw
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

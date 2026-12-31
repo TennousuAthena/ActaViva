@@ -74,7 +74,6 @@ jobs:
       matrix:
         include:
           - { name: macOS, os: macos-latest, platform: "darwin/arm64" }
-          - { name: Windows, os: ubuntu-latest, platform: "windows/amd64,windows/arm64" }
           - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
     steps:
       - uses: actions/checkout@v7
@@ -93,14 +92,7 @@ jobs:
           "$tools/bin/pip" install cargo-zigbuild==0.25.1 ziglang==0.17.1
           ln -sf "$("$tools/bin/python" -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent / "zig")')" "$tools/bin/zig"
           echo "$tools/bin" >> "$GITHUB_PATH"
-          if [ "${{ matrix.name }}" = Windows ]; then
-            rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm
-          else
-            rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
-          fi
-      - name: Install NSIS, for the Windows installers
-        if: matrix.name == 'Windows'
-        run: sudo apt-get update && sudo apt-get install -y nsis
+          rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
       # MLX compiles its Metal shaders with a toolchain Xcode doesn't come with.
       - name: Install the Metal toolchain
         id: xcode
@@ -185,16 +177,56 @@ jobs:
           if-no-files-found: error
           path: |
             build/*/ActaViva-*.dmg
-            build/*/*-setup-*.exe
-            build/*/ActaViva-*-portable.zip
             build/*/ActaViva-*.deb
             build/*/ActaViva-*.rpm
             build/*/ActaViva-*.AppImage
             build/darwin-*/*.tar.gz
             build/darwin-*/update-*.json
             build/linux-*/update-*.json
+
+  build-windows:
+    name: Windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - name: Prepare Rust desktop cross-compilation
+        run: |
+          tools="$RUNNER_TEMP/tinyasr-tools"
+          python3 -m venv "$tools"
+          "$tools/bin/pip" install cargo-zigbuild==0.25.1 ziglang==0.17.1
+          ln -sf "$("$tools/bin/python" -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent / "zig")')" "$tools/bin/zig"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+          rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm
+      - name: Install NSIS, for the Windows installers
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Verify the stable release tag
+        if: (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && inputs.stable)
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          flags="$(bun scripts/version.ts release "$RELEASE_TAG")"
+          echo "MYGO_LDFLAGS=$flags" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=${RELEASE_TAG#v}+${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ env.RELEASE_VERSION != '' && github.ref_type == 'tag' && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
+        run: bun run build -- -platform "windows/amd64,windows/arm64"
       - uses: actions/upload-artifact@v7
-        if: matrix.name == 'Windows'
+        with:
+          name: ActaViva-Windows
+          if-no-files-found: error
+          path: |
+            build/*/*-setup-*.exe
+            build/*/ActaViva-*-portable.zip
+      - uses: actions/upload-artifact@v7
         with:
           name: ActaViva-Windows-Binaries
           if-no-files-found: error
@@ -207,7 +239,7 @@ jobs:
 
   windows-msi:
     name: Windows MSI
-    needs: build
+    needs: build-windows
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
@@ -217,7 +249,14 @@ jobs:
           path: build
       - name: Build x64 and ARM64 MSI packages with WiX 5.0.2
         shell: pwsh
-        run: ./scripts/windows/build-msi.ps1 -BinariesRoot build -OutDir build/windows-msi
+        run: ./scripts/windows/build-msi.ps1 -BinariesRoot build -OutDir build/windows-msi -LogDir build/windows-msi-logs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-msi-build-logs
+          path: build/windows-msi-logs/
+          if-no-files-found: warn
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: ActaViva-Windows-MSI
@@ -226,7 +265,7 @@ jobs:
 
   windows-msi-tests:
     name: Windows MSI & Portable E2E
-    needs: [build, windows-msi]
+    needs: [build-windows, windows-msi]
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
     runs-on: windows-2022
     timeout-minutes: 25
@@ -283,7 +322,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: Windows, runner: windows-2022, previous: actaviva-setup-0.8.4-amd64.exe }
           - { platform: Linux, runner: ubuntu-24.04, previous: actaviva_0.8.4_amd64.deb }
           - { platform: macOS, runner: macos-latest, previous: actaviva-0.8.4-arm64.dmg }
     steps:
@@ -320,12 +358,6 @@ jobs:
         env:
           UPGRADE_RUNNER: ${{ runner.environment }}
         run: bash scripts/macos-upgrade.sh
-      - name: Upgrade the per-user installation
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          UPGRADE_RUNNER: ${{ runner.environment }}
-        run: ./scripts/windows-upgrade.ps1
       - name: Upgrade the system package
         env:
           UPGRADE_RUNNER: ${{ runner.environment }}
@@ -338,6 +370,54 @@ jobs:
         if: failure()
         with:
           name: upgrade-diagnostics-${{ matrix.platform }}
+          path: |
+            upgrade-diagnostics/install.log
+            upgrade-diagnostics/directories.txt
+            upgrade-diagnostics/registry.json
+            upgrade-diagnostics/package.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  windows-upgrade:
+    name: Upgrade 0.8.4 on Windows
+    needs: build-windows
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ActaViva-Windows
+          path: candidate
+      - name: Verify the published 0.8.4 package
+        shell: bash
+        env:
+          PACKAGE: actaviva-setup-0.8.4-amd64.exe
+        run: |
+          set -euo pipefail
+          mkdir -p upgrade-diagnostics
+          mkdir previous
+          cd previous
+          trap 'echo "Verification failed at line $LINENO" >> ../upgrade-diagnostics/install.log' ERR
+          url=https://github.com/TennousuAthena/ActaViva/releases/download/v0.8.4
+          for asset in SHA256SUMS.txt "$PACKAGE"; do
+            curl --proto '=https' --fail --silent --show-error --location --retry 3 -o "$asset" "$url/$asset"
+          done
+          digest=$(tr -d '\r' < SHA256SUMS.txt | awk -v name="$PACKAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
+          [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
+          printf '%s  %s\n' "$digest" "$PACKAGE" | sha256sum -c -
+      - name: Upgrade the per-user installation
+        shell: pwsh
+        env:
+          UPGRADE_RUNNER: ${{ runner.environment }}
+        run: ./scripts/windows-upgrade.ps1
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: upgrade-diagnostics-Windows
           path: |
             upgrade-diagnostics/install.log
             upgrade-diagnostics/directories.txt
