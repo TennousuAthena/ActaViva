@@ -340,3 +340,50 @@ func TestNormalQuitDoesNotSignalSessionEndExit(t *testing.T) {
 		t.Fatalf("expected postSessionEndQuit not called on normal quit, got %d", called)
 	}
 }
+
+func TestShutdownBoundsBlockedUpdatesStop(t *testing.T) {
+	tmpHome := t.TempDir()
+	tmpVP := t.TempDir()
+	origHome, origVP, origDB := core.Home, core.VoiceprintDir, core.DB
+	t.Cleanup(func() {
+		core.Close()
+		core.Home, core.VoiceprintDir, core.DB = origHome, origVP, origDB
+	})
+
+	core.Home = tmpHome
+	core.VoiceprintDir = tmpVP
+	core.DB = nil
+	if err := core.Open(); err != nil {
+		t.Fatalf("core.Open: %v", err)
+	}
+
+	// Hold updates.mu so updates.stop() cannot acquire it before the deadline.
+	updates.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			updates.mu.Unlock()
+		}
+	}()
+
+	start := time.Now()
+	closed := shutdownAppWithTimeout(120 * time.Millisecond)
+	elapsed := time.Since(start)
+	if closed {
+		t.Fatal("expected shutdownAppWithTimeout to report timeout while updates.mu is held")
+	}
+	if elapsed > time.Second {
+		t.Fatalf("shutdownAppWithTimeout exceeded bounded timeout (%s)", elapsed)
+	}
+	if core.DB == nil {
+		t.Fatal("core.DB must remain open when updates.stop timed out")
+	}
+
+	updates.mu.Unlock()
+	locked = false
+	// Allow the timed-out updates.stop goroutine to complete and reset stopped flag.
+	time.Sleep(20 * time.Millisecond)
+	updates.mu.Lock()
+	updates.stopped = false
+	updates.mu.Unlock()
+}

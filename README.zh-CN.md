@@ -30,7 +30,7 @@
 
 Windows、Linux 和HarmonyOS 版仍在实验阶段。Windows 和 Linux 导入音视频需要 FFmpeg，macOS 仅在系统无法解码时需要。单独导入 JSON 原文无需 FFmpeg。
 
-Windows 版提供 MSI 安装包与免安装绿色版 ZIP。MSI 默认安装给当前用户，并原位接管已有的 0.8.4 个人版安装；如需整机静默部署，可运行 `msiexec /i ActaViva-0.9.1-windows-x64.msi ALLUSERS=1 /qn /norestart`（整机安装无法清理其他用户账号下旧版 EXE 的个人安装）。绿色版解压到可写目录后直接运行 `ActaViva.exe`，所有数据保存在程序旁的 `data` 文件夹（通过 `ActaViva.portable` 识别），API Key 使用当前用户的 Windows DPAPI 加密保存（拷贝到其他电脑后保留原加密文件并提示重新填写），不提供「登录时打开」。两种版本均需要 Microsoft Edge WebView2 运行时。
+Windows 版提供 MSI 安装包与免安装绿色版 ZIP。MSI 默认安装给当前用户，并原位接管已有的 0.8.4 个人版安装；如需整机静默部署，可运行 `msiexec /i ActaViva-0.9.1-windows-x64.msi ALLUSERS=1 /qn /norestart`（整机安装无法清理其他用户账号下旧版 EXE 的个人安装）。在 Windows Server 或启用了 `DisableMSI` 策略的公司电脑上，普通用户无法自行安装 MSI，需由管理员安装或改用绿色版。绿色版解压到可写目录后直接运行 `ActaViva.exe`，所有数据保存在程序旁的 `data` 文件夹（通过 `ActaViva.portable` 识别），API Key 使用当前用户的 Windows DPAPI 加密保存（拷贝到其他电脑后保留原加密文件并提示重新填写），不提供「登录时打开」。两种版本均需要 Microsoft Edge WebView2 运行时。
 
 Ubuntu 24.04 及以上首选 DEB（`sudo apt install ./ActaViva-*-linux-*.deb`），可自动安装 AAC 播放插件和 WebKitGTK 沙箱所需的 AppArmor 规则（Ubuntu 22.04 源缺少 GTK 4.14 与 WebKitGTK 6.0）。AppImage 需要系统已安装 GTK 4.14+、WebKitGTK 6.0，播放 M4A 录音还需 AAC 解码组件（Debian/Ubuntu：`gstreamer1.0-libav`，Fedora：`gstreamer1-plugin-libav`）；若系统没有 FUSE，可加 `--appimage-extract-and-run`（或 `APPIMAGE_EXTRACT_AND_RUN=1`）运行。Linux 版已在 Ubuntu 24.04 与 Debian 13 实测，Fedora 暂未实测。
 

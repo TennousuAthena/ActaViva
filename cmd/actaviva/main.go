@@ -280,13 +280,27 @@ func shutdownApp() {
 	}
 }
 
-// shutdownAppWithTimeout stops all DB-using background loops, HTTP servers and
-// the processing queue under a single bounded deadline. It closes core.DB only
-// when every subsystem drained cleanly; on timeout it logs and leaves core.DB
-// non-nil for process exit so no still-running goroutine can panic on a nil DB.
+func runBounded(ctx context.Context, fn func()) bool {
+	done := make(chan struct{})
+	go func() {
+		fn()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// shutdownAppWithTimeout stops all background loops, update checks, HTTP
+// servers, the processing queue, DB close, and portable cleanup under a single
+// bounded deadline. It closes core.DB only when every DB-using subsystem
+// drained cleanly; on timeout it logs and leaves core.DB non-nil for process
+// exit so no still-running goroutine can panic on a nil DB.
 func shutdownAppWithTimeout(timeout time.Duration) bool {
 	shuttingDown.Store(true)
-	updates.stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -305,7 +319,11 @@ func shutdownAppWithTimeout(timeout time.Duration) bool {
 		mu.Unlock()
 	}
 
-	wg.Add(4)
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		record("updates", runBounded(ctx, updates.stop))
+	}()
 	go func() {
 		defer wg.Done()
 		record("desktop loops", stopDesktopLoops(ctx))
@@ -320,28 +338,25 @@ func shutdownAppWithTimeout(timeout time.Duration) bool {
 	}()
 	go func() {
 		defer wg.Done()
-		done := make(chan struct{})
-		go func() {
-			core.Queue.Stop()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-ctx.Done():
-			record("queue", false)
-		}
+		record("queue", runBounded(ctx, core.Queue.Stop))
 	}()
 	wg.Wait()
 
 	closedDB := false
 	if len(timedOut) == 0 {
-		core.Close()
-		closedDB = true
-	} else {
-		slices.Sort(timedOut)
-		log.Printf("shutdown: timed out after %s waiting for %s; leaving DB open for process exit", timeout, strings.Join(timedOut, ", "))
+		if runBounded(ctx, core.Close) {
+			closedDB = true
+		} else {
+			record("db close", false)
+		}
 	}
-	cleanupPortableHostWebViewDir()
+	if !runBounded(ctx, cleanupPortableHostWebViewDir) {
+		record("portable cleanup", false)
+	}
+	if len(timedOut) > 0 {
+		slices.Sort(timedOut)
+		log.Printf("shutdown: timed out after %s waiting for %s; leaving process exit to OS", timeout, strings.Join(timedOut, ", "))
+	}
 	return closedDB
 }
 

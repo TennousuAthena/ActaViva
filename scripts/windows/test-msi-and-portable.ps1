@@ -32,6 +32,7 @@ $extensions = 'm4a mp3 wav aac flac ogg opus amr caf aiff mp4 mov m4v mkv webm'.
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
 $script:CurrentStep = 'init'
 $script:LastMsiLog = ''
+$script:ExpectingFailure = $false
 $script:SuiteDeadline = [DateTime]::UtcNow.AddMinutes(15)
 $script:GroupResults = [Collections.Generic.List[hashtable]]::new()
 $otherAppName = 'ActaVivaTestOtherApp'
@@ -78,7 +79,14 @@ function Write-Step([string]$msg) {
     [IO.File]::AppendAllText($summaryPath, $line + "`r`n", $utf8NoBom)
 }
 function Assert-True([bool]$ok, [string]$what) {
-    if (-not $ok) { Write-Step "FAIL: $what"; throw $what }
+    if (-not $ok) {
+        if ($script:ExpectingFailure) {
+            Write-Step "SELF-TEST EXPECTED-FAIL: $what"
+        } else {
+            Write-Step "FAIL: $what"
+        }
+        throw $what
+    }
 }
 function Read-Reg($path, $name) {
     $k = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
@@ -569,7 +577,8 @@ function Invoke-PureHelperSelfTests {
     $expectThrow = {
         param([string]$label, [scriptblock]$block)
         $threw = $false
-        try { & $block | Out-Null } catch { $threw = $true }
+        $script:ExpectingFailure = $true
+        try { & $block | Out-Null } catch { $threw = $true } finally { $script:ExpectingFailure = $false }
         Assert-True $threw "SelfTest expected failure for: $label"
     }
     & $expectThrow 'ElevatedPerUser with empty list' { Test-UninstallStateRecords -Arp @() -UserData @() -Scope ElevatedPerUser -CurrentUserSid $sid -Context 'selftest-empty-elev' }
@@ -818,6 +827,27 @@ Log-Child 'ALL NON-ADMIN CHECKS PASSED'
 '@
         Set-Content -LiteralPath "$stageDir\run-nonadmin.ps1" -Value $childScript -Encoding utf8
 
+        # Windows Server (GitHub's windows-2022 runner) defaults to DisableMSI=1
+        # ("Non-assigned apps are disabled for non-admin users", returning 1625),
+        # whereas Windows 10/11 desktop defaults to 0 (allowing non-admin per-user MSIs).
+        # Temporarily set DisableMSI=0 to simulate desktop policy, and always restore
+        # the exact original policy state in finally.
+        $installerPolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+        $policyKeyExisted = Test-Path -LiteralPath $installerPolicyKey
+        $origDisableMsiExists = $false
+        $origDisableMsiValue = $null
+        if ($policyKeyExisted) {
+            $polItem = Get-Item -LiteralPath $installerPolicyKey -ErrorAction SilentlyContinue
+            if ($polItem -and ($polItem.GetValueNames() -contains 'DisableMSI')) {
+                $origDisableMsiExists = $true
+                $origDisableMsiValue = $polItem.GetValue('DisableMSI')
+            }
+        } else {
+            New-Item -Path $installerPolicyKey -Force | Out-Null
+        }
+        New-ItemProperty -LiteralPath $installerPolicyKey -Name 'DisableMSI' -PropertyType DWord -Value 0 -Force | Out-Null
+        Write-Step "Set DisableMSI=0 for non-admin desktop simulation (origKeyExisted=$policyKeyExisted origValueExists=$origDisableMsiExists origValue=$origDisableMsiValue)"
+
         try {
             $secPwd = ConvertTo-SecureString $stdPass -AsPlainText -Force
             $pwshExe = (Get-Command pwsh).Source
@@ -847,6 +877,18 @@ Log-Child 'ALL NON-ADMIN CHECKS PASSED'
                 Assert-True ($proc.ExitCode -eq 0) "Non-admin test failed with exit $($proc.ExitCode)"
             } finally { $proc.Dispose() }
         } finally {
+            if ($origDisableMsiExists) {
+                New-ItemProperty -LiteralPath $installerPolicyKey -Name 'DisableMSI' -PropertyType DWord -Value $origDisableMsiValue -Force | Out-Null
+            } else {
+                Remove-ItemProperty -LiteralPath $installerPolicyKey -Name 'DisableMSI' -ErrorAction SilentlyContinue
+                if (-not $policyKeyExisted) {
+                    $remProps = Get-Item -LiteralPath $installerPolicyKey -ErrorAction SilentlyContinue
+                    if ($remProps -and $remProps.ValueCount -eq 0 -and $remProps.SubKeyCount -eq 0) {
+                        Remove-Item -LiteralPath $installerPolicyKey -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+            Write-Step "Restored DisableMSI policy (origValueExists=$origDisableMsiExists origValue=$origDisableMsiValue)"
             Get-ChildItem -LiteralPath "$stageDir\logs" -File -ErrorAction SilentlyContinue |
                 Copy-Item -Destination $logs -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
