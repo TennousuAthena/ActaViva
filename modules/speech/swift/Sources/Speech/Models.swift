@@ -20,39 +20,47 @@ struct Known: Sendable {
     let required: [String]
     /// It has safetensors weights, complete when every shard is there.
     let weights: Bool
+    /// A real LFS weight file in the repository, probed in auto mode so a
+    /// fast config.json cannot hide a stalled weight CDN.
+    let probe: String
 }
 
 enum Catalog {
     static let community1 = Known(
-        id: Community1DiarizationPipeline.defaultModelId, name: "community1", use: .diarization,
+        id: LocalCommunity1DiarizationPipeline.defaultModelId, name: "community1", use: .diarization,
         size: 33_699_183,
         files: ["segmentation.mlmodelc/**", "embedding.mlmodelc/**", "plda.safetensors", "config.json"],
         required: ["config.json", "plda.safetensors"] + compiled("segmentation") + compiled("embedding"),
-        weights: false)
+        weights: false,
+        probe: "embedding.mlmodelc/weights/weight.bin")
     static let weSpeaker = Known(
         id: WeSpeakerModel.defaultCoreMLModelId, name: Embedder.weSpeaker.rawValue, use: .embedding,
         size: 13_339_594,
         files: ["wespeaker.mlmodelc/**", "config.json"],
         required: ["config.json"] + compiled("wespeaker"),
-        weights: false)
+        weights: false,
+        probe: "wespeaker.mlmodelc/weights/weight.bin")
     static let reDimNet2 = Known(
         id: ReDimNet2SpeakerModel.defaultModelId, name: Embedder.reDimNet2.rawValue, use: .embedding,
         size: 30_031_014,
         files: ["ReDimNet2B6.mlmodelc/**", "config.json"],
         required: [],  // ReDimNet2SpeakerModel.isCached says
-        weights: false)
+        weights: false,
+        probe: "ReDimNet2B6.mlmodelc/weights/weight.bin")
     static let camPlusPlus = Known(
         id: CamPlusPlusSpeaker.defaultModelId, name: Embedder.camPlusPlus.rawValue, use: .embedding,
         size: 14_691_101,
         files: ["CamPlusPlus.mlmodelc/**"],
         required: compiled("CamPlusPlus"),
-        weights: false)
+        weights: false,
+        probe: "CamPlusPlus.mlmodelc/weights/weight.bin")
     static let silero = Known(
         id: SileroVADModel.defaultModelId, name: "silero", use: .activity,
         size: 1_238_036,
         files: [],
         required: ["config.json"],
-        weights: true)
+        weights: true,
+        probe: "model.safetensors")
 
     // The 0.6B ones as downloaded, the 1.7B ones as speech-swift's
     // docs/models/asr-model.md has them (in GiB).
@@ -71,7 +79,8 @@ enum Catalog {
         Known(id: id, name: name, use: .recognition, size: size,
               files: ["vocab.json", "merges.txt", "tokenizer_config.json"],
               required: ["config.json", "vocab.json", "tokenizer_config.json"] + (merges ? ["merges.txt"] : []),
-              weights: true)
+              weights: true,
+              probe: "model.safetensors")
     }
 
     /// The files of a compiled Core ML model.
@@ -220,43 +229,224 @@ final class Downloads: @unchecked Sendable {
     /// Where to download from, in the order to try. speech-swift takes the
     /// address from HF_ENDPOINT, for the whole process; one the user set is
     /// Hugging Face's here.
-    private func sources(_ k: Known) async -> [String] {
+    private func sources(_ k: Known) async throws -> [String] {
         _ = Self.origin // read before a download sets HF_ENDPOINT
-        switch lock.withLock({ hub }) {
-        case .hubHuggingFace: return [Self.origin]
-        case .hubMirror: return [Self.mirror]
-        case .hubAuto:
-            if await Self.answers(Self.origin, k) { return [Self.origin, Self.mirror] }
-            note("\(Self.origin) can't be reached: downloading from \(Self.mirror)")
-            return [Self.mirror, Self.origin]
-        }
+        _ = Self.initialHFToken
+        _ = Self.initialHubToken
+        let selected = lock.withLock { hub }
+        return try await Self.selectSources(hub: selected, model: k, policy: .standard) { try await Downloads.answers($0, $1, policy: $2) }
     }
 
     static let mirror = "https://hf-mirror.com"
     static let origin: String = HuggingFaceDownloader.resolvedEndpoint() ?? "https://huggingface.co"
+    private static let initialHFToken: String? = ProcessInfo.processInfo.environment["HF_TOKEN"]
+    private static let initialHubToken: String? = ProcessInfo.processInfo.environment["HUGGING_FACE_HUB_TOKEN"]
+
+    static func isMirrorHost(_ hub: String, mirror: String = Downloads.mirror) -> Bool {
+        let trimmed = hub.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let mirrorTrimmed = mirror.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.caseInsensitiveCompare(mirrorTrimmed) == .orderedSame { return true }
+        guard let host = URL(string: hub)?.host?.lowercased() else { return false }
+        return host == "hf-mirror.com" || host.hasSuffix(".hf-mirror.com")
+    }
 
     /// Points speech-swift's downloader, set by the environment, at a hub.
-    private static func set(_ hub: String) {
+    static func set(_ hub: String, mirror: String = Downloads.mirror) {
+        applyHubEnv(hub, mirror: mirror, hfToken: initialHFToken, hubToken: initialHubToken)
+    }
+
+    static func applyHubEnv(_ hub: String, mirror: String = Downloads.mirror, hfToken: String?, hubToken: String?) {
         setenv("HF_ENDPOINT", hub, 1)
         // The user's Hugging Face token, if there is one, is not the
         // mirror's to have; the models are public.
-        if hub == mirror {
+        if isMirrorHost(hub, mirror: mirror) {
             unsetenv("HF_TOKEN")
             unsetenv("HUGGING_FACE_HUB_TOKEN")
+        } else {
+            if let token = hfToken { setenv("HF_TOKEN", token, 1) } else { unsetenv("HF_TOKEN") }
+            if let token = hubToken { setenv("HUGGING_FACE_HUB_TOKEN", token, 1) } else { unsetenv("HUGGING_FACE_HUB_TOKEN") }
         }
-        // It tells of progress as a piece of a file is in, 16 coming at
-        // once. By default they are 8 MB, which on a slow line are in
-        // together, minutes apart.
+        // It tells of progress as a piece of a file is in. By default it opens
+        // 16 concurrent 8 MB ranges, which on a slow line finish together
+        // minutes apart and can trip hf-mirror's rate limit.
         setenv("HF_DOWNLOAD_RANGE_CHUNK", "\(1 << 20)", 0)
+        setenv("HF_DOWNLOAD_RANGE_CONCURRENCY", "4", 0)
     }
 
-    /// Whether a hub answers for a model, within a few seconds.
-    private static func answers(_ hub: String, _ k: Known) async -> Bool {
-        guard let url = URL(string: "\(hub)/\(k.id)/resolve/main/config.json") else { return false }
-        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
-        r.httpMethod = "HEAD"
-        guard let (_, response) = try? await URLSession.shared.data(for: r) else { return false }
-        return ((response as? HTTPURLResponse)?.statusCode ?? 0) < 500
+    static func selectSources(
+        hub: Hub,
+        model k: Known,
+        policy: HubPolicy = .standard,
+        probe: @Sendable (String, Known, HubPolicy) async throws -> Bool = { try await Downloads.answers($0, $1, policy: $2) }
+    ) async throws -> [String] {
+        try Task.checkCancellation()
+        switch hub {
+        case .hubHuggingFace:
+            return [policy.origin]
+        case .hubMirror:
+            return [policy.mirror]
+        case .hubAuto:
+            let a = policy.origin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let b = policy.mirror.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if a.caseInsensitiveCompare(b) == .orderedSame {
+                return [policy.origin]
+            }
+            let started = Date()
+            if try await probe(policy.origin, k, policy) {
+                note(String(format: "auto probe ok for %@ at %@ (%@) in %.2f s",
+                            k.id, policy.origin, k.probe, Date().timeIntervalSince(started)))
+                return [policy.origin, policy.mirror]
+            }
+            try Task.checkCancellation()
+            note(String(format: "%@ weight probe failed for %@ (%@) after %.2f s: downloading from %@",
+                        policy.origin, k.id, k.probe, Date().timeIntervalSince(started), policy.mirror))
+            return [policy.mirror, policy.origin]
+        }
+    }
+
+    /// Probes a real LFS weight file on `hub` with a ranged GET (following
+    /// redirects, without credentials) and requires enough bytes within the
+    /// total deadline.
+    static func answers(_ hub: String, _ k: Known, policy: HubPolicy = .standard) async throws -> Bool {
+        try Task.checkCancellation()
+        let deadline = Date().addingTimeInterval(policy.probeTimeout)
+        guard let url = resolveFileURL(hub: hub, modelId: k.id, path: k.probe) else { return false }
+        let outcome = try await WeightProbe.fetch(url: url, minBytes: policy.probeBytes, deadline: deadline)
+        switch outcome {
+        case .ok:
+            return true
+        case .notFound:
+            // A custom sharded ASR repo may not have a single model.safetensors:
+            // fall back to discovering its first LFS file within the same budget.
+            guard let fallbackPath = try await firstLFSPath(hub: hub, modelId: k.id, deadline: deadline),
+                  fallbackPath != k.probe,
+                  let fallbackURL = resolveFileURL(hub: hub, modelId: k.id, path: fallbackPath)
+            else { return false }
+            if case .ok = try await WeightProbe.fetch(url: fallbackURL, minBytes: policy.probeBytes, deadline: deadline) {
+                return true
+            }
+            return false
+        case .failed, .timedOut:
+            return false
+        }
+    }
+
+    static func resolveFileURL(hub: String, modelId: String, path: String) -> URL? {
+        let base = hub.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let encodedPath = path.split(separator: "/").map {
+            String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
+        }.joined(separator: "/")
+        return URL(string: "\(base)/\(modelId)/resolve/main/\(encodedPath)")
+    }
+
+    private static func firstLFSPath(hub: String, modelId: String, deadline: Date) async throws -> String? {
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 0.25 else { return nil }
+        let base = hub.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/api/models/\(modelId)/tree/main?recursive=true") else { return nil }
+        guard let data = try await WeightProbe.fetchJSON(url: url, deadline: deadline),
+              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        else { return nil }
+        let lfsPaths = items.compactMap { item -> String? in
+            guard (item["type"] as? String) == "file",
+                  item["lfs"] != nil,
+                  let path = item["path"] as? String, !path.isEmpty
+            else { return nil }
+            return path
+        }
+        return lfsPaths.first(where: { $0.hasSuffix(".safetensors") || $0.hasSuffix(".bin") }) ?? lfsPaths.first
+    }
+
+    enum AttemptStop: Error {
+        case primaryStalled
+    }
+
+    static func fetchAcrossSources(
+        model k: Known,
+        sources: [String],
+        policy: HubPolicy = .standard,
+        stop: StopBox,
+        setHub: @Sendable (String) -> Void = { Downloads.set($0) },
+        probe: @escaping @Sendable (String, Known, HubPolicy) async throws -> Bool = { try await Downloads.answers($0, $1, policy: $2) },
+        onSwitch: @Sendable () -> Void = {},
+        download: @escaping @Sendable (_ source: String, _ retryDelays: [Int]?, _ onProgress: @escaping @Sendable (Double) -> Void) async throws -> Void,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        for (i, source) in sources.enumerated() {
+            try Task.checkCancellation()
+            if let e = stop.error { throw e }
+            if i > 0 { onSwitch() }
+            setHub(source)
+            let hasFallback = i < sources.count - 1
+            let retryDelays: [Int]? = hasFallback ? policy.primaryRetryDelays : nil
+            let attemptStart = Date()
+
+            do {
+                if !hasFallback || policy.stallTimeout <= 0 {
+                    try await download(source, retryDelays, onProgress)
+                    return
+                }
+
+                let nextSource = sources[i + 1]
+                let tracker = ProgressTracker()
+                let attemptTask = Task {
+                    try await download(source, retryDelays) { fraction in
+                        tracker.advance(fraction)
+                        onProgress(fraction)
+                    }
+                }
+                let watchdog = Task {
+                    while !Task.isCancelled {
+                        let wait = tracker.remaining(timeout: policy.stallTimeout)
+                        if wait > 0 {
+                            try? await Task.sleep(nanoseconds: UInt64(max(wait, 0.01) * 1_000_000_000))
+                            continue
+                        }
+                        if Task.isCancelled || stop.error != nil { return }
+                        let snapshot = tracker.generation
+                        let fallbackOK = (try? await probe(nextSource, k, policy)) ?? false
+                        if Task.isCancelled || stop.error != nil { return }
+                        if tracker.generation != snapshot {
+                            continue
+                        }
+                        if fallbackOK {
+                            tracker.markSwitched()
+                            attemptTask.cancel()
+                            return
+                        }
+                        note("downloading \(k.id) from \(source) stalled, and \(nextSource) also failed probe: staying on \(source)")
+                        return
+                    }
+                }
+                defer {
+                    watchdog.cancel()
+                    attemptTask.cancel()
+                }
+                try await withTaskCancellationHandler {
+                    do {
+                        try await attemptTask.value
+                    } catch {
+                        if tracker.switched && !Task.isCancelled && stop.error == nil {
+                            throw AttemptStop.primaryStalled
+                        }
+                        throw error
+                    }
+                } onCancel: {
+                    watchdog.cancel()
+                    attemptTask.cancel()
+                }
+                return
+            } catch AttemptStop.primaryStalled {
+                let elapsed = Date().timeIntervalSince(attemptStart)
+                note(String(format: "downloading %@ from %@ stalled after %.1f s: switching to %@",
+                            k.id, source, elapsed, sources[i + 1]))
+                continue
+            } catch {
+                // The last one's failure is the download's; a stop is no failure.
+                if !hasFallback || Task.isCancelled || error is CancellationError || stop.error != nil { throw error }
+                note("downloading \(k.id) from \(source) failed (\(error)): trying \(sources[i + 1])")
+            }
+        }
     }
 
     /// Makes sure a model is complete on disk, downloading what it lacks
@@ -278,30 +468,37 @@ final class Downloads: @unchecked Sendable {
             let root = try HuggingFaceDownloader.getCacheDirectory(for: k.id)
             let dir = Catalog.filesDir(k, root: root)
             let shown = Throttle()
-            let sources = await sources(k)
             let work = Task { [weak self] in
-                for (i, source) in sources.enumerated() {
-                    Self.set(source)
-                    do {
+                guard let self else { throw CancellationError() }
+                let sources = try await self.sources(k)
+                try await Self.fetchAcrossSources(
+                    model: k,
+                    sources: sources,
+                    policy: .standard,
+                    stop: stop,
+                    onSwitch: {
+                        do {
+                            try progress?.report(Progress(stage: .fetching, model: k.id, fraction: max(0, shown.current), seconds: 0), force: true)
+                        } catch {
+                            stop.fail(error)
+                        }
+                    },
+                    download: { _, retryDelays, onProgress in
                         try await HuggingFaceDownloader.downloadWeights(
                             modelId: k.id, to: dir, additionalFiles: k.files,
-                            progressHandler: { fraction in
-                                // Ranges of a file download at once, each telling.
-                                guard shown.next(fraction) else { return }
-                                self?.send(Downloading(model: k.id, fraction: fraction, done: false, error: ""))
-                                do {
-                                    try progress?.report(Progress(stage: .fetching, model: k.id, fraction: fraction, seconds: 0))
-                                } catch {
-                                    stop.fail(error)
-                                }
-                            })
-                        return
-                    } catch {
-                        // The last one's failure is the download's; a stop is no failure.
-                        if i == sources.count - 1 || Task.isCancelled || error is CancellationError || stop.error != nil { throw error }
-                        note("downloading \(k.id) from \(source) failed (\(error)): trying \(sources[i + 1])")
-                    }
-                }
+                            retryDelaysSeconds: retryDelays,
+                            progressHandler: onProgress)
+                    },
+                    onProgress: { [weak self] fraction in
+                        // Ranges of a file download at once, each telling.
+                        guard shown.next(fraction) else { return }
+                        self?.send(Downloading(model: k.id, fraction: fraction, done: false, error: ""))
+                        do {
+                            try progress?.report(Progress(stage: .fetching, model: k.id, fraction: fraction, seconds: 0))
+                        } catch {
+                            stop.fail(error)
+                        }
+                    })
             }
             stop.attach(work)
             try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
@@ -334,10 +531,362 @@ final class Downloads: @unchecked Sendable {
     }
 }
 
+/// Tuning knobs for auto-hub probing and mid-download stall failover.
+struct HubPolicy: Sendable {
+    /// Bytes to fetch from a real LFS weight file (256 KiB exceeds initial TCP
+    /// bursts and filters out throttled CDNs < ~32 KB/s within the 8 s budget).
+    var probeBytes: Int = 262_144
+    /// Total deadline for the ranged GET probe, including redirects and body.
+    var probeTimeout: TimeInterval = 8
+    /// Seconds without forward byte progress before checking the fallback hub.
+    var stallTimeout: TimeInterval = 30
+    /// Short retry ladder on the primary hub before falling back (absorbs
+    /// transient 429/5xx bursts on hf-mirror.com without waiting minutes).
+    var primaryRetryDelays: [Int] = [2, 5]
+    /// Primary hub (Hugging Face or custom HF_ENDPOINT).
+    var origin: String = Downloads.origin
+    /// Mirror hub (never receives HF_TOKEN).
+    var mirror: String = Downloads.mirror
+
+    static let standard = HubPolicy()
+}
+
+/// Tracks strictly forward raw download progress for stall detection.
+final class ProgressTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var best: Double = 0
+    private var lastProgress = Date()
+    private var _generation: UInt64 = 0
+    private var _switched = false
+
+    var generation: UInt64 { lock.withLock { _generation } }
+    var switched: Bool { lock.withLock { _switched } }
+
+    func advance(_ fraction: Double) {
+        lock.withLock {
+            if fraction > best {
+                best = fraction
+                lastProgress = Date()
+                _generation &+= 1
+            }
+        }
+    }
+
+    func remaining(timeout: TimeInterval) -> TimeInterval {
+        lock.withLock { timeout - Date().timeIntervalSince(lastProgress) }
+    }
+
+    func markSwitched() {
+        lock.withLock { _switched = true }
+    }
+}
+
+/// Streams a small ranged slice of a weight file under a hard total deadline,
+/// following redirects without sending credentials and closing as soon as
+/// enough bytes arrive.
+enum WeightProbe {
+    enum Outcome: Sendable, Equatable {
+        case ok(Int)
+        case notFound
+        case failed(String)
+        case timedOut
+    }
+
+    static func fetch(url: URL, minBytes: Int, deadline: Date) async throws -> Outcome {
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 0 else { return .timedOut }
+        let runner = ProbeRunner(minBytes: max(1, minBytes))
+        return try await runner.run(url: url, timeout: remaining)
+    }
+
+    static func fetchJSON(url: URL, deadline: Date) async throws -> Data? {
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 0 else { return nil }
+        let runner = JSONProbeRunner()
+        return try await runner.run(url: url, timeout: remaining)
+    }
+
+    static func parseContentRangeTotal(_ header: String?) -> Int? {
+        guard let header, let slash = header.lastIndex(of: "/") else { return nil }
+        let tail = header[header.index(after: slash)...].trimmingCharacters(in: .whitespaces)
+        return Int(tail)
+    }
+}
+
+private final class ProbeRunner: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private let minBytes: Int
+    private var targetBytes: Int
+    private var received = 0
+    private var done = false
+    private var continuation: CheckedContinuation<WeightProbe.Outcome, Error>?
+    private var session: URLSession?
+    private var timer: DispatchSourceTimer?
+
+    init(minBytes: Int) {
+        self.minBytes = minBytes
+        self.targetBytes = minBytes
+    }
+
+    func run(url: URL, timeout: TimeInterval) async throws -> WeightProbe.Outcome {
+        try Task.checkCancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                let config = URLSessionConfiguration.ephemeral
+                config.httpShouldSetCookies = false
+                config.httpCookieAcceptPolicy = .never
+                config.urlCache = nil
+                config.requestCachePolicy = .reloadIgnoringLocalCacheData
+                config.timeoutIntervalForRequest = timeout
+                config.timeoutIntervalForResource = timeout
+                let sess = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+
+                var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+                req.httpMethod = "GET"
+                req.httpShouldHandleCookies = false
+                req.setValue("bytes=0-\(minBytes - 1)", forHTTPHeaderField: "Range")
+                req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+                req.setValue(nil, forHTTPHeaderField: "Authorization")
+
+                let tmr = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                tmr.schedule(deadline: .now() + timeout)
+                tmr.setEventHandler { [weak self] in
+                    self?.finish(.success(.timedOut))
+                }
+
+                let cancelled: Bool = lock.withLock {
+                    if done || Task.isCancelled {
+                        done = true
+                        return true
+                    }
+                    self.continuation = cont
+                    self.session = sess
+                    self.timer = tmr
+                    return false
+                }
+                if cancelled {
+                    tmr.cancel()
+                    sess.invalidateAndCancel()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                tmr.resume()
+                sess.dataTask(with: req).resume()
+            }
+        } onCancel: {
+            self.finish(.failure(CancellationError()))
+        }
+    }
+
+    private func finish(_ result: Result<WeightProbe.Outcome, Error>) {
+        let (cont, sess, tmr): (CheckedContinuation<WeightProbe.Outcome, Error>?, URLSession?, DispatchSourceTimer?) = lock.withLock {
+            guard !done else { return (nil, nil, nil) }
+            done = true
+            let c = continuation
+            continuation = nil
+            let s = session
+            session = nil
+            let t = timer
+            timer = nil
+            return (c, s, t)
+        }
+        tmr?.cancel()
+        sess?.invalidateAndCancel()
+        cont?.resume(with: result)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        var clean = request
+        clean.setValue(nil, forHTTPHeaderField: "Authorization")
+        completionHandler(clean)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            finish(.success(.failed("non-HTTP response")))
+            return
+        }
+        if http.statusCode == 404 {
+            completionHandler(.cancel)
+            finish(.success(.notFound))
+            return
+        }
+        guard http.statusCode == 200 || http.statusCode == 206 else {
+            completionHandler(.cancel)
+            finish(.success(.failed("HTTP \(http.statusCode)")))
+            return
+        }
+        var target = minBytes
+        if http.statusCode == 206 {
+            if let total = WeightProbe.parseContentRangeTotal(http.value(forHTTPHeaderField: "Content-Range")), total > 0 {
+                target = min(minBytes, total)
+            }
+        } else if http.expectedContentLength > 0 {
+            target = min(minBytes, Int(http.expectedContentLength))
+        }
+        lock.withLock { targetBytes = max(1, target) }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let reached: Int? = lock.withLock {
+            guard !done else { return nil }
+            received += data.count
+            return received >= targetBytes ? received : nil
+        }
+        if let reached {
+            dataTask.cancel()
+            finish(.success(.ok(reached)))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let (got, want) = lock.withLock { (received, targetBytes) }
+        if error == nil && got >= want && want > 0 {
+            finish(.success(.ok(got)))
+        } else if let error {
+            finish(.success(.failed(error.localizedDescription)))
+        } else {
+            finish(.success(.failed("truncated \(got)/\(want)")))
+        }
+    }
+}
+
+private final class JSONProbeRunner: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer = Data()
+    private var done = false
+    private var continuation: CheckedContinuation<Data?, Error>?
+    private var session: URLSession?
+    private var timer: DispatchSourceTimer?
+
+    func run(url: URL, timeout: TimeInterval) async throws -> Data? {
+        try Task.checkCancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                let config = URLSessionConfiguration.ephemeral
+                config.httpShouldSetCookies = false
+                config.httpCookieAcceptPolicy = .never
+                config.urlCache = nil
+                config.requestCachePolicy = .reloadIgnoringLocalCacheData
+                config.timeoutIntervalForRequest = timeout
+                config.timeoutIntervalForResource = timeout
+                let sess = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+
+                var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+                req.httpMethod = "GET"
+                req.httpShouldHandleCookies = false
+                req.setValue(nil, forHTTPHeaderField: "Authorization")
+
+                let tmr = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                tmr.schedule(deadline: .now() + timeout)
+                tmr.setEventHandler { [weak self] in
+                    self?.finish(.success(nil))
+                }
+
+                let cancelled: Bool = lock.withLock {
+                    if done || Task.isCancelled {
+                        done = true
+                        return true
+                    }
+                    self.continuation = cont
+                    self.session = sess
+                    self.timer = tmr
+                    return false
+                }
+                if cancelled {
+                    tmr.cancel()
+                    sess.invalidateAndCancel()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                tmr.resume()
+                sess.dataTask(with: req).resume()
+            }
+        } onCancel: {
+            self.finish(.failure(CancellationError()))
+        }
+    }
+
+    private func finish(_ result: Result<Data?, Error>) {
+        let (cont, sess, tmr): (CheckedContinuation<Data?, Error>?, URLSession?, DispatchSourceTimer?) = lock.withLock {
+            guard !done else { return (nil, nil, nil) }
+            done = true
+            let c = continuation
+            continuation = nil
+            let s = session
+            session = nil
+            let t = timer
+            timer = nil
+            return (c, s, t)
+        }
+        tmr?.cancel()
+        sess?.invalidateAndCancel()
+        cont?.resume(with: result)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        var clean = request
+        clean.setValue(nil, forHTTPHeaderField: "Authorization")
+        completionHandler(clean)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            completionHandler(.cancel)
+            finish(.success(nil))
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let overLimit: Bool = lock.withLock {
+            guard !done else { return true }
+            buffer.append(data)
+            return buffer.count > 4 * 1024 * 1024
+        }
+        if overLimit {
+            dataTask.cancel()
+            finish(.success(nil))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let data = lock.withLock { buffer }
+        finish(.success(error == nil ? data : nil))
+    }
+}
+
 /// Lets a fraction through once it moved on by half a percent, or is done.
 final class Throttle: @unchecked Sendable {
     private let lock = NSLock()
     private var last = -1.0
+
+    var current: Double { lock.withLock { last } }
 
     func next(_ fraction: Double) -> Bool {
         lock.withLock {

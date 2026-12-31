@@ -50,6 +50,10 @@ Primary training data credited by the model card: YODAS v3 by ESPnet (CC BY 3.0,
   "",
   "MLX conversions by aufklarer (4-bit downloads, 8-bit for existing settings)",
   ...[4, 8].flatMap(bits => models.map(size => "https://huggingface.co/aufklarer/Qwen3-ASR-" + size + "-MLX-" + bits + "bit")),
+  "",
+  "speech-swift (vendored Community-1 Core ML diarization and CAM++ files) · Apache-2.0",
+  "https://github.com/soniqo/speech-swift/tree/1318a06ac39b401b565f8877d48408e49c8f0c41",
+  "ActaViva changes: autoreleasepool around Community-1 Core ML MLMultiArray inputs/outputs (shared by macOS and iOS) and standalone CAM++ without CosyVoiceTTS.",
 ].join("\n");
 found.push({ name: "Qwen3-ASR (originals, MLX and Core ML conversions)", text: [readFileSync("licenses/Apache-2.0.txt", "utf8").trim()] });
 

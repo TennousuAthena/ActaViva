@@ -428,6 +428,13 @@ func (Library) SetKind(id, kind string) error {
 	return core.UpdateRec(id, core.F{"kind": kind})
 }
 
+var confirmDelete = func(ctx context.Context, title string) (bool, error) {
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: mygo.CallerWindow(ctx), Type: mygo.MessageWarning,
+		Message: tr("删除「%s」？", title), Detail: tr("原文件不受影响"),
+		Buttons: []string{tr("取消"), tr("删除")}, DestructiveButtons: []int{1}, CancelButton: 0})
+	return err == nil && res.Button == 1, err
+}
+
 // Delete asks, then removes a recording, its notes and its audio in the
 // library; the original file stays where it is.
 func (Library) Delete(ctx context.Context, id string) (bool, error) {
@@ -435,10 +442,8 @@ func (Library) Delete(ctx context.Context, id string) (bool, error) {
 	if rec == nil {
 		return false, i18n.Error("录音不存在")
 	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: mygo.CallerWindow(ctx), Type: mygo.MessageWarning,
-		Message: tr("删除「%s」？", rec.Title), Detail: tr("原文件不受影响"),
-		Buttons: []string{tr("取消"), tr("删除")}, DestructiveButtons: []int{1}, CancelButton: 0})
-	if err != nil || res.Button != 1 {
+	ok, err := confirmDelete(ctx, rec.Title)
+	if err != nil || !ok {
 		return false, err
 	}
 	return true, core.DeleteRec(id)

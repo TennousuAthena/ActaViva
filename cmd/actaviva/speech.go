@@ -96,6 +96,11 @@ func (s speechEngine) Diarize(ctx context.Context, wav string, speakers int, pro
 	return raw, speechError(err)
 }
 
+func (s speechEngine) DiarizeStaged(ctx context.Context, wav string, speakers int, progress func(core.DiarizeStage, float64)) ([]byte, error) {
+	raw, err := s.e.Diarize(ctx, wav, speakers, stagedDiarizeProgress(progress))
+	return raw, speechError(err)
+}
+
 func (s speechEngine) Embed(ctx context.Context, wav, engine string) ([]float64, error) {
 	v, err := s.e.Embed(ctx, wav, speech.Embedder(engine))
 	if err != nil {
@@ -131,6 +136,25 @@ func running(progress func(float64)) func(speech.Progress) error {
 	return func(p speech.Progress) error {
 		if progress != nil && p.Stage == speech.Running {
 			progress(p.Fraction)
+		}
+		return nil
+	}
+}
+
+// stagedDiarizeProgress maps speech engine stages to core.DiarizeStage so
+// stageDiarize applies its stall timeout only while downloading models.
+func stagedDiarizeProgress(progress func(core.DiarizeStage, float64)) func(speech.Progress) error {
+	return func(p speech.Progress) error {
+		if progress == nil {
+			return nil
+		}
+		switch p.Stage {
+		case speech.Fetching:
+			progress(core.DiarizeFetching, p.Fraction)
+		case speech.Loading:
+			progress(core.DiarizeLoading, p.Fraction)
+		case speech.Running:
+			progress(core.DiarizeRunning, p.Fraction)
 		}
 		return nil
 	}

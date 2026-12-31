@@ -62,7 +62,7 @@ enum Shaders {
 
 final class SpeechEngine: Engine, @unchecked Sendable {
     private let downloads = Downloads()
-    private let diarizer = Lane<Community1DiarizationPipeline>()
+    private let diarizer = Lane<LocalCommunity1DiarizationPipeline>()
     private let weSpeaker = Lane<WeSpeakerModel>()
     private let reDimNet2 = Lane<ReDimNet2SpeakerModel>()
     private let camPlusPlus = Lane<CamPlusPlusSpeaker>()
@@ -79,11 +79,21 @@ final class SpeechEngine: Engine, @unchecked Sendable {
         let audio = try read(path)
         let k = Catalog.community1
         try await downloads.ensure(k, progress: reporter)
+        // Signal that any model download is complete (or unnecessary when
+        // cached locally) before acquiring the model lane or compiling Core ML.
+        try reporter.report(Progress(stage: .loading, model: k.id, fraction: 0, seconds: 0), force: true)
         let result = try await diarizer.with(k.id, load: { try await self.loadCommunity1(reporter) }) { pipeline -> DiarizationResult in
-            let bounds = Community1SpeakerBounds(exact: speakers > 0 ? speakers : nil, minimum: 1, maximum: nil)
+            let bounds = LocalCommunity1SpeakerBounds(exact: speakers > 0 ? speakers : nil, minimum: 1, maximum: nil)
             var stopped: Error?
             let started = Date()
-            let result = try pipeline.diarize(audio: audio, sampleRate: Self.rate, speakerBounds: bounds) { fraction, _ in
+            var embedStarted: Date?
+            var clusterStarted: Date?
+            let result = try pipeline.diarize(audio: audio, sampleRate: Self.rate, speakerBounds: bounds) { fraction, stage in
+                if embedStarted == nil, stage.hasPrefix("Community-1 embeddings") {
+                    embedStarted = Date()
+                } else if clusterStarted == nil, stage.hasPrefix("Community-1 VBx") {
+                    clusterStarted = Date()
+                }
                 if Task.isCancelled { return false }
                 do {
                     try reporter.report(Progress(stage: .running, model: "", fraction: Double(fraction), seconds: 0))
@@ -95,8 +105,13 @@ final class SpeechEngine: Engine, @unchecked Sendable {
             }
             if let stopped { throw stopped }
             try Task.checkCancellation()
-            note(String(format: "diarized %.1f s of audio in %.2f s: %d speakers", Double(audio.count) / Double(Self.rate),
-                        Date().timeIntervalSince(started), result.numSpeakers))
+            let ended = Date()
+            let total = ended.timeIntervalSince(started)
+            let segSec = (embedStarted ?? clusterStarted ?? ended).timeIntervalSince(started)
+            let embedSec = embedStarted.map { (clusterStarted ?? ended).timeIntervalSince($0) } ?? 0
+            let clusterSec = clusterStarted.map { ended.timeIntervalSince($0) } ?? 0
+            note(String(format: "diarized %.1f s of audio in %.2f s (seg %.2f s, embed %.2f s, cluster %.2f s): %d speakers",
+                        Double(audio.count) / Double(Self.rate), total, segSec, embedSec, clusterSec, result.numSpeakers))
             return result
         }
         try reporter.report(Progress(stage: .running, model: "", fraction: 1, seconds: 0), force: true)
@@ -286,9 +301,9 @@ final class SpeechEngine: Engine, @unchecked Sendable {
 
     // MARK: Loading, as the CLI loads them, from disk
 
-    private func loadCommunity1(_ reporter: Reporter?) async throws -> Community1DiarizationPipeline {
+    private func loadCommunity1(_ reporter: Reporter?) async throws -> LocalCommunity1DiarizationPipeline {
         try await loading(Catalog.community1, reporter) {
-            try await Community1DiarizationPipeline.fromPretrained(offlineMode: true, computeUnits: .cpuAndNeuralEngine)
+            try await LocalCommunity1DiarizationPipeline.fromPretrained(offlineMode: true, computeUnits: .cpuAndNeuralEngine)
         }
     }
 
