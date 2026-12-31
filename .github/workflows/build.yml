@@ -273,7 +273,7 @@ jobs:
       (needs.windows-msi.result == 'success' || needs.windows-msi.result == 'failure') &&
       (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable))
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
