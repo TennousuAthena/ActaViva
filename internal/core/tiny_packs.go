@@ -358,6 +358,7 @@ const (
 
 type tinyWatchReader struct {
 	r        io.Reader
+	start    time.Time
 	bytes    *atomic.Int64
 	lastNano *atomic.Int64
 }
@@ -366,7 +367,7 @@ func (w *tinyWatchReader) Read(p []byte) (int, error) {
 	n, err := w.r.Read(p)
 	if n > 0 {
 		w.bytes.Add(int64(n))
-		w.lastNano.Store(time.Now().UnixNano())
+		w.lastNano.Store(int64(time.Since(w.start)))
 	}
 	return n, err
 }
@@ -423,15 +424,14 @@ func downloadTinyFile(ctx context.Context, client *http.Client, host, file strin
 
 	var received atomic.Int64
 	var lastNano atomic.Int64
-	now := time.Now()
-	lastNano.Store(now.UnixNano())
+	start := time.Now()
 	stopWatch := make(chan struct{})
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
 		ticker := time.NewTicker(policy.tick)
 		defer ticker.Stop()
-		windowStart := now
+		windowStart := start
 		var windowBytes int64
 		for {
 			select {
@@ -440,8 +440,9 @@ func downloadTinyFile(ctx context.Context, client *http.Client, host, file strin
 			case <-attemptCtx.Done():
 				return
 			case t := <-ticker.C:
-				last := time.Unix(0, lastNano.Load())
-				if t.Sub(last) >= policy.stallTimeout {
+				elapsedTotal := t.Sub(start)
+				last := time.Duration(lastNano.Load())
+				if elapsedTotal-last >= policy.stallTimeout {
 					if abortReason.CompareAndSwap(tinyAbortNone, tinyAbortStall) {
 						cancelAttempt()
 					}
@@ -451,6 +452,12 @@ func downloadTinyFile(ctx context.Context, client *http.Client, host, file strin
 					cur := received.Load()
 					delta := cur - windowBytes
 					elapsed := t.Sub(windowStart).Seconds()
+					if delta == 0 {
+						if abortReason.CompareAndSwap(tinyAbortNone, tinyAbortStall) {
+							cancelAttempt()
+						}
+						return
+					}
 					if elapsed > 0 && float64(delta) < float64(policy.minBytesPerSec)*elapsed {
 						if abortReason.CompareAndSwap(tinyAbortNone, tinyAbortSlow) {
 							cancelAttempt()
@@ -464,7 +471,7 @@ func downloadTinyFile(ctx context.Context, client *http.Client, host, file strin
 		}
 	}()
 
-	err = tinyInstall(attemptCtx, &tinyWatchReader{r: resp.Body, bytes: &received, lastNano: &lastNano}, tinyPath(file), a, report)
+	err = tinyInstall(attemptCtx, &tinyWatchReader{r: resp.Body, start: start, bytes: &received, lastNano: &lastNano}, tinyPath(file), a, report)
 	close(stopWatch)
 	<-watchDone
 
@@ -478,9 +485,6 @@ func downloadTinyFile(ctx context.Context, client *http.Client, host, file strin
 	case tinyAbortSlow:
 		return errTinySlow
 	case tinyAbortStall:
-		if hasFallback {
-			return errTinySlow
-		}
 		return errTinyStall
 	default:
 		return err
@@ -560,7 +564,8 @@ func downloadTinyPackWithPolicy(ctx context.Context, pack, hub string, progress 
 	for _, file := range todo {
 		a := tinyAssets[file]
 		var err error
-		slowBeforeWinner := false
+		skipFailedBeforeWinner := false
+		backtrackHost := ""
 		winnerIdx := -1
 		for i, host := range hosts {
 			if ctx.Err() != nil {
@@ -576,13 +581,30 @@ func downloadTinyPackWithPolicy(ctx context.Context, pack, hub string, progress 
 				return ctx.Err()
 			}
 			if errors.Is(err, errTinySlow) {
-				slowBeforeWinner = true
+				skipFailedBeforeWinner = true
+				if backtrackHost == "" {
+					backtrackHost = host
+				}
+			} else if errors.Is(err, errTinyStall) {
+				skipFailedBeforeWinner = true
+			}
+		}
+		// If every fallback failed, retry a source abandoned only for being
+		// slow (header > 8s or transfer < 50 KB/s with data flowing) once
+		// with no speed floor — only the 30s stall timeout applies.
+		if err != nil && backtrackHost != "" && ctx.Err() == nil {
+			err = downloadTinyFile(ctx, client, backtrackHost, file, a, false, policy, report)
+			if err == nil {
+				hosts = []string{backtrackHost}
+				done += a.size
+				report(0)
+				continue
 			}
 		}
 		if err != nil {
 			return err
 		}
-		if winnerIdx > 0 && slowBeforeWinner {
+		if winnerIdx > 0 && skipFailedBeforeWinner {
 			hosts = hosts[winnerIdx:]
 		}
 		done += a.size
