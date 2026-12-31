@@ -351,7 +351,11 @@ try {
         Assert-True (Test-Path -LiteralPath (Join-Path $defaultUserDir 'ActaViva.exe')) 'Per-user MSI exe missing'
         Assert-True (Test-Path -LiteralPath (Join-Path $defaultUserDir '.msi-managed')) 'Per-user MSI marker missing'
         Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) 'Per-user MSI uninstall entry count != 1'
-        Assert-True (Test-Path -LiteralPath (Join-Path $userPrograms 'ActaViva.lnk')) 'Per-user Start Menu shortcut missing'
+        $userLinks = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+        $commonLinksDuringUser = @(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+        Assert-True ($userLinks.Count -eq 1) "Expected 1 per-user Start Menu shortcut, found $($userLinks.Count)"
+        Assert-True ($commonLinksDuringUser.Count -eq 0) "Unexpected common Start Menu shortcut during per-user install ($($commonLinksDuringUser.Count))"
+        Assert-True ($shell.CreateShortcut($userLinks[0].FullName).TargetPath -eq (Join-Path $defaultUserDir 'ActaViva.exe')) "Per-user Start Menu shortcut target mismatch: $($shell.CreateShortcut($userLinks[0].FullName).TargetPath)"
         $freshHome = Join-Path $root 'fresh-msi-home'
         $freshVP = Join-Path $root 'fresh-msi-vp'
         $freshCfg = Join-Path $root 'fresh-msi-cfg'
@@ -361,6 +365,7 @@ try {
         Invoke-Msi '/x' $CandidateMSI '' 'Fresh_PerUser_Uninstall'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $defaultUserDir 'ActaViva.exe'))) 'Per-user MSI exe remained after uninstall'
         Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 0) 'Per-user MSI uninstall entry remained'
+        Assert-True (@(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -eq 0) 'Per-user Start Menu shortcut remained after uninstall'
         Assert-True (Test-Path -LiteralPath "$freshHome\settings.json") 'Uninstall deleted library'
         Assert-OtherStartupUntouched 'after fresh per-user uninstall'
 
@@ -368,11 +373,16 @@ try {
         Assert-True (Test-Path -LiteralPath (Join-Path $defaultMachineDir 'ActaViva.exe')) 'Per-machine MSI exe missing'
         Assert-True (Test-Path -LiteralPath (Join-Path $defaultMachineDir '.msi-managed')) 'Per-machine MSI marker missing'
         Assert-True (@(Get-UninstallEntries $hklmBase).Count -eq 1) 'Per-machine MSI uninstall entry count != 1'
-        Assert-True (Test-Path -LiteralPath (Join-Path $commonPrograms 'ActaViva.lnk')) 'Per-machine Common Start Menu shortcut missing'
+        $commonLinks = @(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+        $userLinksDuringMachine = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+        Assert-True ($commonLinks.Count -eq 1) "Expected 1 per-machine Start Menu shortcut, found $($commonLinks.Count)"
+        Assert-True ($userLinksDuringMachine.Count -eq 0) "Unexpected per-user Start Menu shortcut during per-machine install ($($userLinksDuringMachine.Count))"
+        Assert-True ($shell.CreateShortcut($commonLinks[0].FullName).TargetPath -eq (Join-Path $defaultMachineDir 'ActaViva.exe')) "Per-machine Start Menu shortcut target mismatch: $($shell.CreateShortcut($commonLinks[0].FullName).TargetPath)"
         Assert-True ((Read-Reg 'HKLM:\Software\Classes\actaviva\shell\open\command' '') -eq "`"$defaultMachineDir\ActaViva.exe`" `"%1`"") 'Per-machine URL handler missing'
         Invoke-Msi '/x' $CandidateMSI 'ALLUSERS=1' 'Fresh_PerMachine_Uninstall'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $defaultMachineDir 'ActaViva.exe'))) 'Per-machine MSI exe remained after uninstall'
         Assert-True (@(Get-UninstallEntries $hklmBase).Count -eq 0) 'Per-machine MSI uninstall entry remained'
+        Assert-True (@(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -eq 0) 'Per-machine Start Menu shortcut remained after uninstall'
         Assert-OtherStartupUntouched 'after fresh per-machine uninstall'
     }
 
@@ -452,6 +462,7 @@ try {
             Invoke-Msi '/x' $CandidateMSI '' "Uninstall_After_084_$loc"
             Assert-True (-not (Test-Path -LiteralPath $exe)) "Exe remained after MSI uninstall ($loc)"
             Assert-True (-not (Test-Path -LiteralPath "$desktop\ActaViva.lnk")) "Desktop shortcut remained after MSI uninstall ($loc)"
+            Assert-True (@(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -eq 0) "Start Menu shortcut remained after MSI uninstall ($loc)"
             if ($loc -eq 'custom') {
                 Assert-True ((Test-Path -LiteralPath $userKeepFile) -and (Get-FileHash $userKeepFile).Hash -eq $userKeepHash) 'Custom dir user file deleted during MSI uninstall'
                 Assert-True ((Test-Path -LiteralPath $userKeepSub) -and (Get-FileHash $userKeepSub).Hash -eq $userKeepSubHash) 'Custom dir user subfolder file deleted during MSI uninstall'

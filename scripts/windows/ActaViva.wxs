@@ -27,6 +27,11 @@
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
     <Property Id="ARPHELPLINK" Value="https://actaviva.kiwi.moe" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/TennousuAthena/ActaViva" />
+    <!-- Turn the advertised Start Menu shortcut inside MainExecutable into a standard
+         regular shortcut at runtime (learn.microsoft.com/en-us/windows/win32/msi/disableadvtshortcuts).
+         This avoids ICE43/ICE57 conflicts on dual-purpose (perUserOrMachine) packages
+         without writing HKCU keys during per-machine installs. -->
+    <Property Id="DISABLEADVTSHORTCUTS" Value="1" />
 
     <!-- Detect previous per-user NSIS EXE installations (0.8.4 and 0.9.1-rc.1)
          and previous MSI install locations. MSI's own uninstall key uses its
@@ -64,7 +69,7 @@
 
     <!-- Per-machine install cannot safely take over a per-user legacy EXE install. -->
     <Launch Condition="NOT (ALLUSERS = 1 AND (OLD_NSIS_084_UNINST OR OLD_NSIS_RC1_UNINST))"
-            Message="ActaViva is already installed for the current user via the legacy installer. Uninstall the previous version from Settings &gt; Apps before installing for all users, or run the installer without ALLUSERS=1 to upgrade in place. Your recordings and settings will not be removed." />
+            Message="ActaViva is already installed for the current user. Uninstall it in Settings &gt; Apps before installing for all users, or install without ALLUSERS=1 to upgrade in place. Your recordings and settings are kept." />
 
     <!-- In-place takeover for per-user upgrades: reuse the exact existing folder
          (including custom folders) before CostFinalize. Check ALLUSERS = 2 so
@@ -101,7 +106,15 @@
 
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
       <Component Id="MainExecutable" Guid="*">
-        <File Id="ActaVivaExe" Source="$(var.BinDir)\ActaViva.exe" KeyPath="yes" />
+        <File Id="ActaVivaExe" Source="$(var.BinDir)\ActaViva.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut"
+                    Directory="ProgramMenuFolder"
+                    Name="ActaViva"
+                    Description="ActaViva"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="AppIcon.ico"
+                    Advertise="yes" />
+        </File>
       </Component>
       <Component Id="SqliteLibrary" Guid="*">
         <File Id="SqlitecoreDll" Source="$(var.BinDir)\Sqlitecore.dll" KeyPath="yes" />
@@ -125,19 +138,6 @@
         <!-- Clean any legacy desktop shortcut on uninstall without forcing one on silent installs. -->
         <RemoveFile Id="RemoveDesktopShortcutOnUninstall" Directory="DesktopFolder"
                     Name="ActaViva.lnk" On="uninstall" />
-      </Component>
-    </ComponentGroup>
-
-    <ComponentGroup Id="AppShortcuts" Directory="ProgramMenuFolder">
-      <Component Id="StartMenuShortcutComp" Guid="*">
-        <Shortcut Id="StartMenuShortcut"
-                  Name="ActaViva"
-                  Description="ActaViva"
-                  Target="[INSTALLFOLDER]ActaViva.exe"
-                  WorkingDirectory="INSTALLFOLDER"
-                  Icon="AppIcon.ico" />
-        <RegistryValue Root="HKMU" Key="Software\ActaViva\Install" Name="StartMenuShortcut"
-                       Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
@@ -268,7 +268,6 @@
 
     <Feature Id="MainFeature" Title="ActaViva" Level="1">
       <ComponentGroupRef Id="AppFiles" />
-      <ComponentGroupRef Id="AppShortcuts" />
       <ComponentGroupRef Id="AppAssociations" />
       <ComponentGroupRef Id="LegacyNSISCleanupGroup" />
     </Feature>

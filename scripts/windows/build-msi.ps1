@@ -28,7 +28,7 @@ function Write-BuildStep([string]$msg) {
     Add-Content -LiteralPath $summaryLog -Value $line
 }
 
-function Invoke-Logged([string]$stepName, [string]$logFileName, [string]$exe, [string[]]$arguments) {
+function Invoke-Logged([string]$stepName, [string]$logFileName, [string]$exe, [string[]]$arguments, [switch]$NoThrow) {
     Write-BuildStep $stepName
     $logPath = Join-Path $LogDir $logFileName
     $prevPref = $ErrorActionPreference
@@ -46,9 +46,10 @@ function Invoke-Logged([string]$stepName, [string]$logFileName, [string]$exe, [s
         Set-Content -LiteralPath $logPath -Value '(no output)' -Encoding utf8
     }
     Add-Content -LiteralPath $summaryLog -Value "  exit=$exitCode log=$logFileName"
-    if ($exitCode -ne 0) {
+    if ($exitCode -ne 0 -and -not $NoThrow) {
         throw "Step '$stepName' failed with exit code $exitCode (see $logPath)"
     }
+    return $exitCode
 }
 
 try {
@@ -124,15 +125,21 @@ try {
         @{ GoArch = 'amd64'; WixArch = 'x64';   UtilCAArch = 'X64'; Label = 'x64' },
         @{ GoArch = 'arm64'; WixArch = 'arm64'; UtilCAArch = 'A64'; Label = 'arm64' }
     )
+    $results = [Collections.Generic.List[hashtable]]::new()
+    $failures = [Collections.Generic.List[string]]::new()
     foreach ($t in $targets) {
         $binDir = Join-Path $BinariesRoot ("windows-" + $t.GoArch)
         if (-not (Test-Path -LiteralPath (Join-Path $binDir 'ActaViva.exe'))) {
-            throw "Missing compiled Windows binary in $binDir"
+            $msg = "$($t.Label): missing compiled Windows binary in $binDir"
+            Write-BuildStep "FAIL: $msg"
+            $failures.Add($msg)
+            $results.Add(@{ Arch = $t.Label; Build = 'FAIL'; Validate = 'SKIP'; Size = 0 })
+            continue
         }
         $outMsi = Join-Path $OutDir ("ActaViva-$Version-windows-$($t.Label).msi")
         $pdbPath = Join-Path $work ("ActaViva-$Version-windows-$($t.Label).wixpdb")
 
-        Invoke-Logged "Build $outMsi (arch=$($t.WixArch))" "wix-build-$($t.Label).log" $wix @(
+        $buildRc = Invoke-Logged "Build $outMsi (arch=$($t.WixArch))" "wix-build-$($t.Label).log" $wix @(
             'build',
             '-arch', $t.WixArch,
             '-ext', "WixToolset.UI.wixext/$wixVersion",
@@ -146,20 +153,40 @@ try {
             '-pdb', $pdbPath,
             $wxs,
             '-o', $outMsi
-        )
+        ) -NoThrow
+        if ($buildRc -ne 0) {
+            $failures.Add("$($t.Label): wix build failed (exit $buildRc)")
+            $results.Add(@{ Arch = $t.Label; Build = "FAIL($buildRc)"; Validate = 'SKIP'; Size = 0 })
+            continue
+        }
+
+        $item = Get-Item -LiteralPath $outMsi
+        Write-BuildStep "Built $($item.Name) ($($item.Length) bytes)"
 
         # WiX 5 does not run ICE validation during `wix build`; run `wix msi validate` explicitly.
         # Suppress only ICE61 because Pride Versioning keeps 3-segment versions (e.g. 0.9.1 RC -> 0.9.1 final)
         # so AllowSameVersionUpgrades="yes" is intentional. Every other ICE error fails the build; warnings print.
-        Invoke-Logged "ICE validate $outMsi (-sice ICE61)" "wix-validate-$($t.Label).log" $wix @(
+        # Continue across architectures so both x64 and arm64 are built and validated before summarizing.
+        $valRc = Invoke-Logged "ICE validate $outMsi (-sice ICE61)" "wix-validate-$($t.Label).log" $wix @(
             'msi', 'validate',
             '-sice', 'ICE61',
             '-pdb', $pdbPath,
             $outMsi
-        )
+        ) -NoThrow
+        if ($valRc -ne 0) {
+            $failures.Add("$($t.Label): wix msi validate failed (exit $valRc)")
+            $results.Add(@{ Arch = $t.Label; Build = 'PASS'; Validate = "FAIL($valRc)"; Size = $item.Length })
+        } else {
+            $results.Add(@{ Arch = $t.Label; Build = 'PASS'; Validate = 'PASS'; Size = $item.Length })
+        }
+    }
 
-        $item = Get-Item -LiteralPath $outMsi
-        Write-BuildStep "Built and validated $($item.Name) ($($item.Length) bytes)"
+    Write-BuildStep '=== MSI BUILD & VALIDATION SUMMARY ==='
+    foreach ($r in $results) {
+        Write-BuildStep "  arch=$($r.Arch) build=$($r.Build) validate=$($r.Validate) bytes=$($r.Size)"
+    }
+    if ($failures.Count -gt 0) {
+        throw "MSI build/validation failed: $($failures -join '; ')"
     }
     Write-BuildStep 'ALL MSI BUILDS AND ICE VALIDATIONS SUCCEEDED'
 } catch {

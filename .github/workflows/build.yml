@@ -258,15 +258,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: ActaViva-Windows-MSI
-          if-no-files-found: error
+          if-no-files-found: warn
           path: build/windows-msi/ActaViva-*-windows-*.msi
 
   windows-msi-tests:
     name: Windows MSI & Portable E2E
     needs: [build-windows, windows-msi]
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
+    if: >-
+      always() &&
+      needs.build-windows.result == 'success' &&
+      (needs.windows-msi.result == 'success' || needs.windows-msi.result == 'failure') &&
+      (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable))
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
