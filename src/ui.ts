@@ -3,7 +3,8 @@
 import { formatDue } from "./due";
 import { html } from "htm/preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Library, type KindDef, type Person, type Ref, type Status } from "./mygo";
+import { Library, type Change, type KindDef, type Person, type Ref, type Status } from "./mygo";
+import { applyRecordingChange } from "./queue_state";
 import { I, Icon } from "./icons";
 import { Menu, type MenuItem } from "./menu";
 import { lang, locales, tr } from "./i18n";
@@ -320,8 +321,21 @@ export function selectionItems(text: string, extra: MenuItem[] = []): MenuItem[]
 // MARK: - People, kinds, status
 
 export const status = store<Status | null>(null);
+let statusSeq = 0;
 export async function loadStatus() {
-  try { status.set(await Library.status()); } catch { /* the sidebar keeps the last one */ }
+  const seq = ++statusSeq;
+  try {
+    const next = await Library.status();
+    if (seq === statusSeq) status.set(next);
+  } catch { /* the sidebar keeps the last one */ }
+}
+export function patchStatus(c: Change) {
+  const cur = status.get();
+  const next = applyRecordingChange(cur, c);
+  if (next !== cur) {
+    statusSeq++;
+    status.set(next);
+  }
 }
 
 const people = store<Map<string, Person>>(new Map());

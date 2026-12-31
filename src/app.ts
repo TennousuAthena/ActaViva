@@ -13,10 +13,11 @@ import { Menu, type MenuItem } from "./menu";
 import { Avatar } from "./avatar";
 import {
   back, backLabel, baseKind, clock, confirmBox, notice, ContextHost, Confirm, copyText, debounce, dueLabel, errText, fail, kindList, kindName, listed,
-  loadPeople, loadStatus, longDate, marked, md, minutes, Modal, monthOf, nav, onMac, openContext, parseDate, overall, pct, personHash, score, seconds,
+  loadPeople, loadStatus, longDate, marked, md, minutes, Modal, monthOf, nav, onMac, openContext, parseDate, patchStatus, overall, pct, personHash, score, seconds,
   selectionItems, shortDate, soundClass, status as statusStore, takeRestore, Toast, toast, trunc, useDismiss,
   usePeople, useRoute, value, weekday, type Route,
 } from "./ui";
+import { shouldRefreshStatusNow } from "./queue_state";
 import { PersonPage, reidentify, VoicesPage, watchVoiceJob } from "./voices";
 import { NewKindModal } from "./words";
 import { Faces, KindBadge, kindIconOf, kindInk, kindOf, loadTags, Tag, tagNames, useTags } from "./looks";
@@ -78,7 +79,16 @@ function App() {
     loadTags();
     loadFolders();
     const later = debounce(() => { loadStatus(); loadFolders(); }, 600);
-    const off = events.recordingChanged.on(later);
+    const off = events.recordingChanged.on((c) => {
+      const immediate = shouldRefreshStatusNow(statusStore.get(), c);
+      patchStatus(c);
+      if (immediate) {
+        loadStatus();
+        loadFolders();
+      } else {
+        later();
+      }
+    });
     const offLibrary = events.libraryChanged.on(debounce(() => { loadFolders(); loadTags(); }, 100));
     const offPeople = events.peopleChanged.on(debounce(loadPeople, 200));
     const offJob = watchVoiceJob();
