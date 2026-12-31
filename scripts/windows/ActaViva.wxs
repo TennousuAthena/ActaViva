@@ -72,16 +72,22 @@
             Message="ActaViva is already installed for the current user. Uninstall it in Settings &gt; Apps before installing for all users, or install without ALLUSERS=1 to upgrade in place. Your recordings and settings are kept." />
 
     <!-- In-place takeover for per-user upgrades: reuse the exact existing folder
-         (including custom folders) before CostFinalize. Check ALLUSERS = 2 so
-         passing ALLUSERS=1 without clearing MSIINSTALLPERUSER stays per-machine. -->
+         (including custom folders). Note: Windows Installer resolves ALLUSERS=2 +
+         MSIINSTALLPERUSER=1 by deleting ALLUSERS before AppSearch/CostFinalize in
+         the execute sequence, while ALLUSERS may still be 2 in the UI sequence;
+         checking (NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1)) holds
+         in both sequences and is false for per-machine installs (ALLUSERS = 1 or
+         ALLUSERS = 2 with MSIINSTALLPERUSER unset). SetDirectory runs after
+         CostFinalize has already populated INSTALLFOLDER with the default path,
+         so previous-location overrides must not check NOT INSTALLFOLDER. -->
     <SetDirectory Id="INSTALLFOLDER" Action="SetDirFromRC1" Value="[OLD_NSIS_RC1_DIR]" Sequence="both"
-                  Condition="ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND OLD_NSIS_RC1_DIR AND NOT Installed" />
+                  Condition="(NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1)) AND OLD_NSIS_RC1_DIR AND NOT Installed" />
     <SetDirectory Id="INSTALLFOLDER" Action="SetDirFrom084" Value="[OLD_NSIS_084_DIR]" Sequence="both"
-                  Condition="ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND NOT OLD_NSIS_RC1_DIR AND OLD_NSIS_084_DIR AND NOT Installed" />
+                  Condition="(NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1)) AND NOT OLD_NSIS_RC1_DIR AND OLD_NSIS_084_DIR AND NOT Installed" />
     <SetDirectory Id="INSTALLFOLDER" Action="SetDirFromPrevMSIUser" Value="[PREV_MSI_USER_DIR]" Sequence="both"
-                  Condition="ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND PREV_MSI_USER_DIR AND NOT OLD_NSIS_RC1_DIR AND NOT OLD_NSIS_084_DIR AND NOT INSTALLFOLDER AND NOT Installed" />
+                  Condition="(NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1)) AND PREV_MSI_USER_DIR AND NOT OLD_NSIS_RC1_DIR AND NOT OLD_NSIS_084_DIR AND NOT Installed" />
     <SetDirectory Id="INSTALLFOLDER" Action="SetDirFromPrevMSIMachine" Value="[PREV_MSI_MACHINE_DIR]" Sequence="both"
-                  Condition="ALLUSERS = 1 AND PREV_MSI_MACHINE_DIR AND NOT INSTALLFOLDER AND NOT Installed" />
+                  Condition="ALLUSERS = 1 AND PREV_MSI_MACHINE_DIR AND NOT Installed" />
 
     <!-- Interactive installs prompt to close a running ActaViva; silent installs
          request a graceful close via WM_CLOSE without reboot prompts. -->
@@ -184,7 +190,7 @@
          and files during in-place takeover. Windows Installer automatically backs
          up and restores every removed file and registry entry on failure or cancel. -->
     <ComponentGroup Id="LegacyNSISCleanupGroup" Directory="INSTALLFOLDER">
-      <Component Id="LegacyNSISCleanup" Guid="*" Condition="ALLUSERS = 2 AND MSIINSTALLPERUSER = 1">
+      <Component Id="LegacyNSISCleanup" Guid="*" Condition="NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1)">
         <RegistryValue Root="HKCU" Key="Software\ActaViva\Install" Name="LegacyNSISCleanup"
                        Type="integer" Value="1" KeyPath="yes" />
         <RemoveFile Id="RemoveLegacyUninstaller" Directory="INSTALLFOLDER" Name="Uninstall.exe" On="install" />

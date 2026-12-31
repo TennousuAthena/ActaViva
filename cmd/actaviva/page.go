@@ -86,6 +86,7 @@ func (Library) PageRendered(ctx context.Context) {
 		if w != nil && waitingForPage == w {
 			stopPageTimeout()
 			waitingForPage, stopPageTimeout = nil, nil
+			cleanupPortableHostWebViewDir()
 			log.Printf("window: page rendered pid=%d", os.Getpid())
 		}
 	})

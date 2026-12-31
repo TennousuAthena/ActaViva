@@ -1,9 +1,8 @@
 # End-to-end Windows verification for MSI (fresh per-user, per-machine, in-place
 # takeover from 0.8.4 default/custom & 0.9.1-rc.1, same-version different-ProductCode
-# upgrade, rollback on post-copy failure / disk write failure / user cancel, running
-# app during silent install, and post-MSI legacy EXE observation) plus Windows
-# Portable ZIP (side-by-side data, move across folders, per-host DPAPI slot isolation,
-# read-only location error without fallback).
+# upgrade, rollback on post-copy deferred failure / disk write failure / user cancel,
+# running app graceful close without panic, post-MSI legacy EXE observation, and
+# non-administrator standard-user per-user install & takeover) plus Windows Portable ZIP.
 #
 # Independent groups continue running if an earlier group fails, with full machine
 # cleanup between groups, and exit non-zero at the end if any group failed.
@@ -24,6 +23,8 @@ $oldId = 'dev.actaviva.app'
 $newId = 'moe.kiwi.actaviva'
 $hkcuBase = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
 $hklmBase = 'HKLM:\Software\Microsoft\Windows\CurrentVersion'
+$hkcuWowBase = 'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion'
+$hklmWowBase = 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion'
 $extensions = 'm4a mp3 wav aac flac ogg opus amr caf aiff mp4 mov m4v mkv webm'.Split(' ')
 $userPrograms = [Environment]::GetFolderPath('Programs')
 $commonPrograms = [Environment]::GetFolderPath('CommonPrograms')
@@ -76,6 +77,49 @@ function Get-UninstallEntries($hiveBase) {
     Get-ChildItem -LiteralPath "$hiveBase\Uninstall" -ErrorAction SilentlyContinue | Where-Object {
         $_.PSChildName -in @($oldId, $newId) -or $_.GetValue('DisplayName') -eq 'ActaViva'
     }
+}
+function Dump-AllUninstallEntries([string]$context) {
+    $locations = @(
+        @{ Label = 'HKCU64'; Base = $hkcuBase },
+        @{ Label = 'HKCU32'; Base = $hkcuWowBase },
+        @{ Label = 'HKLM64'; Base = $hklmBase },
+        @{ Label = 'HKLM32'; Base = $hklmWowBase }
+    )
+    $lines = [Collections.Generic.List[string]]::new()
+    foreach ($loc in $locations) {
+        $entries = @(Get-UninstallEntries $loc.Base)
+        foreach ($e in $entries) {
+            $lines.Add("$($loc.Label)\$($e.PSChildName) DisplayName='$($e.GetValue('DisplayName'))' InstallLocation='$($e.GetValue('InstallLocation'))' UninstallString='$($e.GetValue('UninstallString'))'")
+        }
+    }
+    $userDataRoot = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Installer\UserData'
+    if (Test-Path -LiteralPath $userDataRoot) {
+        foreach ($sidKey in @(Get-ChildItem -LiteralPath $userDataRoot -ErrorAction SilentlyContinue)) {
+            $prods = Join-Path $sidKey.PSPath 'Products'
+            if (-not (Test-Path -LiteralPath $prods)) { continue }
+            foreach ($p in @(Get-ChildItem -LiteralPath $prods -ErrorAction SilentlyContinue)) {
+                $props = Get-Item -LiteralPath (Join-Path $p.PSPath 'InstallProperties') -ErrorAction SilentlyContinue
+                if ($props -and $props.GetValue('DisplayName') -eq 'ActaViva') {
+                    $lines.Add("UserData\$($sidKey.PSChildName)\$($p.PSChildName) LocalPackage='$($props.GetValue('LocalPackage'))' InstallLocation='$($props.GetValue('InstallLocation'))'")
+                }
+            }
+        }
+    }
+    if ($lines.Count -eq 0) {
+        Write-Step "  [uninstall-dump $context] (none across HKCU64/HKCU32/HKLM64/HKLM32/UserData)"
+    } else {
+        Write-Step "  [uninstall-dump $context] $($lines.Count) record(s):"
+        foreach ($l in $lines) { Write-Step "    $l" }
+    }
+}
+function Assert-MsiLogHasRollback([string]$logPath, [string]$context, [bool]$requireInstallFiles) {
+    Assert-True (Test-Path -LiteralPath $logPath) "Missing MSI log at $logPath ($context)"
+    if ($requireInstallFiles) {
+        $sawInstall = Select-String -LiteralPath $logPath -Pattern 'ActionStart\(Name=InstallFiles|Doing action: InstallFiles' -Quiet
+        Assert-True $sawInstall "MSI log $logPath did not show InstallFiles executing ($context)"
+    }
+    $sawRollback = Select-String -LiteralPath $logPath -Pattern 'Action: Rollback|Executing op: ActionStart\(Name=Rollback|Rollback:|RollbackCleanup' -Quiet
+    Assert-True $sawRollback "MSI log $logPath did not record rollback execution ($context)"
 }
 function Invoke-Proc($file, $arguments, $step, [int[]]$expected = @(0)) {
     Write-Step "$step : $file $arguments"
@@ -138,7 +182,7 @@ function Open-And-Close-GUI([string]$exe, [string]$homeDir, [string]$vpDir, [str
 function Reset-ActaVivaInstallState([string]$reason) {
     Get-Process -Name 'ActaViva' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     $idx = 0
-    foreach ($hive in $hkcuBase, $hklmBase) {
+    foreach ($hive in $hkcuBase, $hkcuWowBase, $hklmBase, $hklmWowBase) {
         foreach ($entry in @(Get-UninstallEntries $hive)) {
             $idx++
             $keyName = $entry.PSChildName
@@ -185,7 +229,7 @@ function Invoke-TestGroup([string]$name, [scriptblock]$body) {
         Write-Step "=== GROUP FAIL: $name ($errText) ==="
         if ($script:LastMsiLog -and (Test-Path -LiteralPath $script:LastMsiLog)) {
             Write-Host "[win-e2e] Relevant lines from $($script:LastMsiLog):"
-            $interesting = Select-String -LiteralPath $script:LastMsiLog -Pattern 'Return value 3|Error [0-9]+|WixQuietExec|CAQuietExec|LaunchConditions' | Select-Object -Last 30
+            $interesting = Select-String -LiteralPath $script:LastMsiLog -Pattern 'Return value 3|Error [0-9]+|WixQuietExec|CAQuietExec|LaunchConditions|Rollback' | Select-Object -Last 30
             foreach ($m in $interesting) {
                 Write-Host "  $($m.Line)"
                 Add-Content -LiteralPath "$logs\summary.log" -Value "  [msi.log] $($m.Line)"
@@ -265,6 +309,47 @@ function New-ClonedProductCodeMSI([string]$srcMsi, [string]$dstMsi) {
     return $newCode
 }
 
+# Test-only MSI clone: injects WiX's built-in WixFailWhenDeferred (already exported
+# by Wix4UtilCA_X64 inside the MSI) as a deferred action right before InstallFinalize,
+# AFTER RemoveRegistryValues, RemoveFiles, InstallFiles, and WriteRegistryValues have
+# all executed on disk. Never ships in production MSIs.
+function New-FailingRollbackMSI([string]$srcMsi, [string]$dstMsi) {
+    Copy-Item -LiteralPath $srcMsi -Destination $dstMsi -Force
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($dstMsi, 1))
+    $seqView = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='InstallFinalize'"))
+    $seqView.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $seqView, $null) | Out-Null
+    $rec = $seqView.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $seqView, $null)
+    $finalizeSeq = [int]$rec.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $rec, @(1))
+    $seqView.GetType().InvokeMember('Close', 'InvokeMethod', $null, $seqView, $null) | Out-Null
+    $failSeq = $finalizeSeq - 5
+
+    # Type 1025 = msidbCustomActionTypeDll (1) + msidbCustomActionTypeInScript/deferred (1024), Impersonate=yes, Return=check.
+    $caView = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("INSERT INTO ``CustomAction`` (``Action``,``Type``,``Source``,``Target``) VALUES ('TestForceRollbackDeferred',1025,'Wix4UtilCA_X64','WixFailWhenDeferred')"))
+    $caView.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $caView, $null) | Out-Null
+    $caView.GetType().InvokeMember('Close', 'InvokeMethod', $null, $caView, $null) | Out-Null
+
+    $ieView = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("INSERT INTO ``InstallExecuteSequence`` (``Action``,``Condition``,``Sequence``) VALUES ('TestForceRollbackDeferred','NOT Installed',$failSeq)"))
+    $ieView.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $ieView, $null) | Out-Null
+    $ieView.GetType().InvokeMember('Close', 'InvokeMethod', $null, $ieView, $null) | Out-Null
+
+    $newPkg = ('{' + [Guid]::NewGuid().ToString().ToUpper() + '}')
+    $sum = $db.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $db, @(2))
+    $sum.GetType().InvokeMember('Property', 'SetProperty', $null, $sum, @(9, $newPkg)) | Out-Null
+    $sum.GetType().InvokeMember('Persist', 'InvokeMethod', $null, $sum, $null) | Out-Null
+    $db.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $db, $null) | Out-Null
+
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($sum) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($ieView) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($caView) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($rec) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($seqView) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($db) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer) | Out-Null
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+}
+
 New-Item -ItemType Directory -Path $root -Force | Out-Null
 
 # Seed an unrelated third-party startup entry to verify MSI uninstall only
@@ -301,10 +386,22 @@ try {
         } finally { $env:LOCALAPPDATA = $origLocal }
 
         Assert-True (Test-Path -LiteralPath (Join-Path $appA 'data\library\actaviva.db')) 'Portable DB not beside exe'
-        Assert-True (Test-Path -LiteralPath (Join-Path $appA 'data\webview2')) 'Portable WebView2 data not beside exe'
+        $wvEntries = @(Get-ChildItem -LiteralPath (Join-Path $appA 'data\webview2') -ErrorAction SilentlyContinue)
+        Assert-True ($wvEntries.Count -gt 0) 'Portable WebView2 data dir beside exe is empty'
         Assert-True (Test-Path -LiteralPath (Join-Path $appA 'data\logs\actaviva.log')) 'Portable logs not beside exe'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $cleanAppData 'ActaViva'))) 'Portable wrote to host APPDATA'
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $cleanLocal 'ActaViva\WebView2'))) 'Portable wrote to host LOCALAPPDATA WebView2'
+        $hostWV = Join-Path $cleanLocal 'ActaViva\WebView2'
+        if (Test-Path -LiteralPath $hostWV) {
+            $hostWVItems = @(Get-ChildItem -LiteralPath $hostWV -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+            Write-Step "Host LOCALAPPDATA WebView2 unexpectedly exists; entries=($($hostWVItems -join ', '))"
+        }
+        Assert-True (-not (Test-Path -LiteralPath $hostWV)) 'Portable left host LOCALAPPDATA WebView2 directory behind'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $cleanLocal 'ActaViva'))) 'Portable left empty host LOCALAPPDATA ActaViva directory behind'
+
+        # Verify portable does NOT remove a pre-existing host LOCALAPPDATA\ActaViva file.
+        $preExistLocal = Join-Path $root 'portable-host-local-preexist'
+        New-Item -ItemType Directory -Path (Join-Path $preExistLocal 'ActaViva') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $preExistLocal 'ActaViva\keep.txt'), 'preexist')
 
         $portProbe = Join-Path $appA 'data\library\portable.probe'
         [IO.File]::WriteAllText($portProbe, 'portable-ok')
@@ -314,7 +411,13 @@ try {
         $fakeDpapi = [Text.Encoding]::ASCII.GetBytes('unreadable-from-other-pc')
         [IO.File]::WriteAllBytes($otherSlotFile, $fakeDpapi)
         Move-Item -LiteralPath $appA -Destination $portB
-        Open-And-Close-GUI (Join-Path $portB 'ActaViva.exe') '' '' $cleanAppData $true (Join-Path $portB 'data\state\window-state.json')
+        $origLocal = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = $preExistLocal
+            Open-And-Close-GUI (Join-Path $portB 'ActaViva.exe') '' '' $cleanAppData $true (Join-Path $portB 'data\state\window-state.json')
+        } finally { $env:LOCALAPPDATA = $origLocal }
+        Assert-True ((Get-Content -LiteralPath (Join-Path $preExistLocal 'ActaViva\keep.txt') -Raw) -eq 'preexist') 'Portable removed pre-existing host LOCALAPPDATA file'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $preExistLocal 'ActaViva\WebView2'))) 'Portable left newly created empty WebView2 inside pre-existing host ActaViva dir'
         Assert-True ((Get-Content -LiteralPath (Join-Path $portB 'data\library\portable.probe') -Raw) -eq 'portable-ok') 'Portable probe lost after move'
         $afterDpapi = [IO.File]::ReadAllBytes((Join-Path $portB 'data\library\secrets\000011112222333344445555.dpapi'))
         Assert-True (([Convert]::ToBase64String($afterDpapi)) -eq ([Convert]::ToBase64String($fakeDpapi))) 'Other machine DPAPI slot file was altered or deleted'
@@ -345,12 +448,13 @@ try {
         }
     }
 
-    # 2. FRESH PER-USER & PER-MACHINE MSI
-    Invoke-TestGroup '2_Fresh_PerUser_And_PerMachine_MSI' {
+    # 2a. FRESH PER-USER MSI (ELEVATED RUNNERADMIN)
+    Invoke-TestGroup '2a_Fresh_PerUser_MSI' {
         Invoke-Msi '/i' $CandidateMSI '' 'Fresh_PerUser_Install'
+        Dump-AllUninstallEntries 'after Fresh_PerUser_Install'
         Assert-True (Test-Path -LiteralPath (Join-Path $defaultUserDir 'ActaViva.exe')) 'Per-user MSI exe missing'
         Assert-True (Test-Path -LiteralPath (Join-Path $defaultUserDir '.msi-managed')) 'Per-user MSI marker missing'
-        Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) 'Per-user MSI uninstall entry count != 1'
+        Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) "Per-user MSI HKCU uninstall entry count != 1 (actual=$(@(Get-UninstallEntries $hkcuBase).Count))"
         $userLinks = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
         $commonLinksDuringUser = @(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
         Assert-True ($userLinks.Count -eq 1) "Expected 1 per-user Start Menu shortcut, found $($userLinks.Count)"
@@ -363,16 +467,22 @@ try {
         [IO.File]::WriteAllText("$freshHome\settings.json", '{"guide":"done","agent_net":"off","languages":true,"auto_check_updates":false}')
         Open-And-Close-GUI (Join-Path $defaultUserDir 'ActaViva.exe') $freshHome $freshVP $freshCfg $true "$freshCfg\$newId\window-state.json"
         Invoke-Msi '/x' $CandidateMSI '' 'Fresh_PerUser_Uninstall'
+        Dump-AllUninstallEntries 'after Fresh_PerUser_Uninstall'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $defaultUserDir 'ActaViva.exe'))) 'Per-user MSI exe remained after uninstall'
         Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 0) 'Per-user MSI uninstall entry remained'
         Assert-True (@(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -eq 0) 'Per-user Start Menu shortcut remained after uninstall'
         Assert-True (Test-Path -LiteralPath "$freshHome\settings.json") 'Uninstall deleted library'
         Assert-OtherStartupUntouched 'after fresh per-user uninstall'
+    }
 
+    # 2b. FRESH PER-MACHINE MSI
+    Invoke-TestGroup '2b_Fresh_PerMachine_MSI' {
         Invoke-Msi '/i' $CandidateMSI 'ALLUSERS=1' 'Fresh_PerMachine_Install'
+        Dump-AllUninstallEntries 'after Fresh_PerMachine_Install'
         Assert-True (Test-Path -LiteralPath (Join-Path $defaultMachineDir 'ActaViva.exe')) 'Per-machine MSI exe missing'
         Assert-True (Test-Path -LiteralPath (Join-Path $defaultMachineDir '.msi-managed')) 'Per-machine MSI marker missing'
-        Assert-True (@(Get-UninstallEntries $hklmBase).Count -eq 1) 'Per-machine MSI uninstall entry count != 1'
+        Assert-True (@(Get-UninstallEntries $hklmBase).Count -eq 1) "Per-machine MSI HKLM uninstall entry count != 1 (actual=$(@(Get-UninstallEntries $hklmBase).Count))"
+        Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 0) "Unexpected HKCU uninstall entry during per-machine install"
         $commonLinks = @(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
         $userLinksDuringMachine = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
         Assert-True ($commonLinks.Count -eq 1) "Expected 1 per-machine Start Menu shortcut, found $($commonLinks.Count)"
@@ -380,6 +490,7 @@ try {
         Assert-True ($shell.CreateShortcut($commonLinks[0].FullName).TargetPath -eq (Join-Path $defaultMachineDir 'ActaViva.exe')) "Per-machine Start Menu shortcut target mismatch: $($shell.CreateShortcut($commonLinks[0].FullName).TargetPath)"
         Assert-True ((Read-Reg 'HKLM:\Software\Classes\actaviva\shell\open\command' '') -eq "`"$defaultMachineDir\ActaViva.exe`" `"%1`"") 'Per-machine URL handler missing'
         Invoke-Msi '/x' $CandidateMSI 'ALLUSERS=1' 'Fresh_PerMachine_Uninstall'
+        Dump-AllUninstallEntries 'after Fresh_PerMachine_Uninstall'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $defaultMachineDir 'ActaViva.exe'))) 'Per-machine MSI exe remained after uninstall'
         Assert-True (@(Get-UninstallEntries $hklmBase).Count -eq 0) 'Per-machine MSI uninstall entry remained'
         Assert-True (@(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -eq 0) 'Per-machine Start Menu shortcut remained after uninstall'
@@ -432,6 +543,7 @@ try {
 
             # Per-user MSI takes over in place.
             Invoke-Msi '/i' $CandidateMSI '' "Takeover_084_$loc"
+            Dump-AllUninstallEntries "after Takeover_084_$loc"
             Assert-True ((Get-FileHash $exe).Hash -ne $oldExeHash) "ActaViva.exe not overwritten ($loc)"
             Assert-True ((Get-FileHash "$dir\Sqlitecore.dll").Hash -ne $oldSqliteHash -or (Test-Path "$dir\tinyasr.dll")) "DLLs not updated ($loc)"
             Assert-True (Test-Path -LiteralPath "$dir\.msi-managed") "MSI marker missing ($loc)"
@@ -440,9 +552,10 @@ try {
             if ($loc -eq 'custom') {
                 Assert-True ((Test-Path -LiteralPath $userKeepFile) -and (Get-FileHash $userKeepFile).Hash -eq $userKeepHash) 'Custom dir user file deleted during takeover'
                 Assert-True ((Test-Path -LiteralPath $userKeepSub) -and (Get-FileHash $userKeepSub).Hash -eq $userKeepSubHash) 'Custom dir user subfolder file deleted during takeover'
+                Assert-True (-not (Test-Path -LiteralPath "$defaultUserDir\ActaViva.exe")) 'Custom-dir takeover also created default dir copy'
             }
-            Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) "Expected 1 Uninstall entry after takeover ($loc)"
             Assert-True (-not (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId")) "Old Uninstall key remained ($loc)"
+            Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) "Expected 1 HKCU Uninstall entry after takeover ($loc), actual=$(@(Get-UninstallEntries $hkcuBase).Count)"
             $smLinks = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
             Assert-True ($smLinks.Count -eq 1 -and $shell.CreateShortcut($smLinks[0].FullName).TargetPath -eq $exe) "Start Menu shortcut mismatch ($loc)"
             foreach ($ext in $extensions) {
@@ -490,11 +603,12 @@ try {
         [IO.File]::WriteAllBytes("$defaultUserDir\Sqlitecore.dll", [Text.Encoding]::ASCII.GetBytes('stale-unversioned-dll'))
         $staleDllHash = (Get-FileHash "$defaultUserDir\Sqlitecore.dll").Hash
         Invoke-Msi '/i' $CandidateMSI '' 'Takeover_091_rc1'
+        Dump-AllUninstallEntries 'after Takeover_091_rc1'
         Assert-True ((Get-FileHash $rcExe).Hash -ne $rcExeHash) 'Same-version ActaViva.exe was NOT replaced'
         Assert-True ((Get-FileHash "$defaultUserDir\Sqlitecore.dll").Hash -ne $staleDllHash) 'Unversioned Sqlitecore.dll was NOT replaced'
         Assert-True (-not (Test-Path -LiteralPath "$defaultUserDir\Uninstall.exe")) 'rc.1 Uninstall.exe remained'
         Assert-True (-not (Test-Path -LiteralPath "$hkcuBase\Uninstall\$newId")) 'rc.1 NSIS Uninstall key remained'
-        Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) 'Expected 1 Uninstall entry after rc.1 takeover'
+        Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) "Expected 1 HKCU Uninstall entry after rc.1 takeover, actual=$(@(Get-UninstallEntries $hkcuBase).Count)"
         Open-And-Close-GUI $rcExe $rcHome $rcVP $rcCfg $true "$rcCfg\$newId\window-state.json"
         Invoke-Msi '/x' $CandidateMSI '' 'Uninstall_After_rc1'
     }
@@ -518,9 +632,10 @@ try {
             [IO.File]::WriteAllText((Join-Path $svHome 'settings.json'), '{"guide":"done","agent_net":"off","languages":true}')
 
             Invoke-Msi '/i' $CandidateMSI $scCase.InstallExtra ("SameVer_First_" + $scCase.Name)
+            Dump-AllUninstallEntries ("after SameVer_First_" + $scCase.Name)
             Assert-True (Test-Path -LiteralPath (Join-Path $scCase.ExpectedDir 'ActaViva.exe')) "First same-version MSI missing in $($scCase.ExpectedDir)"
             $firstEntries = @(Get-UninstallEntries $scCase.Hive)
-            Assert-True ($firstEntries.Count -eq 1) "Expected 1 uninstall entry after first MSI ($($scCase.Name))"
+            Assert-True ($firstEntries.Count -eq 1) "Expected 1 uninstall entry after first MSI ($($scCase.Name)), actual=$($firstEntries.Count)"
             $firstCode = $firstEntries[0].PSChildName
 
             # Seed app-managed Open-at-Login state (enabled or disabled) before same-version upgrade.
@@ -531,6 +646,7 @@ try {
 
             # Upgrade with same version (0.9.1) and different ProductCode (no INSTALLFOLDER passed for custom dir).
             Invoke-Msi '/i' $secondMsi $scCase.UpgradeExtra ("SameVer_Second_" + $scCase.Name)
+            Dump-AllUninstallEntries ("after SameVer_Second_" + $scCase.Name)
             $afterEntries = @(Get-UninstallEntries $scCase.Hive)
             Assert-True ($afterEntries.Count -eq 1) "Expected 1 uninstall entry after same-version upgrade ($($scCase.Name)), found $($afterEntries.Count)"
             Assert-True ($afterEntries[0].PSChildName -eq $secondProductCode -and $afterEntries[0].PSChildName -ne $firstCode) "Expected ProductCode $secondProductCode after same-version upgrade ($($scCase.Name)), got $($afterEntries[0].PSChildName)"
@@ -552,7 +668,7 @@ try {
         }
     }
 
-    # 6. ROLLBACK SAFETY: POST-COPY FAILURE, DISK WRITE FAILURE, USER CANCEL
+    # 6. ROLLBACK SAFETY: POST-COPY DEFERRED FAILURE, DISK WRITE FAILURE, USER CANCEL
     Invoke-TestGroup '6_Rollback_Safety' {
         $rbFx = Join-Path $root 'rollback-084'
         $rbHome = "$rbFx\library"; $rbVP = "$rbFx\voices"; $rbCfg = "$rbFx\config"
@@ -563,22 +679,18 @@ try {
         $rbOrigExeHash = (Get-FileHash $rbExe).Hash
         $rbOrigUninstHash = (Get-FileHash "$defaultUserDir\Uninstall.exe").Hash
 
-        # 6a. Forced failure AFTER InstallFiles: deny write on Start Menu Programs so CreateShortcuts fails.
-        $smAcl = Get-Acl -LiteralPath $userPrograms
-        $smDeny = New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().Name, 'CreateFiles,WriteData', 'None', 'None', 'Deny')
-        $smAcl.AddAccessRule($smDeny)
-        Set-Acl -LiteralPath $userPrograms -AclObject $smAcl
-        try {
-            Invoke-Msi '/i' $CandidateMSI '' 'Rollback_PostCopy_CreateShortcuts_Failure' @(1603)
-        } finally {
-            $smAcl.RemoveAccessRule($smDeny) | Out-Null
-            Set-Acl -LiteralPath $userPrograms -AclObject $smAcl
-        }
+        # 6a. Deterministic failure AFTER InstallFiles & LegacyNSISCleanup using a test-only
+        # cloned MSI with deferred WixFailWhenDeferred right before InstallFinalize.
+        $failMsi = Join-Path $root 'ActaViva-force-rollback.msi'
+        New-FailingRollbackMSI $CandidateMSI $failMsi
+        Invoke-Msi '/i' $failMsi '' 'Rollback_PostCopy_Deferred_Failure' @(1603)
+        Assert-MsiLogHasRollback $script:LastMsiLog '6a post-copy deferred failure' $true
         Assert-True ((Get-FileHash $rbExe).Hash -eq $rbOrigExeHash) 'Post-copy rollback did not restore 0.8.4 ActaViva.exe'
         Assert-True ((Test-Path -LiteralPath "$defaultUserDir\Uninstall.exe") -and ((Get-FileHash "$defaultUserDir\Uninstall.exe").Hash -eq $rbOrigUninstHash)) 'Post-copy rollback did not restore Uninstall.exe'
+        Assert-True (-not (Test-Path -LiteralPath "$defaultUserDir\.msi-managed")) 'Post-copy rollback left .msi-managed behind'
         Assert-True (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId") 'Post-copy rollback did not restore 0.8.4 Uninstall key'
         Open-And-Close-GUI $rbExe $rbHome $rbVP $rbCfg $false "$rbCfg\$oldId\window-state.json"
-        Write-Step 'PASS: 6a Post-copy failure rollback'
+        Write-Step 'PASS: 6a Post-copy deferred failure rollback'
 
         # 6b. Disk write failure: deny write on ActaViva.exe so InstallFiles fails mid-copy.
         $exeAcl = Get-Acl -LiteralPath $rbExe
@@ -591,7 +703,9 @@ try {
             $exeAcl.RemoveAccessRule($exeDeny) | Out-Null
             Set-Acl -LiteralPath $rbExe -AclObject $exeAcl
         }
+        Assert-MsiLogHasRollback $script:LastMsiLog '6b disk write failure' $true
         Assert-True ((Get-FileHash $rbExe).Hash -eq $rbOrigExeHash) 'Disk-write rollback did not preserve 0.8.4 ActaViva.exe'
+        Assert-True (Test-Path -LiteralPath "$defaultUserDir\Uninstall.exe") 'Disk-write rollback lost Uninstall.exe'
         Assert-True (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId") 'Disk-write rollback lost 0.8.4 Uninstall key'
         Open-And-Close-GUI $rbExe $rbHome $rbVP $rbCfg $false "$rbCfg\$oldId\window-state.json"
         Write-Step 'PASS: 6b Disk write failure rollback'
@@ -602,8 +716,10 @@ try {
         $cancelCode = [MsiCancelHelper]::InstallAndCancelOnCopy($CandidateMSI, 'REBOOT=ReallySuppress', $cancelLog)
         Write-Step "User cancel test exit=$cancelCode"
         Assert-True ($cancelCode -eq 1602) "Expected 1602 ERROR_INSTALL_USEREXIT, got $cancelCode"
+        Assert-MsiLogHasRollback $cancelLog '6c user cancel' $true
         Assert-True ((Get-FileHash $rbExe).Hash -eq $rbOrigExeHash) 'User-cancel rollback did not restore 0.8.4 ActaViva.exe'
         Assert-True (Test-Path -LiteralPath "$defaultUserDir\Uninstall.exe") 'User-cancel rollback did not restore Uninstall.exe'
+        Assert-True (-not (Test-Path -LiteralPath "$defaultUserDir\.msi-managed")) 'User-cancel rollback left .msi-managed behind'
         Assert-True (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId") 'User-cancel rollback did not restore 0.8.4 Uninstall key'
         Open-And-Close-GUI $rbExe $rbHome $rbVP $rbCfg $false "$rbCfg\$oldId\window-state.json"
         Write-Step 'PASS: 6c User cancel rollback'
@@ -611,40 +727,213 @@ try {
 
     # 7. RUNNING APP DURING SILENT MSI INSTALL & LEGACY EXE OVER MSI OBSERVATION
     Invoke-TestGroup '7_Running_App_And_Legacy_EXE_Over_MSI' {
-        $runFx = Join-Path $root 'running-and-observe'
+        # 7a. Running NEW 0.9.1 MSI app closed by silent same-version MSI upgrade:
+        # must succeed with exit=0, and the running 0.9.1 app must exit cleanly (code 0, no panic).
+        $newFx = Join-Path $root 'running-new-091'
+        $newHome = "$newFx\library"; $newVP = "$newFx\voices"; $newCfg = "$newFx\config"
+        New-Item -ItemType Directory -Path $newHome, $newVP, $newCfg -Force | Out-Null
+        [IO.File]::WriteAllText("$newHome\settings.json", '{"guide":"done","agent_net":"off","languages":true,"auto_check_updates":false}')
+        Invoke-Msi '/i' $CandidateMSI '' 'Install_091_For_Running_Test'
+        $upgradeMsi = Join-Path $root 'ActaViva-running-upgrade.msi'
+        $null = New-ClonedProductCodeMSI $CandidateMSI $upgradeMsi
+
+        $newExe = "$defaultUserDir\ActaViva.exe"
+        $newInfo = [Diagnostics.ProcessStartInfo]::new($newExe)
+        $newInfo.UseShellExecute = $false
+        $newInfo.RedirectStandardOutput = $true
+        $newInfo.RedirectStandardError = $true
+        $newInfo.Environment['ACTAVIVA_HOME'] = $newHome
+        $newInfo.Environment['ACTAVIVA_VOICEPRINTS'] = $newVP
+        $newInfo.Environment['APPDATA'] = $newCfg
+        $runningNew = [Diagnostics.Process]::Start($newInfo)
+        try {
+            $stdoutTask = $runningNew.StandardOutput.ReadToEndAsync()
+            $stderrTask = $runningNew.StandardError.ReadToEndAsync()
+            $limit = [DateTime]::UtcNow.AddSeconds(45)
+            do { Start-Sleep -Milliseconds 200; $runningNew.Refresh() } until (($runningNew.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path -LiteralPath "$newHome\.pipeline.lock")) -or [DateTime]::UtcNow -gt $limit)
+            Assert-True ($runningNew.MainWindowHandle -ne [IntPtr]::Zero) 'Could not open 0.9.1 for running-app test'
+            $upExit = Invoke-Msi '/i' $upgradeMsi '' 'Silent_Upgrade_While_091_Running' @(0)
+            $exitedInTime = $runningNew.WaitForExit(15000)
+            $newOut = $stdoutTask.GetAwaiter().GetResult()
+            $newErr = $stderrTask.GetAwaiter().GetResult()
+            Write-Step "7a 0.9.1 running-app upgrade: msiExit=$upExit appExited=$exitedInTime appExitCode=$($runningNew.ExitCode)"
+            Assert-True $exitedInTime 'Running 0.9.1 app did not exit during silent MSI upgrade'
+            Assert-True ($runningNew.ExitCode -eq 0) "Running 0.9.1 app exited non-zero ($($runningNew.ExitCode)): $newErr"
+            Assert-True (($newOut + "`n" + $newErr) -notmatch 'panic:') "Running 0.9.1 app panicked on shutdown: $newErr"
+        } finally {
+            if (-not $runningNew.HasExited) { $runningNew.Kill($true) }
+            $runningNew.Dispose()
+        }
+        Reset-ActaVivaInstallState 'between-7a-7b'
+
+        # 7b. Running legacy 0.8.4 EXE closed by silent 0.9.1 MSI takeover:
+        # install must succeed with exit=0 and close 0.8.4; 0.8.4 itself has a known unfixable
+        # shutdown panic in watchTouched (fixed in 0.9.1 above), so log 0.8.4's exit/stderr explicitly.
+        $runFx = Join-Path $root 'running-legacy-084'
         $runHome = "$runFx\library"; $runVP = "$runFx\voices"; $runCfg = "$runFx\config"
         New-Item -ItemType Directory -Path $runHome, $runVP, $runCfg -Force | Out-Null
         [IO.File]::WriteAllText("$runHome\settings.json", '{"guide":"done","agent_net":"off","languages":true,"auto_check_updates":false}')
         Invoke-Proc $Previous084Exe '/S' 'Install_084_For_Running_Test'
         $runExe = "$defaultUserDir\ActaViva.exe"
-
         $runInfo = [Diagnostics.ProcessStartInfo]::new($runExe)
         $runInfo.UseShellExecute = $false
+        $runInfo.RedirectStandardOutput = $true
+        $runInfo.RedirectStandardError = $true
         $runInfo.Environment['ACTAVIVA_HOME'] = $runHome
         $runInfo.Environment['ACTAVIVA_VOICEPRINTS'] = $runVP
         $runInfo.Environment['APPDATA'] = $runCfg
         $running = [Diagnostics.Process]::Start($runInfo)
         try {
+            $oldOutTask = $running.StandardOutput.ReadToEndAsync()
+            $oldErrTask = $running.StandardError.ReadToEndAsync()
             $limit = [DateTime]::UtcNow.AddSeconds(45)
             do { Start-Sleep -Milliseconds 200; $running.Refresh() } until ($running.MainWindowHandle -ne [IntPtr]::Zero -or [DateTime]::UtcNow -gt $limit)
             Assert-True ($running.MainWindowHandle -ne [IntPtr]::Zero) 'Could not open 0.8.4 for running-app test'
-            $runExit = Invoke-Msi '/i' $CandidateMSI '' 'Silent_Install_While_Running' @(0, 1603, 3010)
-            Write-Step "Running-app silent install exit=$runExit appHasExited=$($running.HasExited)"
+            $runExit = Invoke-Msi '/i' $CandidateMSI '' 'Silent_Takeover_While_084_Running' @(0)
+            $oldExited = $running.WaitForExit(15000)
+            $oldErr = $oldErrTask.GetAwaiter().GetResult()
+            $oldPanicked = $oldErr -match 'panic:'
+            Write-Step "7b legacy 0.8.4 running-app takeover: msiExit=$runExit appExited=$oldExited appExitCode=$($running.ExitCode) known084ShutdownPanic=$oldPanicked"
+            Assert-True $oldExited 'Running 0.8.4 app did not exit during silent MSI takeover'
         } finally {
             if (-not $running.HasExited) { $running.Kill($true) }
             $running.Dispose()
         }
 
-        # Ensure clean MSI installed state before legacy-EXE-over-MSI observation.
-        if (-not (Test-Path -LiteralPath "$defaultUserDir\.msi-managed")) {
-            Invoke-Msi '/i' $CandidateMSI '' 'Install_MSI_For_LegacyExe_Observation'
-        }
-
+        # 7c. Observation: user mistakenly runs old 0.8.4 EXE after 0.9.1 MSI is installed.
+        Assert-True (Test-Path -LiteralPath "$defaultUserDir\.msi-managed") '0.9.1 MSI not installed before 7c observation'
         $msiHashBefore = (Get-FileHash "$defaultUserDir\ActaViva.exe").Hash
         Invoke-Proc $Previous084Exe '/S' 'Observe_Legacy_084_Over_MSI'
         $msiHashAfter = (Get-FileHash "$defaultUserDir\ActaViva.exe").Hash
-        $entriesAfter = @(Get-UninstallEntries $hkcuBase | ForEach-Object { $_.PSChildName })
-        Write-Step "Observed after running old 0.8.4 EXE over Per-User MSI: exeOverwritten=$($msiHashBefore -ne $msiHashAfter), uninstallEntries=$($entriesAfter -join ','), libraryIntact=$(Test-Path "$runHome\settings.json")"
+        Dump-AllUninstallEntries 'after Observe_Legacy_084_Over_MSI'
+        Write-Step "7c Observed after running old 0.8.4 EXE over Per-User MSI: exeOverwritten=$($msiHashBefore -ne $msiHashAfter), libraryIntact=$(Test-Path "$runHome\settings.json")"
+    }
+
+    # 8. NON-ADMINISTRATOR STANDARD USER: PER-USER INSTALL & 0.8.4 TAKEOVER
+    Invoke-TestGroup '8_NonAdmin_PerUser_Install_And_Takeover' {
+        $stdUser = 'actaviva_std'
+        $stdPass = 'AvTest!9xK2#mQ7p'
+        $stageDir = 'C:\Users\Public\actaviva-nonadmin'
+        if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+        New-Item -ItemType Directory -Path "$stageDir\logs" -Force | Out-Null
+        Copy-Item -LiteralPath $CandidateMSI -Destination "$stageDir\ActaViva.msi" -Force
+        Copy-Item -LiteralPath $Previous084Exe -Destination "$stageDir\setup-0.8.4.exe" -Force
+
+        # Grant standard user full control on staging folder and ensure Secondary Logon service is running.
+        & net user $stdUser /delete 2>$null | Out-Null
+        & net user $stdUser $stdPass /add /y | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "net user add $stdUser failed ($LASTEXITCODE)" }
+        & icacls $stageDir /grant "${stdUser}:(OI)(CI)F" /T /Q | Out-Null
+        Start-Service -Name 'seclogon' -ErrorAction SilentlyContinue
+
+        $childScript = @'
+$ErrorActionPreference = 'Stop'
+$stage = 'C:\Users\Public\actaviva-nonadmin'
+$logDir = "$stage\logs"
+$msi = "$stage\ActaViva.msi"
+$exe084 = "$stage\setup-0.8.4.exe"
+$oldId = 'dev.actaviva.app'
+$newId = 'moe.kiwi.actaviva'
+$hkcuBase = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
+$hklmBase = 'HKLM:\Software\Microsoft\Windows\CurrentVersion'
+$userDir = Join-Path $env:LOCALAPPDATA 'Programs\ActaViva'
+$userPrograms = [Environment]::GetFolderPath('Programs')
+$commonPrograms = [Environment]::GetFolderPath('CommonPrograms')
+$shell = New-Object -ComObject WScript.Shell
+
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+$isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Write-Host "[nonadmin] whoami=$(whoami) isAdmin=$isAdmin LOCALAPPDATA=$env:LOCALAPPDATA"
+if ($isAdmin) { throw 'Expected non-administrator user' }
+
+function Get-Entries($base) {
+    Get-ChildItem -LiteralPath "$base\Uninstall" -ErrorAction SilentlyContinue | Where-Object {
+        $_.PSChildName -in @($oldId, $newId) -or $_.GetValue('DisplayName') -eq 'ActaViva'
+    }
+}
+function Dump-Hives($tag) {
+    foreach ($pair in @(@('HKCU64', $hkcuBase), @('HKCU32', 'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion'), @('HKLM64', $hklmBase), @('HKLM32', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion'))) {
+        $es = @(Get-Entries $pair[1])
+        foreach ($e in $es) {
+            Write-Host "[nonadmin][$tag] $($pair[0])\$($e.PSChildName) DisplayName='$($e.GetValue('DisplayName'))' InstallLocation='$($e.GetValue('InstallLocation'))'"
+        }
+    }
+}
+function Run-Msi($act, $step, [int[]]$expect = @(0)) {
+    $lf = "$logDir\$step.msi.log"
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList "$act `"$msi`" /qn /norestart /l*v `"$lf`"" -Wait -PassThru
+    Write-Host "[nonadmin] $step exit=$($p.ExitCode)"
+    if ($p.ExitCode -notin $expect) { throw "$step exited $($p.ExitCode)" }
+    return $lf
+}
+
+# A. Fresh non-admin per-user MSI install
+$freshLog = Run-Msi '/i' 'NonAdmin_Fresh_Install'
+Dump-Hives 'fresh-install'
+$privMatch = Select-String -LiteralPath $freshLog -Pattern 'Property\(S\): Privileged = 1' -Quiet
+Write-Host "[nonadmin] Privileged=1 in fresh log: $privMatch"
+if ($privMatch) { throw 'Non-admin install unexpectedly ran with Privileged=1' }
+if (-not (Test-Path -LiteralPath "$userDir\ActaViva.exe")) { throw 'Non-admin exe missing' }
+if (-not (Test-Path -LiteralPath "$userDir\.msi-managed")) { throw 'Non-admin .msi-managed missing' }
+$cuCount = @(Get-Entries $hkcuBase).Count
+$lmCount = @(Get-Entries $hklmBase).Count
+if ($cuCount -ne 1 -or $lmCount -ne 0) { throw "Non-admin uninstall entries mismatch: HKCU=$cuCount HKLM=$lmCount" }
+$links = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+if ($links.Count -ne 1 -or $shell.CreateShortcut($links[0].FullName).TargetPath -ne "$userDir\ActaViva.exe") {
+    throw "Non-admin Start Menu shortcut mismatch (count=$($links.Count))"
+}
+$null = Run-Msi '/x' 'NonAdmin_Fresh_Uninstall'
+if (Test-Path -LiteralPath "$userDir\ActaViva.exe") { throw 'Non-admin exe remained after uninstall' }
+if (@(Get-Entries $hkcuBase).Count -ne 0) { throw 'Non-admin HKCU uninstall entry remained after uninstall' }
+if (@(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -ne 0) { throw 'Non-admin Start Menu shortcut remained' }
+
+# B. Non-admin 0.8.4 EXE -> 0.9.1 MSI in-place takeover
+$p084 = Start-Process -FilePath $exe084 -ArgumentList '/S' -Wait -PassThru
+if ($p084.ExitCode -ne 0) { throw "Non-admin 0.8.4 install exited $($p084.ExitCode)" }
+$oldHash = (Get-FileHash "$userDir\ActaViva.exe").Hash
+$null = Run-Msi '/i' 'NonAdmin_Takeover_084'
+Dump-Hives 'takeover-084'
+if ((Get-FileHash "$userDir\ActaViva.exe").Hash -eq $oldHash) { throw 'Non-admin takeover did not overwrite 0.8.4 exe' }
+if (Test-Path -LiteralPath "$userDir\Uninstall.exe") { throw 'Non-admin takeover left Uninstall.exe behind' }
+if (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId") { throw 'Non-admin takeover left dev.actaviva.app Uninstall key behind' }
+if (@(Get-Entries $hkcuBase).Count -ne 1) { throw "Non-admin takeover HKCU uninstall count != 1 ($(@(Get-Entries $hkcuBase).Count))" }
+$null = Run-Msi '/x' 'NonAdmin_Takeover_Uninstall'
+if (Test-Path -LiteralPath "$userDir\ActaViva.exe") { throw 'Non-admin takeover uninstall left exe behind' }
+Write-Host '[nonadmin] ALL NON-ADMIN CHECKS PASSED'
+'@
+        Set-Content -LiteralPath "$stageDir\run-nonadmin.ps1" -Value $childScript -Encoding utf8
+
+        try {
+            $secPwd = ConvertTo-SecureString $stdPass -AsPlainText -Force
+            $pwshExe = (Get-Command pwsh).Source
+            $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe, "-NoProfile -ExecutionPolicy Bypass -File `"$stageDir\run-nonadmin.ps1`"")
+            $psi.UseShellExecute = $false
+            $psi.LoadUserProfile = $true
+            $psi.UserName = $stdUser
+            $psi.Password = $secPwd
+            $psi.WorkingDirectory = $stageDir
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $proc = [Diagnostics.Process]::Start($psi)
+            try {
+                $outTask = $proc.StandardOutput.ReadToEndAsync()
+                $errTask = $proc.StandardError.ReadToEndAsync()
+                if (-not $proc.WaitForExit(180000)) { $proc.Kill($true); throw 'Non-admin helper timed out' }
+                $stdOut = $outTask.GetAwaiter().GetResult()
+                $stdErr = $errTask.GetAwaiter().GetResult()
+                Set-Content -LiteralPath "$logs\nonadmin.log" -Value ($stdOut + "`n--- STDERR ---`n" + $stdErr) -Encoding utf8
+                foreach ($line in ($stdOut -split "`r?`n")) { if ($line) { Write-Step "  $line" } }
+                if ($stdErr.Trim()) { Write-Step "  [nonadmin stderr] $($stdErr.Trim())" }
+                Assert-True ($proc.ExitCode -eq 0) "Non-admin test failed with exit $($proc.ExitCode)"
+            } finally { $proc.Dispose() }
+        } finally {
+            Get-ChildItem -LiteralPath "$stageDir\logs" -Filter '*.msi.log' -ErrorAction SilentlyContinue |
+                Copy-Item -Destination $logs -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+            & net user $stdUser /delete 2>$null | Out-Null
+            $prof = Get-CimInstance -ClassName Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.LocalPath -like "*\$stdUser" }
+            if ($prof) { $prof | Remove-CimInstance -ErrorAction SilentlyContinue }
+        }
     }
 
     Assert-OtherStartupUntouched 'at end of suite'

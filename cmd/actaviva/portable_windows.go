@@ -20,9 +20,19 @@ const (
 	msiMarker      = ".msi-managed"
 )
 
-var portableDir string
+var (
+	portableDir         string
+	portableHostWebView hostWebViewSnapshot
+)
 
 func isPortable() bool { return portableDir != "" }
+
+func cleanupPortableHostWebViewDir() {
+	if !isPortable() {
+		return
+	}
+	portableHostWebView.cleanup()
+}
 
 func exeDir() string {
 	exe, err := os.Executable()
@@ -88,6 +98,9 @@ func initPortable(cli bool) {
 		os.Exit(1)
 	}
 	portableDir = dir
+	if !cli {
+		portableHostWebView.capture(os.Getenv("LOCALAPPDATA"))
+	}
 	configurePortablePaths(dataDir)
 }
 

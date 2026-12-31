@@ -276,6 +276,7 @@ func shutdownApp() {
 	stopAgents()
 	core.Queue.Stop()
 	core.Close()
+	cleanupPortableHostWebViewDir()
 }
 
 // File associations and deep links are desktop launches. Everything else
