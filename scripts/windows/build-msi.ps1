@@ -99,8 +99,11 @@ try {
         }
         $outMsi = Join-Path $OutDir ("ActaViva-$Version-windows-$($t.Label).msi")
         Write-Host "Building $outMsi (arch=$($t.WixArch))"
+        # Suppress only ICE61 because Pride Versioning keeps 3-segment versions (e.g. 0.9.1 RC -> 0.9.1 final)
+        # so AllowSameVersionUpgrades="yes" is intentional. All other ICE checks stay active.
         & $wix build `
             -arch $t.WixArch `
+            -sice ICE61 `
             -ext "WixToolset.UI.wixext/$wixVersion" `
             -ext "WixToolset.Util.wixext/$wixVersion" `
             -d "Version=$Version" `

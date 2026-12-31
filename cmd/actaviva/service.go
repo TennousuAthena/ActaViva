@@ -755,7 +755,7 @@ func publicSettings() PublicSettings {
 			Consent: s.ASR.Notice().Accepted(s.ASR.Consent), Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model),
 			LanguageSupport: core.ASRLanguageSupport(s.ASR, s.Language)},
 		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),
-		OpenAtLogin: !isPortable() && mygo.App.OpenAtLogin(), Portable: isPortable(), SecretsUnavailable: core.SecretsUnavailable(),
+		OpenAtLogin: !isPortable() && mygo.App.OpenAtLogin(), Portable: isPortable(), SecretsUnavailable: core.SecretsUnavailable() && core.NeedsAPIKey(s),
 		VocabAutofix: s.Autofix(), ModelHub: s.ModelHub, Agent: s.Agent}
 }
 

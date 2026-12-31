@@ -99,7 +99,7 @@ func configurePortablePaths(dataDir string) {
 	if os.Getenv("ACTAVIVA_VOICEPRINTS") == "" {
 		core.VoiceprintDir = filepath.Join(core.Home, "voiceprints")
 	}
-	core.Secrets = core.NewDPAPISecretStore(filepath.Join(core.Home, "secrets.dpapi"))
+	core.Secrets = core.NewDPAPISecretStore(filepath.Join(core.Home, "secrets"))
 	stateDir := filepath.Join(dataDir, "state")
 	logsDir := filepath.Join(dataDir, "logs")
 	webviewDir := filepath.Join(dataDir, "webview2")

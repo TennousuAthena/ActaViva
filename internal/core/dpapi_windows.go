@@ -3,15 +3,38 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
-// NewDPAPISecretStore creates a current-user Windows DPAPI secret store for
-// portable installations so API keys stay encrypted even on FAT32/exFAT drives.
-func NewDPAPISecretStore(path string) *EncryptedSecretStore {
-	return NewEncryptedSecretStore(path, dpapiProtect, dpapiUnprotect)
+// NewDPAPISecretStore creates a per-(machine, Windows user) DPAPI secret store
+// inside dir (<dir>/<slot>.dpapi) so portable folders moved across PCs keep each
+// machine's encrypted keys isolated without overwriting one another.
+func NewDPAPISecretStore(dir string) *EncryptedSecretStore {
+	return NewEncryptedSecretStore(dir, portableSecretSlot(), dpapiProtect, dpapiUnprotect)
+}
+
+func portableSecretSlot() string {
+	var machineID, userSID string
+	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Cryptography`, registry.QUERY_VALUE|registry.WOW64_64KEY); err == nil {
+		if v, _, err := k.GetStringValue("MachineGuid"); err == nil {
+			machineID = v
+		}
+		_ = k.Close()
+	}
+	if machineID == "" {
+		machineID, _ = os.Hostname()
+	}
+	if user, err := windows.GetCurrentProcessToken().GetTokenUser(); err == nil && user != nil && user.User.Sid != nil {
+		userSID = user.User.Sid.String()
+	}
+	sum := sha256.Sum256([]byte("actaviva-portable-dpapi-v1\x00" + machineID + "\x00" + userSID))
+	return hex.EncodeToString(sum[:12])
 }
 
 func dpapiProtect(plain []byte) ([]byte, error) {

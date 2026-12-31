@@ -9,7 +9,24 @@ import (
 	"testing"
 )
 
-func TestEncryptedSecretStoreRoundTripAndUnreadablePreservation(t *testing.T) {
+func machineCrypto(tag string) (func([]byte) ([]byte, error), func([]byte) ([]byte, error)) {
+	prefix := []byte("ENC:" + tag + ":")
+	enc := func(in []byte) ([]byte, error) {
+		out := make([]byte, 0, len(prefix)+len(in))
+		out = append(out, prefix...)
+		out = append(out, in...)
+		return out, nil
+	}
+	dec := func(in []byte) ([]byte, error) {
+		if !bytes.HasPrefix(in, prefix) {
+			return nil, errors.New("cannot decrypt on " + tag)
+		}
+		return bytes.TrimPrefix(in, prefix), nil
+	}
+	return enc, dec
+}
+
+func TestEncryptedSecretStoreRoundTripAcrossMachinesABA(t *testing.T) {
 	dir := t.TempDir()
 	prevHome, prevSecrets := Home, Secrets
 	Home = dir
@@ -18,97 +35,133 @@ func TestEncryptedSecretStoreRoundTripAndUnreadablePreservation(t *testing.T) {
 		Secrets = prevSecrets
 	})
 
-	const prefix = "ENC:"
-	encryptOK := func(in []byte) ([]byte, error) { return append([]byte(prefix), in...), nil }
-	decryptOK := func(in []byte) ([]byte, error) {
-		if !bytes.HasPrefix(in, []byte(prefix)) {
-			return nil, errors.New("wrong machine")
-		}
-		return bytes.TrimPrefix(in, []byte(prefix)), nil
-	}
-	decryptFail := func([]byte) ([]byte, error) { return nil, errors.New("wrong user or machine") }
+	secretsDir := filepath.Join(dir, "secrets")
+	encA, decA := machineCrypto("pc-a")
+	encB, decB := machineCrypto("pc-b")
+	slotA := "aaaa1111bbbb2222cccc3333"
+	slotB := "dddd4444eeee5555ffff6666"
 
-	secretPath := filepath.Join(dir, "secrets.dpapi")
-	Secrets = NewEncryptedSecretStore(secretPath, encryptOK, decryptOK)
-
-	// Save settings with API keys: plaintext must never appear in settings.json or .bak.
+	// --- Machine A: save API keys + AgentKey + MediaToken ---
+	Secrets = NewEncryptedSecretStore(secretsDir, slotA, encA, decA)
 	if _, err := UpdateSettings(func(s *Settings) {
 		s.OwnerName = "嘉慧"
-		s.ASR = ASRSettings{Provider: "openai", APIKey: "sk-asr-secret-1234", BaseURL: "https://api.openai.com/v1"}
-		s.LLMs = []LLMService{{ID: "main", Provider: "openai", APIKey: "sk-llm-secret-5678", Model: "gpt-4o"}}
-		s.Keys["openai"] = "sk-llm-secret-5678"
+		s.ASR = ASRSettings{Provider: "openai", APIKey: "sk-asr-a-1234", BaseURL: "https://api.openai.com/v1"}
+		s.LLMs = []LLMService{{ID: "main", Provider: "openai", APIKey: "sk-llm-a-5678", Model: "gpt-4o"}}
+		s.Keys["openai"] = "sk-llm-a-5678"
 	}); err != nil {
-		t.Fatalf("save settings: %v", err)
+		t.Fatalf("machine A save settings: %v", err)
+	}
+	agentKeyA := AgentKey()
+	mediaTokA := MediaToken()
+	if agentKeyA == "" || mediaTokA == "" {
+		t.Fatal("expected machine A agent key and media token")
 	}
 	for _, name := range []string{"settings.json", "settings.json.bak"} {
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
-		if strings.Contains(string(raw), "sk-asr-secret") || strings.Contains(string(raw), "sk-llm-secret") {
-			t.Fatalf("%s leaked plaintext secret: %s", name, string(raw))
+		for _, secret := range []string{"sk-asr-a-1234", "sk-llm-a-5678", agentKeyA, mediaTokA} {
+			if strings.Contains(string(raw), secret) {
+				t.Fatalf("%s leaked plaintext secret %q", name, secret)
+			}
 		}
 	}
-	if SecretsUnavailable() {
-		t.Fatal("expected secrets to be available on original machine")
-	}
-
-	// Reload on same machine restores all keys.
-	Secrets = NewEncryptedSecretStore(secretPath, encryptOK, decryptOK)
-	got := LoadSettings()
-	if got.ASR.APIKey != "sk-asr-secret-1234" || len(got.LLMs) != 1 || got.LLMs[0].APIKey != "sk-llm-secret-5678" {
-		t.Fatalf("keys not restored: asr=%q llms=%+v", got.ASR.APIKey, got.LLMs)
-	}
-	origBlob, err := os.ReadFile(secretPath)
+	origBlobA, err := os.ReadFile(filepath.Join(secretsDir, slotA+".dpapi"))
 	if err != nil {
-		t.Fatalf("read secretPath: %v", err)
+		t.Fatalf("read machine A slot file: %v", err)
 	}
 
-	// Simulate moving the portable folder to another PC where DPAPI decrypt fails.
-	Secrets = NewEncryptedSecretStore(secretPath, encryptOK, decryptFail)
-	moved := LoadSettings()
+	// --- Move portable folder to Machine B ---
+	Secrets = NewEncryptedSecretStore(secretsDir, slotB, encB, decB)
+	gotB := LoadSettings()
 	if err := SettingsError(); err != nil {
-		t.Fatalf("settings load must succeed when DPAPI cannot decrypt: %v", err)
+		t.Fatalf("machine B settings load failed: %v", err)
 	}
-	if !SecretsUnavailable() {
-		t.Fatal("expected SecretsUnavailable() == true on another PC")
+	if gotB.OwnerName != "嘉慧" {
+		t.Fatalf("machine B lost ordinary setting: owner=%q", gotB.OwnerName)
 	}
-	if moved.OwnerName != "嘉慧" {
-		t.Fatalf("ordinary settings lost: owner=%q", moved.OwnerName)
+	if gotB.ASR.APIKey != "" || gotB.LLMs[0].APIKey != "" || len(gotB.Keys) != 0 {
+		t.Fatalf("machine B should have empty keys initially: %+v", gotB)
 	}
-	if moved.ASR.APIKey != "" || moved.LLMs[0].APIKey != "" || len(moved.Keys) != 0 {
-		t.Fatalf("expected cleared keys when DPAPI fails: asr=%q llms=%+v keys=%+v", moved.ASR.APIKey, moved.LLMs, moved.Keys)
+	if !SecretsUnavailable() || !NeedsAPIKey(gotB) {
+		t.Fatalf("expected machine B to prompt for API keys: unavailable=%v needs=%v", SecretsUnavailable(), NeedsAPIKey(gotB))
 	}
 
-	// Startup MediaToken and ordinary setting updates must NOT delete or overwrite secrets.dpapi.
-	if tok := MediaToken(); tok == "" {
-		t.Fatal("expected ephemeral MediaToken to work")
+	// Machine B generates its own AgentKey & MediaToken and saves ordinary settings.
+	agentKeyB := AgentKey()
+	mediaTokB := MediaToken()
+	if agentKeyB == "" || agentKeyB == agentKeyA || mediaTokB == "" {
+		t.Fatalf("unexpected machine B keys: agent=%q media=%q", agentKeyB, mediaTokB)
 	}
 	if _, err := UpdateSettings(func(s *Settings) { s.Appearance = "dark" }); err != nil {
-		t.Fatalf("ordinary update on another PC failed: %v", err)
-	}
-	afterOrdinary, err := os.ReadFile(secretPath)
-	if err != nil {
-		t.Fatalf("secrets.dpapi was removed after ordinary save: %v", err)
-	}
-	if !bytes.Equal(origBlob, afterOrdinary) {
-		t.Fatal("secrets.dpapi was modified during ordinary setting save on another PC")
-	}
-	if !SecretsUnavailable() {
-		t.Fatal("SecretsUnavailable() should remain true until user re-enters a key")
+		t.Fatalf("machine B ordinary save failed: %v", err)
 	}
 
-	// Explicitly entering a new API key on the new PC preserves old blob as .prev and saves new secrets.
+	// Restart on Machine B: AgentKey & MediaToken MUST persist unchanged, and prompt stays active until key entered.
+	Secrets = NewEncryptedSecretStore(secretsDir, slotB, encB, decB)
+	if got := AgentKey(); got != agentKeyB {
+		t.Fatalf("machine B AgentKey changed after restart: got %q want %q", got, agentKeyB)
+	}
+	if got := MediaToken(); got != mediaTokB {
+		t.Fatalf("machine B MediaToken changed after restart: got %q want %q", got, mediaTokB)
+	}
+	if !SecretsUnavailable() {
+		t.Fatal("machine B should still report SecretsUnavailable before entering an API key")
+	}
+
+	// Enter an API key on Machine B -> prompt clears and persists cleared across restart.
 	if _, err := UpdateSettings(func(s *Settings) {
-		s.LLMs[0].APIKey = "sk-new-machine-9999"
+		s.LLMs[0].APIKey = "sk-llm-b-9999"
 	}); err != nil {
-		t.Fatalf("save new key on another PC failed: %v", err)
+		t.Fatalf("machine B save new API key failed: %v", err)
 	}
 	if SecretsUnavailable() {
-		t.Fatal("SecretsUnavailable() should clear after saving a new API key")
+		t.Fatal("machine B should clear SecretsUnavailable after entering a new API key")
 	}
-	prevBlob, err := os.ReadFile(secretPath + ".prev")
-	if err != nil || !bytes.Equal(origBlob, prevBlob) {
-		t.Fatalf("expected original unreadable file preserved at .prev, err=%v", err)
+	Secrets = NewEncryptedSecretStore(secretsDir, slotB, encB, decB)
+	restartedB := LoadSettings()
+	if restartedB.LLMs[0].APIKey != "sk-llm-b-9999" || SecretsUnavailable() {
+		t.Fatalf("machine B key or flag not persisted: key=%q unavailable=%v", restartedB.LLMs[0].APIKey, SecretsUnavailable())
+	}
+
+	// Machine A's encrypted file must still be byte-for-byte untouched!
+	afterBlobA, err := os.ReadFile(filepath.Join(secretsDir, slotA+".dpapi"))
+	if err != nil || !bytes.Equal(origBlobA, afterBlobA) {
+		t.Fatalf("machine A slot file was altered while running on machine B, err=%v", err)
+	}
+
+	// --- Move portable folder BACK to Machine A (A -> B -> A) ---
+	Secrets = NewEncryptedSecretStore(secretsDir, slotA, encA, decA)
+	backA := LoadSettings()
+	if backA.Appearance != "dark" {
+		t.Fatalf("ordinary setting saved on B did not carry back to A: %q", backA.Appearance)
+	}
+	if backA.ASR.APIKey != "sk-asr-a-1234" || backA.LLMs[0].APIKey != "sk-llm-a-5678" || backA.AgentKey != agentKeyA {
+		t.Fatalf("machine A original keys lost after A->B->A: asr=%q llm=%q agent=%q", backA.ASR.APIKey, backA.LLMs[0].APIKey, backA.AgentKey)
+	}
+	if SecretsUnavailable() {
+		t.Fatal("machine A should have SecretsUnavailable() == false after A->B->A")
+	}
+}
+
+func TestNeedsAPIKeyOnlyForRemoteServices(t *testing.T) {
+	localOnly := Settings{
+		ASR:  ASRSettings{Provider: "builtin", Model: TinyModel},
+		LLMs: []LLMService{{ID: "l1", Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen3"}},
+	}
+	if NeedsAPIKey(localOnly) {
+		t.Fatal("local-only settings should not report NeedsAPIKey")
+	}
+	withRemote := Settings{
+		ASR:  ASRSettings{Provider: "builtin", Model: TinyModel},
+		LLMs: []LLMService{{ID: "r1", Provider: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"}},
+	}
+	if !NeedsAPIKey(withRemote) {
+		t.Fatal("remote LLM without API key should report NeedsAPIKey")
+	}
+	withRemote.LLMs[0].APIKey = "sk-filled"
+	if NeedsAPIKey(withRemote) {
+		t.Fatal("remote LLM with API key should not report NeedsAPIKey")
 	}
 }

@@ -186,16 +186,21 @@ Assert-True (Test-Path -LiteralPath (Join-Path $appA 'data\logs\actaviva.log')) 
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $cleanAppData 'ActaViva'))) 'Portable wrote to host APPDATA'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $cleanLocal 'ActaViva\WebView2'))) 'Portable wrote to host LOCALAPPDATA WebView2'
 
-# Seed a library probe & unreadable DPAPI blob (simulating copy to another PC), move entire folder A -> B.
+# Seed a library probe & another machine's DPAPI slot file, move entire folder A -> B.
 $portProbe = Join-Path $appA 'data\library\portable.probe'
 [IO.File]::WriteAllText($portProbe, 'portable-ok')
+$otherSecretsDir = Join-Path $appA 'data\library\secrets'
+New-Item -ItemType Directory -Path $otherSecretsDir -Force | Out-Null
+$otherSlotFile = Join-Path $otherSecretsDir '000011112222333344445555.dpapi'
 $fakeDpapi = [Text.Encoding]::ASCII.GetBytes('unreadable-from-other-pc')
-[IO.File]::WriteAllBytes((Join-Path $appA 'data\library\secrets.dpapi'), $fakeDpapi)
+[IO.File]::WriteAllBytes($otherSlotFile, $fakeDpapi)
 Move-Item -LiteralPath $appA -Destination $portB
 Open-And-Close-GUI (Join-Path $portB 'ActaViva.exe') '' '' $cleanAppData $true (Join-Path $portB 'data\state\window-state.json')
 Assert-True ((Get-Content -LiteralPath (Join-Path $portB 'data\library\portable.probe') -Raw) -eq 'portable-ok') 'Portable probe lost after move'
-$afterDpapi = [IO.File]::ReadAllBytes((Join-Path $portB 'data\library\secrets.dpapi'))
-Assert-True (([Convert]::ToBase64String($afterDpapi)) -eq ([Convert]::ToBase64String($fakeDpapi))) 'Unreadable secrets.dpapi was altered or deleted'
+$afterDpapi = [IO.File]::ReadAllBytes((Join-Path $portB 'data\library\secrets\000011112222333344445555.dpapi'))
+Assert-True (([Convert]::ToBase64String($afterDpapi)) -eq ([Convert]::ToBase64String($fakeDpapi))) 'Other machine DPAPI slot file was altered or deleted'
+$slotFiles = @(Get-ChildItem -LiteralPath (Join-Path $portB 'data\library\secrets') -Filter '*.dpapi' -File)
+Assert-True ($slotFiles.Count -ge 2) "Expected own machine DPAPI slot file alongside other machine file, found $($slotFiles.Count)"
 
 # Read-only portable location: must fail cleanly without falling back to APPDATA.
 $roDir = Join-Path $root 'portable-readonly'
@@ -271,6 +276,15 @@ foreach ($loc in 'default', 'custom') {
     $opt = if ($loc -eq 'custom') { "/S /D=$dir" } else { '/S' }
     Invoke-Proc $Previous084Exe $opt "Install_084_$loc"
     $sc = $shell.CreateShortcut("$desktop\ActaViva.lnk"); $sc.TargetPath = $exe; $sc.Save()
+    $userKeepFile = "$dir\user-keep.txt"
+    $userKeepSub = "$dir\user-sub\keep.txt"
+    if ($loc -eq 'custom') {
+        New-Item -ItemType Directory -Path "$dir\user-sub" -Force | Out-Null
+        [IO.File]::WriteAllText($userKeepFile, 'keep-root-file')
+        [IO.File]::WriteAllText($userKeepSub, 'keep-sub-file')
+        $userKeepHash = (Get-FileHash $userKeepFile).Hash
+        $userKeepSubHash = (Get-FileHash $userKeepSub).Hash
+    }
     $oldExeHash = (Get-FileHash $exe).Hash
     $oldSqliteHash = (Get-FileHash "$dir\Sqlitecore.dll").Hash
     Open-And-Close-GUI $exe $homeDir $vpDir $cfgDir $false "$cfgDir\$oldId\window-state.json"
@@ -298,6 +312,10 @@ foreach ($loc in 'default', 'custom') {
     Assert-True (Test-Path -LiteralPath "$dir\.msi-managed") "MSI marker missing ($loc)"
     Assert-True (-not (Test-Path -LiteralPath "$dir\Uninstall.exe")) "Legacy Uninstall.exe remained ($loc)"
     Assert-True (-not (Test-Path -LiteralPath "$dir\.mygo-files")) "Legacy .mygo-files remained ($loc)"
+    if ($loc -eq 'custom') {
+        Assert-True ((Test-Path -LiteralPath $userKeepFile) -and (Get-FileHash $userKeepFile).Hash -eq $userKeepHash) 'Custom dir user file deleted during takeover'
+        Assert-True ((Test-Path -LiteralPath $userKeepSub) -and (Get-FileHash $userKeepSub).Hash -eq $userKeepSubHash) 'Custom dir user subfolder file deleted during takeover'
+    }
     Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) "Expected 1 Uninstall entry after takeover ($loc)"
     Assert-True (-not (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId")) "Old Uninstall key remained ($loc)"
     $smLinks = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
@@ -319,6 +337,10 @@ foreach ($loc in 'default', 'custom') {
     Invoke-Msi '/x' $CandidateMSI '' "Uninstall_After_084_$loc"
     Assert-True (-not (Test-Path -LiteralPath $exe)) "Exe remained after MSI uninstall ($loc)"
     Assert-True (-not (Test-Path -LiteralPath "$desktop\ActaViva.lnk")) "Desktop shortcut remained after MSI uninstall ($loc)"
+    if ($loc -eq 'custom') {
+        Assert-True ((Test-Path -LiteralPath $userKeepFile) -and (Get-FileHash $userKeepFile).Hash -eq $userKeepHash) 'Custom dir user file deleted during MSI uninstall'
+        Assert-True ((Test-Path -LiteralPath $userKeepSub) -and (Get-FileHash $userKeepSub).Hash -eq $userKeepSubHash) 'Custom dir user subfolder file deleted during MSI uninstall'
+    }
     Assert-True ((Get-FileHash $probe).Hash -eq $probeHash) "Library changed on uninstall ($loc)"
     Assert-True (Test-Path -LiteralPath "$cfgDir\$newId\window-state.json") "Window state deleted on uninstall ($loc)"
     # Clean login test keys before next iteration (MSI leaves user-created Run keys untouched).
@@ -350,6 +372,67 @@ Assert-True (@(Get-UninstallEntries $hkcuBase).Count -eq 1) 'Expected 1 Uninstal
 Open-And-Close-GUI $rcExe $rcHome $rcVP $rcCfg $true "$rcCfg\$newId\window-state.json"
 Invoke-Msi '/x' $CandidateMSI '' 'Uninstall_After_rc1'
 Write-Step 'PASS: In-Place Takeover from v0.9.1-rc.1'
+
+# ============================================================================
+# 4b. SAME-VERSION (0.9.1), DIFFERENT-PRODUCTCODE MSI UPGRADE
+# ============================================================================
+Write-Step '=== 4b. Same-Version, Different-ProductCode MSI Upgrade ==='
+function New-ClonedProductCodeMSI([string]$srcMsi, [string]$dstMsi) {
+    Copy-Item -LiteralPath $srcMsi -Destination $dstMsi -Force
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($dstMsi, 1))
+    $newCode = ('{' + [Guid]::NewGuid().ToString().ToUpper() + '}')
+    $newPkg = ('{' + [Guid]::NewGuid().ToString().ToUpper() + '}')
+    $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("UPDATE ``Property`` SET ``Value``='$newCode' WHERE ``Property``='ProductCode'"))
+    $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+    $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
+    $sum = $db.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $db, @(2))
+    $sum.GetType().InvokeMember('Property', 'SetProperty', $null, $sum, @(9, $newPkg)) | Out-Null
+    $sum.GetType().InvokeMember('Persist', 'InvokeMethod', $null, $sum, $null) | Out-Null
+    $db.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $db, $null) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($sum) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($db) | Out-Null
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer) | Out-Null
+    return $newCode
+}
+$secondMsi = Join-Path $root 'ActaViva-same-version-2.msi'
+$secondProductCode = New-ClonedProductCodeMSI $CandidateMSI $secondMsi
+Write-Step "Cloned same-version MSI with new ProductCode=$secondProductCode"
+
+$sameCases = @(
+    @{ Name = 'PerUser_Default'; InstallExtra = ''; UpgradeExtra = ''; Hive = $hkcuBase; ExpectedDir = $defaultUserDir },
+    @{ Name = 'PerUser_Custom';  InstallExtra = "INSTALLFOLDER=`"$root\Custom MSI Dir`""; UpgradeExtra = ''; Hive = $hkcuBase; ExpectedDir = "$root\Custom MSI Dir" },
+    @{ Name = 'PerMachine';      InstallExtra = 'ALLUSERS=1'; UpgradeExtra = 'ALLUSERS=1'; Hive = $hklmBase; ExpectedDir = $defaultMachineDir }
+)
+foreach ($scCase in $sameCases) {
+    $svHome = Join-Path $root ("sv-home-" + $scCase.Name)
+    New-Item -ItemType Directory -Path $svHome -Force | Out-Null
+    $svProbe = Join-Path $svHome 'library.probe'
+    [IO.File]::WriteAllText($svProbe, 'same-version-probe-' + $scCase.Name)
+    [IO.File]::WriteAllText((Join-Path $svHome 'settings.json'), '{"guide":"done","agent_net":"off","languages":true}')
+
+    Invoke-Msi '/i' $CandidateMSI $scCase.InstallExtra ("SameVer_First_" + $scCase.Name)
+    Assert-True (Test-Path -LiteralPath (Join-Path $scCase.ExpectedDir 'ActaViva.exe')) "First same-version MSI missing in $($scCase.ExpectedDir)"
+    $firstEntries = @(Get-UninstallEntries $scCase.Hive)
+    Assert-True ($firstEntries.Count -eq 1) "Expected 1 uninstall entry after first MSI ($($scCase.Name))"
+    $firstCode = $firstEntries[0].PSChildName
+
+    # Upgrade with same version (0.9.1) and different ProductCode (note: no INSTALLFOLDER passed for custom dir!).
+    Invoke-Msi '/i' $secondMsi $scCase.UpgradeExtra ("SameVer_Second_" + $scCase.Name)
+    $afterEntries = @(Get-UninstallEntries $scCase.Hive)
+    Assert-True ($afterEntries.Count -eq 1) "Expected 1 uninstall entry after same-version upgrade ($($scCase.Name)), found $($afterEntries.Count)"
+    Assert-True ($afterEntries[0].PSChildName -eq $secondProductCode -and $afterEntries[0].PSChildName -ne $firstCode) "Expected ProductCode $secondProductCode after same-version upgrade ($($scCase.Name)), got $($afterEntries[0].PSChildName)"
+    Assert-True (Test-Path -LiteralPath (Join-Path $scCase.ExpectedDir 'ActaViva.exe')) "Expected install dir preserved ($($scCase.ExpectedDir))"
+    Assert-True (Test-Path -LiteralPath (Join-Path $scCase.ExpectedDir '.msi-managed')) "Expected .msi-managed in $($scCase.ExpectedDir)"
+    Assert-True ((Get-Content -LiteralPath $svProbe -Raw) -eq ('same-version-probe-' + $scCase.Name)) "Library probe changed ($($scCase.Name))"
+    Assert-True (Test-Path -LiteralPath (Join-Path $svHome 'settings.json')) "Settings missing ($($scCase.Name))"
+
+    Invoke-Msi '/x' $secondMsi $scCase.UpgradeExtra ("SameVer_Uninstall_" + $scCase.Name)
+    Assert-True (@(Get-UninstallEntries $scCase.Hive).Count -eq 0) "Uninstall entry remained after same-version cleanup ($($scCase.Name))"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $scCase.ExpectedDir 'ActaViva.exe'))) "Exe remained after same-version cleanup ($($scCase.Name))"
+}
+Write-Step 'PASS: Same-Version, Different-ProductCode MSI Upgrade'
 
 # ============================================================================
 # 5. ROLLBACK SAFETY: POST-COPY FAILURE, DISK WRITE FAILURE, USER CANCEL

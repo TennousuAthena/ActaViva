@@ -14,7 +14,8 @@
     <SummaryInformation Description="ActaViva" Manufacturer="TennousuAthena" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of ActaViva is already installed."
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of ActaViva is already installed."
                   Schedule="afterInstallInitialize" />
 
     <!-- Force replacing unversioned DLLs (Sqlitecore.dll, tinyasr.dll), same-version
@@ -52,8 +53,13 @@
                       Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\moe.kiwi.actaviva"
                       Name="UninstallString" Type="raw" />
     </Property>
-    <Property Id="PREV_MSI_DIR" Secure="yes">
-      <RegistrySearch Id="FindPrevMSIDir" Root="HKMU"
+    <Property Id="PREV_MSI_USER_DIR" Secure="yes">
+      <RegistrySearch Id="FindPrevMSIUserDir" Root="HKCU"
+                      Key="Software\ActaViva"
+                      Name="InstallLocation" Type="directory" />
+    </Property>
+    <Property Id="PREV_MSI_MACHINE_DIR" Secure="yes">
+      <RegistrySearch Id="FindPrevMSIMachineDir" Root="HKLM"
                       Key="Software\ActaViva"
                       Name="InstallLocation" Type="directory" />
     </Property>
@@ -71,8 +77,11 @@
     <SetDirectory Id="INSTALLFOLDER" Value="[OLD_NSIS_084_DIR]" Sequence="both">
       <![CDATA[ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND NOT OLD_NSIS_RC1_DIR AND OLD_NSIS_084_DIR AND NOT Installed]]>
     </SetDirectory>
-    <SetDirectory Id="INSTALLFOLDER" Value="[PREV_MSI_DIR]" Sequence="both">
-      <![CDATA[PREV_MSI_DIR AND NOT OLD_NSIS_RC1_DIR AND NOT OLD_NSIS_084_DIR AND NOT Installed]]>
+    <SetDirectory Id="INSTALLFOLDER" Value="[PREV_MSI_USER_DIR]" Sequence="both">
+      <![CDATA[ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND PREV_MSI_USER_DIR AND NOT OLD_NSIS_RC1_DIR AND NOT OLD_NSIS_084_DIR AND NOT Installed]]>
+    </SetDirectory>
+    <SetDirectory Id="INSTALLFOLDER" Value="[PREV_MSI_MACHINE_DIR]" Sequence="both">
+      <![CDATA[ALLUSERS = 1 AND PREV_MSI_MACHINE_DIR AND NOT Installed]]>
     </SetDirectory>
 
     <!-- Interactive installs prompt to close a running ActaViva; silent installs
