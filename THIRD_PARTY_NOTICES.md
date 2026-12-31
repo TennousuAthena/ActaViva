@@ -30,7 +30,10 @@ Parts of ActaViva follow [Cicada](https://github.com/wquguru/cicada) (知了), w
 
 ## Copied from speech-swift
 
-`modules/speech/swift/Sources/Speech/CamPlusPlus.swift` is copied, with the changes its header lists, from [speech-swift](https://github.com/soniqo/speech-swift) (`Sources/CosyVoiceTTS/CamPlusPlusSpeaker.swift` and `CamPlusPlusMelExtractor.swift`), licensed under the Apache License 2.0. The rest of `modules/speech/` calls that library as its command line does.
+The files below are copied from [speech-swift](https://github.com/soniqo/speech-swift) at commit `1318a06ac39b401b565f8877d48408e49c8f0c41`, licensed under the Apache License 2.0 ([licenses/Apache-2.0.txt](licenses/Apache-2.0.txt)). The rest of `modules/speech/` and `ios/Speech/` calls that library directly.
+
+- `modules/speech/swift/Sources/Speech/CamPlusPlus.swift`: from `Sources/CosyVoiceTTS/CamPlusPlusSpeaker.swift` and `CamPlusPlusMelExtractor.swift` (with the changes its header lists).
+- `modules/speech/swift/Sources/Speech/Community1Configuration.swift`, `Community1CoreML.swift`, `Community1Clustering.swift`, and `Community1DiarizationPipeline.swift` (also compiled into the iOS `ActaVivaSpeech` package by `ios/speech.sh`): from `Sources/SpeechVAD/Community1Configuration.swift`, `Community1CoreML.swift`, `Community1Clustering.swift`, `Community1DiarizationPipeline.swift`, and `compactSpeakerIdsAndEmbeddings` in `DiarizationHelpers.swift`. ActaViva changes: renamed types with a `Local` prefix to coexist with `SpeechVAD`, wrapped `segment()` and `embed()` Core ML `MLMultiArray` inputs and outputs inside `autoreleasepool` so buffers are released per chunk, and left the diarization algorithm, parameters, compute units, and model files unchanged.
 
 ## Product website
 

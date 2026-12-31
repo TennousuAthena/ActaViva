@@ -68,6 +68,13 @@ test("the offline license list covers every downloadable Qwen ASR model", () => 
     expect(notices).toContain("https://huggingface.co/" + id);
     expect(read("THIRD_PARTY_NOTICES.md")).toContain(id);
   }
+  const speechCommit = "1318a06ac39b401b565f8877d48408e49c8f0c41";
+  expect(read("modules/speech/swift/Package.swift")).toContain(speechCommit);
+  for (const file of ["THIRD_PARTY_NOTICES.md", "resources/licenses.txt"]) {
+    expect(read(file)).toContain(speechCommit);
+    expect(read(file)).toContain("autoreleasepool");
+  }
+  expect(read("ios/speech.sh")).toContain("Community1*.swift");
 });
 
 test("TinyASR ships a pinned local Rust runtime and the model credits", () => {

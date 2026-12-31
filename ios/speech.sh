@@ -8,9 +8,11 @@ pkg="$out/Speech"
 source=modules/speech/swift
 mkdir -p "$pkg/Sources/ActaVivaSpeech" "$out/ios"
 cp ios/Speech/Engine.swift "$pkg/Sources/ActaVivaSpeech/"
+cp "$source"/Sources/Speech/Community1*.swift "$pkg/Sources/ActaVivaSpeech/"
 cp "$source/Package.resolved" "$pkg/"
 sed -e 's/"Speech"/"ActaVivaSpeech"/g' \
     -e 's/\.macOS("15.0")/.iOS("18.0")/' \
+    -e '/\.testTarget(/d' \
     -e 's/^        \]),/        ], swiftSettings: [.enableExperimentalFeature("CheckImplementationOnly")]),/' \
     "$source/Package.swift" >"$pkg/Package.swift"
 cd "$pkg"

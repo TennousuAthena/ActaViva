@@ -21,6 +21,10 @@ https://huggingface.co/aufklarer/Qwen3-ASR-1.7B-MLX-4bit
 https://huggingface.co/aufklarer/Qwen3-ASR-0.6B-MLX-8bit
 https://huggingface.co/aufklarer/Qwen3-ASR-1.7B-MLX-8bit
 
+speech-swift (vendored Community-1 Core ML diarization and CAM++ files) · Apache-2.0
+https://github.com/soniqo/speech-swift/tree/1318a06ac39b401b565f8877d48408e49c8f0c41
+ActaViva changes: autoreleasepool around Community-1 Core ML MLMultiArray inputs/outputs (shared by macOS and iOS) and standalone CAM++ without CosyVoiceTTS.
+
 ====================================================================
 Qwen3-ASR (originals, MLX and Core ML conversions)
 TinyASR and TinyLID (runtime and weights)

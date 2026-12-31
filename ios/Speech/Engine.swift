@@ -79,8 +79,8 @@ public actor LocalEngine {
     public func diarize(directory: URL, samples: [Float], speakers: Int,
                         progress: @escaping @Sendable (Double) -> Void) throws -> Diarization {
         try Task.checkCancellation()
-        let model = try Community1DiarizationPipeline.fromLocal(directory: directory, computeUnits: .cpuAndNeuralEngine)
-        let bounds = Community1SpeakerBounds(exact: speakers > 0 ? speakers : nil, minimum: 1, maximum: nil)
+        let model = try LocalCommunity1DiarizationPipeline.fromLocal(directory: directory, computeUnits: .cpuAndNeuralEngine)
+        let bounds = LocalCommunity1SpeakerBounds(exact: speakers > 0 ? speakers : nil, minimum: 1, maximum: nil)
         let result = try model.diarize(audio: samples, sampleRate: 16000, speakerBounds: bounds) { fraction, _ in
             progress(Double(fraction))
             return !Task.isCancelled

@@ -27,7 +27,7 @@ struct Known: Sendable {
 
 enum Catalog {
     static let community1 = Known(
-        id: Community1DiarizationPipeline.defaultModelId, name: "community1", use: .diarization,
+        id: LocalCommunity1DiarizationPipeline.defaultModelId, name: "community1", use: .diarization,
         size: 33_699_183,
         files: ["segmentation.mlmodelc/**", "embedding.mlmodelc/**", "plda.safetensors", "config.json"],
         required: ["config.json", "plda.safetensors"] + compiled("segmentation") + compiled("embedding"),
