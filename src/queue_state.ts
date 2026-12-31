@@ -40,3 +40,11 @@ export function shouldRefreshStatusNow(cur: Status | null, c: Change): boolean {
   if (!cur) return true;
   return !cur.queue.some((x) => x.id === c.id);
 }
+
+/**
+ * Reports whether the recording header should show the "No audio" badge.
+ * Audio is still being prepared while a recording is queued or processing.
+ */
+export function showNoAudio(rec: { status: string; has_audio: boolean }): boolean {
+  return !isActive(rec.status) && !rec.has_audio;
+}

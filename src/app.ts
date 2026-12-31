@@ -17,7 +17,7 @@ import {
   selectionItems, shortDate, soundClass, status as statusStore, takeRestore, Toast, toast, trunc, useDismiss,
   usePeople, useRoute, value, weekday, type Route,
 } from "./ui";
-import { shouldRefreshStatusNow } from "./queue_state";
+import { shouldRefreshStatusNow, showNoAudio } from "./queue_state";
 import { PersonPage, reidentify, VoicesPage, watchVoiceJob } from "./voices";
 import { NewKindModal } from "./words";
 import { Faces, KindBadge, kindIconOf, kindInk, kindOf, loadTags, Tag, tagNames, useTags } from "./looks";
@@ -565,7 +565,7 @@ function RecordingPage({ id, t, raw }: { id: string; t?: number | null; raw: str
       run: async () => { try { const other = await Library.importTrack(id, track); nav("#/r/" + other); } catch (e) { fail(e); } },
     })),
   });
-  const meta = [rec.silent_sample ? tr("示例录音无声") : "", longDate(rec.recorded_at), rec.track_count > 1 ? tr`音轨 ${rec.audio_track + 1} / ${rec.track_count}` : "", minutes(rec.duration), rec.system_asr ? tr("系统转写") : builtinModelLabel(rec.builtin_model), rec.has_audio ? "" : tr("无音频")].filter(Boolean).join(" · ");
+  const meta = [rec.silent_sample ? tr("示例录音无声") : "", longDate(rec.recorded_at), rec.track_count > 1 ? tr`音轨 ${rec.audio_track + 1} / ${rec.track_count}` : "", minutes(rec.duration), rec.system_asr ? tr("系统转写") : builtinModelLabel(rec.builtin_model), showNoAudio(rec) ? tr("无音频") : ""].filter(Boolean).join(" · ");
   const kindItems: MenuItem[] = [
     ...kindList().map((k) => ({ label: k.name, icon: kindIconOf(k.icon || "folder"), checked: rec.kind === k.id, run: () => { if (rec.kind !== k.id) setKindOf(id, k.id, load); } })),
     { label: tr("新类型…"), icon: I.add, gap: true, run: () => setNewKind(true) },

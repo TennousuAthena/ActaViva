@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Brief, Change, Status } from "../src/mygo";
-import { applyRecordingChange, shouldRefreshStatusNow } from "../src/queue_state";
+import { applyRecordingChange, shouldRefreshStatusNow, showNoAudio } from "../src/queue_state";
 
 const job = (id: string, status = "processing", stage = "transcribe", progress = 0.04): Brief => ({
   id,
@@ -74,4 +74,12 @@ test("a newly queued recording not yet in status triggers immediate refresh", ()
   const cur = baseStatus([]);
   const started = change({ id: "rec-new", status: "processing", stage: "prepare", stage_label: "准备音频", progress: 0 });
   expect(shouldRefreshStatusNow(cur, started)).toBe(true);
+});
+
+test("no-audio metadata is hidden while queued or processing and shown once settled without audio", () => {
+  expect(showNoAudio({ status: "queued", has_audio: false })).toBe(false);
+  expect(showNoAudio({ status: "processing", has_audio: false })).toBe(false);
+  expect(showNoAudio({ status: "ready", has_audio: false })).toBe(true);
+  expect(showNoAudio({ status: "failed", has_audio: false })).toBe(true);
+  expect(showNoAudio({ status: "ready", has_audio: true })).toBe(false);
 });
