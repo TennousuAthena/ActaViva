@@ -24,11 +24,13 @@
 | 安装包 | 系统要求 | 录音与转写 |
 | --- | --- | --- |
 | macOS · DMG | Apple 芯片，macOS 14.2+ | 同时录制麦克风和系统音频。内置 Qwen3-ASR 和说话人识别需要 macOS 15+。 |
-| Windows · EXE | x64 或 ARM64 | 支持文件导入。离线听写需要 Windows PowerShell 和 SAPI 语音识别引擎。 |
+| Windows · MSI, 绿色版 ZIP | x64 或 ARM64 | 支持文件导入。内置 TinyASR 或 Windows SAPI 离线听写。需要 WebView2 运行时。 |
 | Linux · DEB, RPM, AppImage | x64 或 ARM64，GTK 4.14+、WebKitGTK 6.0 | 支持文件导入。内置 TinyASR 或 PocketSphinx 英文离线听写。 |
 | [HarmonyOS](harmony/README.md) | ARM64 二合一设备，HarmonyOS 7（API 26） | 支持录音、导入和普通话离线听写，HAP 未签名，安装前需自行签名。 |
 
 Windows、Linux 和HarmonyOS 版仍在实验阶段。Windows 和 Linux 导入音视频需要 FFmpeg，macOS 仅在系统无法解码时需要。单独导入 JSON 原文无需 FFmpeg。
+
+Windows 版提供 MSI 安装包与免安装绿色版 ZIP。MSI 默认安装给当前用户，并原位接管已有的 0.8.4 个人版安装；如需整机静默部署，可运行 `msiexec /i ActaViva-0.9.1-windows-x64.msi ALLUSERS=1 /qn /norestart`（整机安装无法清理其他用户账号下旧版 EXE 的个人安装）。绿色版解压到可写目录后直接运行 `ActaViva.exe`，所有数据保存在程序旁的 `data` 文件夹（通过 `ActaViva.portable` 识别），API Key 使用当前用户的 Windows DPAPI 加密保存（拷贝到其他电脑后保留原加密文件并提示重新填写），不提供「登录时打开」。两种版本均需要 Microsoft Edge WebView2 运行时。
 
 Ubuntu 请使用 24.04 LTS 或更高版本。22.04 的默认软件源缺少所需运行库。在仅含对应架构 DEB 包的目录中运行 `sudo apt install ./ActaViva-*-linux-*.deb`，可一并安装 AAC 播放插件。
 

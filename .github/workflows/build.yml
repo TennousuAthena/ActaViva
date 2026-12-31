@@ -186,12 +186,92 @@ jobs:
           path: |
             build/*/ActaViva-*.dmg
             build/*/*-setup-*.exe
+            build/*/ActaViva-*-portable.zip
             build/*/ActaViva-*.deb
             build/*/ActaViva-*.rpm
             build/*/ActaViva-*.AppImage
             build/darwin-*/*.tar.gz
             build/darwin-*/update-*.json
             build/linux-*/update-*.json
+      - uses: actions/upload-artifact@v7
+        if: matrix.name == 'Windows'
+        with:
+          name: ActaViva-Windows-Binaries
+          if-no-files-found: error
+          path: |
+            build/windows-*/ActaViva.exe
+            build/windows-*/Sqlitecore.dll
+            build/windows-*/tinyasr.dll
+            build/windows-*/icon.png
+            build/windows-*/licenses.txt
+
+  windows-msi:
+    name: Windows MSI
+    needs: build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: ActaViva-Windows-Binaries
+          path: build
+      - name: Build x64 and ARM64 MSI packages with WiX 5.0.2
+        shell: pwsh
+        run: ./scripts/windows/build-msi.ps1 -BinariesRoot build -OutDir build/windows-msi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ActaViva-Windows-MSI
+          if-no-files-found: error
+          path: build/windows-msi/ActaViva-*-windows-*.msi
+
+  windows-msi-tests:
+    name: Windows MSI & Portable E2E
+    needs: [build, windows-msi]
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ActaViva-Windows
+          path: candidate-windows
+      - uses: actions/download-artifact@v7
+        with:
+          name: ActaViva-Windows-MSI
+          path: candidate-msi
+      - name: Verify published 0.8.4 and 0.9.1-rc.1 EXE installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p previous
+          cd previous
+          fetch_verified() {
+            local tag=$1 asset=$2 sums="SHA256SUMS-$1.txt"
+            local url="https://github.com/TennousuAthena/ActaViva/releases/download/$tag"
+            curl --proto '=https' --fail --silent --show-error --location --retry 3 -o "$sums" "$url/SHA256SUMS.txt"
+            curl --proto '=https' --fail --silent --show-error --location --retry 3 -o "$asset" "$url/$asset"
+            local digest
+            digest=$(tr -d '\r' < "$sums" | awk -v name="$asset" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
+            [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
+            printf '%s  %s\n' "$digest" "$asset" | sha256sum -c -
+          }
+          fetch_verified v0.8.4 actaviva-setup-0.8.4-amd64.exe
+          fetch_verified v0.9.1-rc.1 actaviva-setup-0.9.1-amd64.exe
+      - name: Run Windows MSI, migration, rollback and portable tests
+        shell: pwsh
+        env:
+          UPGRADE_RUNNER: ${{ runner.environment }}
+        run: ./scripts/windows/test-msi-and-portable.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-msi-e2e-logs
+          path: windows-e2e-logs/
+          if-no-files-found: warn
+          retention-days: 7
 
   upgrade:
     name: Upgrade 0.8.4 on ${{ matrix.platform }}

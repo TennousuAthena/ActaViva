@@ -24,11 +24,13 @@ Download the stable release for your device from the [website](https://actaviva.
 | Package | Requirements | Recording and transcription |
 | --- | --- | --- |
 | macOS · DMG | Apple silicon, macOS 14.2+ | Record microphone and system audio. Built-in Qwen3-ASR and speaker recognition require macOS 15+. |
-| Windows · EXE | x64 or ARM64 | Import files. Offline dictation needs Windows PowerShell and a SAPI recognizer. |
+| Windows · MSI, Portable ZIP | x64 or ARM64 | Import files. Built-in TinyASR or Windows SAPI offline dictation. Requires WebView2 Runtime. |
 | Linux · DEB, RPM, AppImage | x64 or ARM64, GTK 4.14+, WebKitGTK 6.0 | Import files. Built-in TinyASR or PocketSphinx for offline English dictation. |
 | [HarmonyOS](harmony/README.md) | ARM64 2-in-1, HarmonyOS 7 (API 26) | Record or import files. Offline Mandarin dictation. Sign the unsigned HAP before installation. |
 
 Windows, Linux and HarmonyOS support is experimental. Media import requires FFmpeg on Windows and Linux. On macOS it is optional for formats the system cannot read. Transcript JSON works without FFmpeg.
+
+On Windows, the MSI installs for the current user by default and upgrades existing 0.8.4 per-user installations in place. For machine-wide silent deployment, run `msiexec /i ActaViva-0.9.1-windows-x64.msi ALLUSERS=1 /qn /norestart` (per-machine installation cannot remove legacy per-user EXE installs belonging to other user accounts). For the portable ZIP, extract the folder to a writable location and run `ActaViva.exe`; all data stays in the local `data` folder (identified by `ActaViva.portable`), API keys are encrypted with current-user Windows DPAPI (re-enter keys after moving to another PC; the original encrypted file is preserved), and Open at Login is disabled. Both Windows editions require the Microsoft Edge WebView2 Runtime.
 
 On Ubuntu, use 24.04 LTS or later. The default 22.04 repositories lack the required libraries. In a directory with only the matching DEB, run `sudo apt install ./ActaViva-*-linux-*.deb` to install the AAC playback dependencies.
 

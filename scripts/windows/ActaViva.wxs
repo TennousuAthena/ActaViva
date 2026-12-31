@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package Name="ActaViva"
+           Manufacturer="TennousuAthena"
+           Version="$(var.Version)"
+           UpgradeCode="6F4C8A9E-7D2B-4B53-9F6A-2E8C4D1B7A30"
+           Scope="perUserOrMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="ActaViva" Manufacturer="TennousuAthena" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ActaViva is already installed."
+                  Schedule="afterInstallInitialize" />
+
+    <!-- Force replacing unversioned DLLs (Sqlitecore.dll, tinyasr.dll), same-version
+         ActaViva.exe (e.g. 0.9.1-rc.1 EXE -> 0.9.1 MSI), and existing shortcuts. -->
+    <SetProperty Id="REINSTALLMODE" Value="amus" Before="FindRelatedProducts" Sequence="first">
+      <![CDATA[NOT REINSTALLMODE]]>
+    </SetProperty>
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPHELPLINK" Value="https://actaviva.kiwi.moe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/TennousuAthena/ActaViva" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- Detect previous per-user NSIS EXE installations (0.8.4 and 0.9.1-rc.1)
+         and previous MSI install locations. MSI's own uninstall key uses its
+         ProductCode GUID, never dev.actaviva.app or moe.kiwi.actaviva. -->
+    <Property Id="OLD_NSIS_084_DIR" Secure="yes">
+      <RegistrySearch Id="FindOld084Dir" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.actaviva.app"
+                      Name="InstallLocation" Type="directory" />
+    </Property>
+    <Property Id="OLD_NSIS_084_UNINST" Secure="yes">
+      <RegistrySearch Id="FindOld084Uninst" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.actaviva.app"
+                      Name="UninstallString" Type="raw" />
+    </Property>
+    <Property Id="OLD_NSIS_RC1_DIR" Secure="yes">
+      <RegistrySearch Id="FindOldRC1Dir" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\moe.kiwi.actaviva"
+                      Name="InstallLocation" Type="directory" />
+    </Property>
+    <Property Id="OLD_NSIS_RC1_UNINST" Secure="yes">
+      <RegistrySearch Id="FindOldRC1Uninst" Root="HKCU"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\moe.kiwi.actaviva"
+                      Name="UninstallString" Type="raw" />
+    </Property>
+    <Property Id="PREV_MSI_DIR" Secure="yes">
+      <RegistrySearch Id="FindPrevMSIDir" Root="HKMU"
+                      Key="Software\ActaViva"
+                      Name="InstallLocation" Type="directory" />
+    </Property>
+
+    <!-- Per-machine install cannot safely take over a per-user legacy EXE install. -->
+    <Launch Condition="NOT (ALLUSERS = 1 AND (OLD_NSIS_084_UNINST OR OLD_NSIS_RC1_UNINST))"
+            Message="ActaViva is already installed for the current user via the legacy installer. Uninstall the previous version from Settings &gt; Apps before installing for all users, or run the installer without ALLUSERS=1 to upgrade in place. Your recordings and settings will not be removed." />
+
+    <!-- In-place takeover for per-user upgrades: reuse the exact existing folder
+         (including custom folders) before CostFinalize. Check ALLUSERS = 2 so
+         passing ALLUSERS=1 without clearing MSIINSTALLPERUSER stays per-machine. -->
+    <SetDirectory Id="INSTALLFOLDER" Value="[OLD_NSIS_RC1_DIR]" Sequence="both">
+      <![CDATA[ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND OLD_NSIS_RC1_DIR AND NOT Installed]]>
+    </SetDirectory>
+    <SetDirectory Id="INSTALLFOLDER" Value="[OLD_NSIS_084_DIR]" Sequence="both">
+      <![CDATA[ALLUSERS = 2 AND MSIINSTALLPERUSER = 1 AND NOT OLD_NSIS_RC1_DIR AND OLD_NSIS_084_DIR AND NOT Installed]]>
+    </SetDirectory>
+    <SetDirectory Id="INSTALLFOLDER" Value="[PREV_MSI_DIR]" Sequence="both">
+      <![CDATA[PREV_MSI_DIR AND NOT OLD_NSIS_RC1_DIR AND NOT OLD_NSIS_084_DIR AND NOT Installed]]>
+    </SetDirectory>
+
+    <!-- Interactive installs prompt to close a running ActaViva; silent installs
+         request a graceful close via WM_CLOSE without reboot prompts. -->
+    <util:CloseApplication Id="CloseActaVivaUI"
+                           Target="ActaViva.exe"
+                           Condition="UILevel >= 3"
+                           CloseMessage="yes"
+                           PromptToContinue="yes"
+                           Description="ActaViva is running. Close it to continue."
+                           RebootPrompt="no" />
+    <util:CloseApplication Id="CloseActaVivaSilent"
+                           Target="ActaViva.exe"
+                           Condition="UILevel &lt; 3"
+                           CloseMessage="yes"
+                           RebootPrompt="no" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ActaViva" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="*">
+        <File Id="ActaVivaExe" Source="$(var.BinDir)\ActaViva.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="SqliteLibrary" Guid="*">
+        <File Id="SqlitecoreDll" Source="$(var.BinDir)\Sqlitecore.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="TinyASRLibrary" Guid="*">
+        <File Id="TinyasrDll" Source="$(var.BinDir)\tinyasr.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="AppIconPng" Guid="*">
+        <File Id="IconPng" Source="$(var.BinDir)\icon.png" KeyPath="yes" />
+      </Component>
+      <Component Id="AppLicenses" Guid="*">
+        <File Id="LicensesTxt" Source="$(var.BinDir)\licenses.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="MSIMarker" Guid="*">
+        <File Id="MSIManagedFile" Source="$(var.MSIMarkerPath)" KeyPath="yes" />
+      </Component>
+      <Component Id="InstallMetadata" Guid="*">
+        <RegistryValue Root="HKMU" Key="Software\ActaViva" Name="InstallLocation"
+                       Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <!-- Clean any legacy desktop shortcut on uninstall without forcing one on silent installs. -->
+        <RemoveFile Id="RemoveDesktopShortcutOnUninstall" Directory="DesktopFolder"
+                    Name="ActaViva.lnk" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="AppShortcuts" Directory="ProgramMenuFolder">
+      <Component Id="StartMenuShortcutComp" Guid="*">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="ActaViva"
+                  Description="ActaViva"
+                  Target="[INSTALLFOLDER]ActaViva.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AppIcon.ico" />
+        <RegistryValue Root="HKMU" Key="Software\ActaViva\Install" Name="StartMenuShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="AppAssociations" Directory="INSTALLFOLDER">
+      <Component Id="URLSchemes" Guid="*">
+        <RegistryValue Root="HKMU" Key="Software\ActaViva\Install" Name="URLSchemes"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <RegistryKey Root="HKMU" Key="Software\Classes\actaviva">
+          <RegistryValue Type="string" Value="URL:ActaViva" />
+          <RegistryValue Name="URL Protocol" Type="string" Value="" />
+          <RegistryKey Key="shell\open\command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLFOLDER]ActaViva.exe&quot; &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryKey Root="HKMU" Key="Software\Classes\jide">
+          <RegistryValue Type="string" Value="URL:ActaViva" />
+          <RegistryValue Name="URL Protocol" Type="string" Value="" />
+          <RegistryKey Key="shell\open\command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLFOLDER]ActaViva.exe&quot; &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+
+      <Component Id="FileAssociations" Guid="*">
+        <RegistryValue Root="HKMU" Key="Software\ActaViva\Install" Name="FileAssociations"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <?foreach Ext in m4a;mp3;wav;aac;flac;ogg;opus;amr;caf;aiff;mp4;mov;m4v;mkv;webm?>
+        <RegistryKey Root="HKMU" Key="Software\Classes\moe.kiwi.actaviva.$(var.Ext)">
+          <RegistryValue Type="string" Value="ActaViva Media" />
+          <RegistryKey Key="DefaultIcon">
+            <RegistryValue Type="string" Value="[INSTALLFOLDER]ActaViva.exe,0" />
+          </RegistryKey>
+          <RegistryKey Key="shell\open\command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLFOLDER]ActaViva.exe&quot; &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryValue Root="HKMU" Key="Software\Classes\.$(var.Ext)\OpenWithProgids"
+                       Name="moe.kiwi.actaviva.$(var.Ext)" Type="string" Value="" />
+        <?endforeach?>
+      </Component>
+    </ComponentGroup>
+
+    <!-- Declarative, rollback-safe removal of legacy per-user NSIS EXE metadata
+         and files during in-place takeover. Windows Installer automatically backs
+         up and restores every removed file and registry entry on failure or cancel. -->
+    <ComponentGroup Id="LegacyNSISCleanupGroup" Directory="INSTALLFOLDER">
+      <Component Id="LegacyNSISCleanup" Guid="*" Condition="ALLUSERS = 2 AND MSIINSTALLPERUSER = 1">
+        <RegistryValue Root="HKCU" Key="Software\ActaViva\Install" Name="LegacyNSISCleanup"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFile Id="RemoveLegacyUninstaller" Directory="INSTALLFOLDER" Name="Uninstall.exe" On="install" />
+        <RemoveFile Id="RemoveLegacyMygoFiles" Directory="INSTALLFOLDER" Name=".mygo-files" On="install" />
+        <RemoveRegistryKey Root="HKCU"
+                           Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.actaviva.app"
+                           Action="removeOnInstall" />
+        <RemoveRegistryKey Root="HKCU"
+                           Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\moe.kiwi.actaviva"
+                           Action="removeOnInstall" />
+        <?foreach Ext in m4a;mp3;wav;aac;flac;ogg;opus;amr;caf;aiff;mp4;mov;m4v;mkv;webm?>
+        <RemoveRegistryValue Root="HKCU" Key="Software\Classes\.$(var.Ext)\OpenWithProgids"
+                             Name="dev.actaviva.app.$(var.Ext)" />
+        <RemoveRegistryKey Root="HKCU" Key="Software\Classes\dev.actaviva.app.$(var.Ext)"
+                           Action="removeOnUninstall" />
+        <?endforeach?>
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="ActaViva" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="AppShortcuts" />
+      <ComponentGroupRef Id="AppAssociations" />
+      <ComponentGroupRef Id="LegacyNSISCleanupGroup" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+  </Package>
+</Wix>

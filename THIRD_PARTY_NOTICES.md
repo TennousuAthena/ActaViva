@@ -95,3 +95,11 @@ On iOS, the user chooses which models to download in Settings. The app doesn't c
 | [Silero-VAD-v6.2.1-MLX](https://huggingface.co/aufklarer/Silero-VAD-v6.2.1-MLX): where someone speaks | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) | MIT |
 | [ReDimNet2-B6-CoreML](https://huggingface.co/aufklarer/ReDimNet2-B6-CoreML), only for a voiceprint folder shared with another program | [PalabraAI/redimnet2](https://github.com/PalabraAI/redimnet2) | MIT |
 | [CamPlusPlus-Speaker-CoreML](https://huggingface.co/aufklarer/CamPlusPlus-Speaker-CoreML), likewise | [3D-Speaker](https://github.com/modelscope/3D-Speaker) | Apache-2.0 |
+
+## Build-time packaging tools
+
+The following tools are used only during release packaging and are not bundled into the application at runtime.
+
+| Tool | Version | License |
+|---|---|---|
+| [WiX Toolset](https://wixtoolset.org/) (`wix`, `WixToolset.UI.wixext`, `WixToolset.Util.wixext`) | 5.0.2 | Microsoft Reciprocal License (MS-RL) |
