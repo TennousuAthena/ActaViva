@@ -333,6 +333,10 @@ func main() {
 	})
 	mygo.App.WhenReady(func() {
 		setupLogging()
+		if !checkRuntimeReady() {
+			mygo.App.Quit()
+			return
+		}
 		if err := core.Open(); err != nil {
 			mygo.Dialog.Error(tr("无法打开录音库"), err.Error())
 			mygo.App.Quit()
@@ -378,6 +382,6 @@ func main() {
 		}
 	})
 	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+		reportRunError(err)
 	}
 }

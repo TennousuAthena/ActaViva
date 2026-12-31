@@ -25,18 +25,20 @@ Download the stable release for your device from the [website](https://actaviva.
 | --- | --- | --- |
 | macOS · DMG | Apple silicon, macOS 14.2+ | Record microphone and system audio. Built-in Qwen3-ASR and speaker recognition require macOS 15+. |
 | Windows · EXE | x64 or ARM64 | Import files. Offline dictation needs Windows PowerShell and a SAPI recognizer. |
-| Linux · DEB, RPM, tar.gz | x64 or ARM64, GTK 4.14+, WebKitGTK 6.0 | Import files. Offline English dictation uses PocketSphinx. |
+| Linux · DEB, RPM, AppImage | x64 or ARM64, GTK 4.14+, WebKitGTK 6.0 | Import files. Built-in TinyASR or PocketSphinx for offline English dictation. |
 | [HarmonyOS](harmony/README.md) | ARM64 2-in-1, HarmonyOS 7 (API 26) | Record or import files. Offline Mandarin dictation. Sign the unsigned HAP before installation. |
 
 Windows, Linux and HarmonyOS support is experimental. Media import requires FFmpeg on Windows and Linux. On macOS it is optional for formats the system cannot read. Transcript JSON works without FFmpeg.
 
 On Ubuntu, use 24.04 LTS or later. The default 22.04 repositories lack the required libraries. In a directory with only the matching DEB, run `sudo apt install ./actaviva_*.deb` to install the AAC playback dependencies.
 
-Use the DEB on Ubuntu 24.04. It provides the AppArmor permission WebKitGTK needs to sandbox its web process. The per-user archive cannot install system policy. On systems that restrict unprivileged user namespaces without allowing bubblewrap, the archive and RPM may fail to open a window.
+Use the DEB on Ubuntu 24.04. It provides the AppArmor permission WebKitGTK needs to sandbox its web process. An AppImage cannot install system policy, so on systems that restrict unprivileged user namespaces without allowing bubblewrap, AppImage and RPM may fail to open a window. The AppImage also relies on system GTK 4.14+, WebKitGTK 6.0 and GStreamer AAC plugins (`gstreamer1.0-libav` on Debian/Ubuntu, `gstreamer1-plugin-libav` on Fedora) for M4A playback. If FUSE (`libfuse2`) is not installed, run the AppImage with `--appimage-extract-and-run` (or `APPIMAGE_EXTRACT_AND_RUN=1`). You can invoke the CLI directly through the AppImage (for example, `./ActaViva-*.AppImage list`).
 
 ### Updates
 
 **Upgrading the desktop app from 0.8.4 or earlier?** Download and install 0.9.1 manually. The desktop app identifier changed, so 0.9.1 has no in-app update package. When 0.8.4 detects the new version, it shows **View release**. Quit the old app before installing over it. Your recordings stay in place. On macOS, replace ActaViva.app in the same folder, review microphone, system audio and notification permissions, and check Open at Login.
+
+**Installed 0.8.4 on Linux with `install.sh` (`~/.local`)?** Starting with 0.9.1, Linux ships DEB, RPM and AppImage instead of `tar.gz` and `install.sh`. Your recording library (`~/.config/ActaViva`) and window state (`~/.config/dev.actaviva.app`) are untouched. Quit the old app, remove the old user installation (`rm -rf ~/.local/actaviva.app ~/.local/bin/actaviva ~/.local/share/applications/actaviva.desktop ~/.local/share/mime/packages/actaviva.xml`), refresh desktop caches if installed (`update-desktop-database ~/.local/share/applications` and `update-mime-database ~/.local/share/mime`), then install the DEB/RPM or run the AppImage. If you had Open at Login enabled, review it in Settings after switching.
 
 **HarmonyOS PC** keeps its original identifier in 0.9.1. Install with the same signing identity and choose **Settings → General → Export library**. Save the unencrypted `.actaviva` file somewhere private. It includes recordings, text and voiceprint features but excludes API keys and the Agent key. Version 1.0.0 will have a new identifier and cannot read the old sandbox. Export again after making changes and keep the old app until you verify the restored library. Version 0.9.1 only offers export.
 

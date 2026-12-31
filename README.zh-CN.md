@@ -25,18 +25,20 @@
 | --- | --- | --- |
 | macOS · DMG | Apple 芯片，macOS 14.2+ | 同时录制麦克风和系统音频。内置 Qwen3-ASR 和说话人识别需要 macOS 15+。 |
 | Windows · EXE | x64 或 ARM64 | 支持文件导入。离线听写需要 Windows PowerShell 和 SAPI 语音识别引擎。 |
-| Linux · DEB, RPM, tar.gz | x64 或 ARM64，GTK 4.14+、WebKitGTK 6.0 | 支持文件导入。英文离线听写使用 PocketSphinx。 |
+| Linux · DEB, RPM, AppImage | x64 或 ARM64，GTK 4.14+、WebKitGTK 6.0 | 支持文件导入。内置 TinyASR 或 PocketSphinx 英文离线听写。 |
 | [HarmonyOS](harmony/README.md) | ARM64 二合一设备，HarmonyOS 7（API 26） | 支持录音、导入和普通话离线听写，HAP 未签名，安装前需自行签名。 |
 
 Windows、Linux 和HarmonyOS 版仍在实验阶段。Windows 和 Linux 导入音视频需要 FFmpeg，macOS 仅在系统无法解码时需要。单独导入 JSON 原文无需 FFmpeg。
 
 Ubuntu 请使用 24.04 LTS 或更高版本。22.04 的默认软件源缺少所需运行库。在仅含对应架构 DEB 包的目录中运行 `sudo apt install ./actaviva_*.deb`，可一并安装 AAC 播放插件。
 
-Ubuntu 24.04 请使用 DEB。它为 WebKitGTK 的网页进程沙箱配置所需的 AppArmor 权限。用户目录安装的 tar.gz 无法安装系统策略。如果系统限制非特权用户命名空间且未放行 bubblewrap，tar.gz 和 RPM 版可能无法打开窗口。
+Ubuntu 24.04 请使用 DEB。它为 WebKitGTK 的网页进程沙箱配置所需的 AppArmor 权限。AppImage 无法安装系统策略；如果系统限制非特权用户命名空间且未放行 bubblewrap，AppImage 和 RPM 版可能无法打开窗口。AppImage 同样依赖系统的 GTK 4.14+、WebKitGTK 6.0，播放 M4A 音频还需要 GStreamer AAC 插件（Debian/Ubuntu：`gstreamer1.0-libav`，Fedora：`gstreamer1-plugin-libav`）。如果没有安装 FUSE（`libfuse2`），可加上 `--appimage-extract-and-run`（或设置 `APPIMAGE_EXTRACT_AND_RUN=1`）运行。命令行也可直接通过 AppImage 调用（例如 `./ActaViva-*.AppImage list`）。
 
 ### 版本更新
 
 **从桌面版 0.8.4 或更早版本升级时**，请手动下载安装 0.9.1。由于桌面应用标识变更，0.9.1 不提供应用内更新包。0.8.4 检测到新版后会显示「查看新版」。请先退出旧版，再覆盖安装。录音库位置不变。macOS 请在原位置替换 ActaViva.app，并检查麦克风、系统音频、通知权限和「登录时打开」。
+
+**此前在 Linux 上用 `install.sh`（`~/.local`）装过 0.8.4？** 从 0.9.1 起，Linux 改为发布 DEB、RPM 和 AppImage，不再提供 `tar.gz` 与 `install.sh`。你的录音库（`~/.config/ActaViva`）和窗口状态（`~/.config/dev.actaviva.app`）不会受影响。请先退出旧版，删除旧的用户目录安装（`rm -rf ~/.local/actaviva.app ~/.local/bin/actaviva ~/.local/share/applications/actaviva.desktop ~/.local/share/mime/packages/actaviva.xml`），如有工具可刷新桌面索引（`update-desktop-database ~/.local/share/applications`、`update-mime-database ~/.local/share/mime`），再改用 DEB、RPM 或 AppImage。此前开过「登录时打开」的用户请在切换后到设置里重新确认。
 
 **鸿蒙电脑版** 0.9.1 仍用原包名。请用原签名覆盖安装，在「设置 → 通用 → 导出录音库」中保存一份 `.actaviva` 文件。文件未加密，包含录音、文字和声纹特征，不含 API Key 和 Agent 密钥，请妥善保管。1.0.0 将更换包名，无法直接读取旧应用的录音库。录音库有变化时请再次导出。0.9.1 仅提供导出，确认新版已完整恢复后再卸载旧应用。
 

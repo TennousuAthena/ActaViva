@@ -5,8 +5,8 @@ export const github = 'https://github.com/' + repository;
 export const latestURL = 'https://api.github.com/repos/' + repository + '/releases/latest';
 
 type Architecture = 'x64' | 'arm64';
-type PackageType = 'DMG' | 'EXE' | 'DEB' | 'RPM' | 'tar.gz' | 'HAP';
-export type Target = { platform?: Platform; arch?: Architecture | 'unsupported'; linux?: 'DEB' | 'RPM' | 'tar.gz' };
+type PackageType = 'DMG' | 'EXE' | 'DEB' | 'RPM' | 'AppImage' | 'tar.gz' | 'HAP';
+export type Target = { platform?: Platform; arch?: Architecture | 'unsupported'; linux?: 'DEB' | 'RPM' | 'AppImage' };
 type Installer = { platform: Platform; format: PackageType; arch: Architecture };
 export type Download = (Installer | { platform: Exclude<Platform, 'linux'>; format: 'store' }) & { url: string };
 export type Release = { tag: string; downloads: Download[] };
@@ -52,7 +52,7 @@ export async function detectTarget(browser: Browser): Promise<Target> {
     }
   } catch { /* A permissions policy may disallow high-entropy hints. */ }
   const linux = /Ubuntu|Debian|Linux Mint|Pop!_OS/i.test(ua) ? 'DEB'
-    : /Fedora|Red Hat|RHEL|CentOS|SUSE/i.test(ua) ? 'RPM' : 'tar.gz';
+    : /Fedora|Red Hat|RHEL|CentOS|SUSE/i.test(ua) ? 'RPM' : 'AppImage';
   return { platform, arch, ...(platform === 'linux' ? { linux } : {}) };
 }
 
@@ -64,10 +64,11 @@ function packagesFor(version: string) {
   const hap = { platform: 'harmony', format: 'HAP', arch: 'arm64' } as const;
   packages.set('actaviva-' + version + '-unsigned.hap', hap);
   packages.set('actaviva-unsigned.hap', hap);
-  for (const [arch, cpu, rpm] of [['x64', 'amd64', 'x86_64'], ['arm64', 'arm64', 'aarch64']] as const) {
+  for (const [arch, cpu, rpm, appimage] of [['x64', 'amd64', 'x86_64', 'x86_64'], ['arm64', 'arm64', 'aarch64', 'arm64']] as const) {
     packages.set('actaviva-setup-' + version + '-' + cpu + '.exe', { platform: 'windows', format: 'EXE', arch });
     packages.set('actaviva_' + version + '_' + cpu + '.deb', { platform: 'linux', format: 'DEB', arch });
     packages.set('actaviva-' + version + '-1.' + rpm + '.rpm', { platform: 'linux', format: 'RPM', arch });
+    packages.set('actaviva-' + version + '-linux-' + appimage + '.appimage', { platform: 'linux', format: 'AppImage', arch });
     packages.set('actaviva-' + version + '-linux-' + cpu + '.tar.gz', { platform: 'linux', format: 'tar.gz', arch });
   }
   return packages;
@@ -119,7 +120,9 @@ export function preferredDownload(release: Release, target: Target): Download | 
   if (!target.arch || target.arch === 'unsupported') return;
   const matching = choices.filter(item => item.format !== 'store' && item.arch === target.arch);
   if (target.platform === 'linux') {
-    return matching.find(item => item.format === target.linux) ?? matching.find(item => item.format === 'tar.gz');
+    return matching.find(item => item.format === target.linux)
+      ?? matching.find(item => item.format === 'AppImage')
+      ?? matching.find(item => item.format === 'tar.gz');
   }
   return matching[0];
 }

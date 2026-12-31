@@ -15,7 +15,7 @@ const support = tr('支持平台', '支援平台', 'Platforms');
 const retry = tr('重试', '重試', 'Retry');
 const signing = tr('未签名 HAP，安装前需自行签名。', '未簽署的 HAP，安裝前需自行簽署。', 'Sign the unsigned HAP before installing it.');
 const stores = { mac: 'Mac App Store', windows: 'Microsoft Store', harmony: 'AppGallery' };
-const formatOrder = ['store', 'DEB', 'RPM', 'tar.gz', 'DMG', 'EXE', 'HAP'];
+const formatOrder = ['store', 'DEB', 'RPM', 'AppImage', 'tar.gz', 'DMG', 'EXE', 'HAP'];
 
 function packageOrder(a: Download, b: Download) {
   const format = formatOrder.indexOf(a.format) - formatOrder.indexOf(b.format);

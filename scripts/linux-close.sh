@@ -18,7 +18,17 @@ until xprop -root _NET_SUPPORTED | grep -w _NET_ACTIVE_WINDOW >/dev/null; do
 done
 "$1" &
 app=$!
-window="$(timeout 45 xdotool search --sync --onlyvisible --pid "$app" | head -1)"
+window=""
+for _ in $(seq 1 180); do
+    kill -0 "$app" || exit 1
+    pid="$app"
+    child="$(pgrep -P "$app" -n 2>/dev/null || true)"
+    if [[ -n "$child" ]]; then pid="$child"; fi
+    window="$(xdotool search --onlyvisible --pid "$pid" 2>/dev/null | head -1 || true)"
+    if [[ -n "$window" ]]; then break; fi
+    sleep 0.25
+done
+[[ -n "$window" ]]
 # A successful process before closing would make the release check vacuous.
 if "$1" process >"$root/busy.log" 2>&1; then exit 1; fi
 xdotool windowactivate --sync "$window" key alt+F4

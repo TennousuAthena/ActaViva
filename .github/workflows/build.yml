@@ -163,9 +163,16 @@ jobs:
             rpm -qp --requires build/linux-"$arch"/*.rpm > "$dir/rpm-deps"
             grep -Fxq gstreamer1-plugins-good "$dir/rpm-deps"
             grep -Fxq gstreamer1-plugin-libav "$dir/rpm-deps"
-            test -s build/linux-"$arch"/install.sh
+            appimg=(build/linux-"$arch"/*.AppImage)
+            test "${#appimg[@]}" -eq 1 && test -x "${appimg[0]}"
+            test ! -e build/linux-"$arch"/PKGBUILD
           done
           xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$dir/usr/bin/actaviva"
+          appdir="$dir/appimage"
+          mkdir -p "$appdir"
+          APPIMAGE_EXTRACT_AND_RUN=1 build/linux-amd64/*.AppImage --version
+          APPIMAGE_EXTRACT_AND_RUN=1 ACTAVIVA_HOME="$appdir/library" ACTAVIVA_VOICEPRINTS="$appdir/voices" build/linux-amd64/*.AppImage list
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$(realpath build/linux-amd64/*.AppImage)"
       - uses: actions/upload-artifact@v7
         with:
           name: ActaViva-${{ matrix.name }}
@@ -175,8 +182,9 @@ jobs:
             build/*/*-setup-*.exe
             build/*/*.deb
             build/*/*.rpm
-            build/*/*.tar.gz
-            build/*/install.sh
+            build/*/*.AppImage
+            build/darwin-*/*.tar.gz
+            build/windows-*/*.tar.gz
             build/*/update-*.json
 
   upgrade:

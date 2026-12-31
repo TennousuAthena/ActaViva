@@ -1388,5 +1388,9 @@
  "下载语言包": "下載語言套件",
  "下载的语言包保存在本机，不进入 iCloud 备份。": "下載的語言套件儲存在本機，不會進入 iCloud 備份。",
  "内存不足，转写已暂停，请稍后重试": "記憶體不足，轉寫已暫停，請稍後重試",
- "下载已暂停，请重试": "下載已暫停，請重試"
+ "下载已暂停，请重试": "下載已暫停，請重試",
+ "缺少运行库": "缺少系統函式庫",
+ "需要 WebKitGTK 6.0 才能打开界面。请安装系统运行库后重试（Ubuntu/Debian：libwebkitgtk-6.0-4，Fedora：webkitgtk6.0，Arch：webkitgtk-6.0）。": "需要 WebKitGTK 6.0 才能開啟介面。請安裝系統函式庫後重試（Ubuntu/Debian：libwebkitgtk-6.0-4，Fedora：webkitgtk6.0，Arch：webkitgtk-6.0）。",
+ "需要 GTK 4.14 或更高版本才能打开界面。请安装系统运行库后重试（Ubuntu/Debian：libgtk-4-1，Fedora/Arch：gtk4）。": "需要 GTK 4.14 以上版本才能開啟介面。請安裝系統函式庫後重試（Ubuntu/Debian：libgtk-4-1，Fedora/Arch：gtk4）。",
+ "无法打开界面": "無法開啟介面"
 }

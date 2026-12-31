@@ -54,6 +54,12 @@ test('choose native architecture and distribution from browser data', async () =
   expect(preferredDownload(release, await detectTarget(hints))?.url).toBe(data.assets[2]!.browser_download_url);
   const blocked = await detectTarget({ ...hints, userAgentData: { getHighEntropyValues: async () => { throw Error(); } } });
   expect(preferredDownload(release, blocked)?.url).toBe(data.assets[1]!.browser_download_url);
+  const withAppImage = stableRelease({
+    ...data,
+    assets: [...data.assets.filter(a => !a.name.endsWith('.tar.gz')), asset('actaviva-0.8.3-linux-x86_64.AppImage'), asset('actaviva-0.8.3-linux-arm64.AppImage')],
+  })!;
+  expect(preferredDownload(withAppImage, await detectTarget({ userAgent: 'X11; Linux x86_64' }))?.format).toBe('AppImage');
+  expect(preferredDownload(withAppImage, await detectTarget({ userAgent: 'Linux aarch64' }))?.format).toBe('AppImage');
 });
 
 test('mobile, unsupported and missing packages leave the choice to the visitor', async () => {

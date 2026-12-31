@@ -1388,5 +1388,9 @@
  "下载语言包": "Download language packs",
  "下载的语言包保存在本机，不进入 iCloud 备份。": "Language packs stay on this device and are excluded from iCloud Backup.",
  "内存不足，转写已暂停，请稍后重试": "Low memory. Transcription paused; try again later.",
- "下载已暂停，请重试": "Download paused. Retry."
+ "下载已暂停，请重试": "Download paused. Retry.",
+ "缺少运行库": "Missing libraries",
+ "需要 WebKitGTK 6.0 才能打开界面。请安装系统运行库后重试（Ubuntu/Debian：libwebkitgtk-6.0-4，Fedora：webkitgtk6.0，Arch：webkitgtk-6.0）。": "WebKitGTK 6.0 is required to open the window. Install it and try again (Ubuntu/Debian: libwebkitgtk-6.0-4, Fedora: webkitgtk6.0, Arch: webkitgtk-6.0).",
+ "需要 GTK 4.14 或更高版本才能打开界面。请安装系统运行库后重试（Ubuntu/Debian：libgtk-4-1，Fedora/Arch：gtk4）。": "GTK 4.14 or later is required to open the window. Install it and try again (Ubuntu/Debian: libgtk-4-1, Fedora/Arch: gtk4).",
+ "无法打开界面": "Cannot open window"
 }
