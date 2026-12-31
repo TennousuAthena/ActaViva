@@ -6,6 +6,7 @@ import { appendFileSync, chmodSync, constants, copyFileSync, mkdirSync, mkdtempS
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { renameTargetInstallers, rewriteChecksumsFile } from "./naming";
+import { buildPortableZip } from "./portable";
 
 const args = process.argv.slice(2);
 function option(name: string, fallback: string) {
@@ -58,6 +59,9 @@ for (const target of allTargets) {
   const dir = join(outRoot, target.replace("/", "-"));
   for (const [prev, next] of renameTargetInstallers(dir, target, version)) {
     allRenamed.set(prev, next);
+  }
+  if (target.startsWith("windows/")) {
+    buildPortableZip(dir, target.split("/")[1]!, version);
   }
 }
 rewriteChecksumsFile(join(outRoot, "SHA256SUMS"), allRenamed);

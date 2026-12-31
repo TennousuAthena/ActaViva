@@ -10,6 +10,22 @@ type SecretStore interface {
 // Secrets is nil on desktops, whose settings.json only the user can read.
 var Secrets SecretStore
 
+// SecretStatus is optionally implemented by a SecretStore whose saved
+// encrypted store could not be unlocked on this device (e.g. Windows portable
+// DPAPI moved to another PC).
+type SecretStatus interface {
+	SecretsUnavailable() bool
+}
+
+// SecretsUnavailable reports whether an existing encrypted secret file could
+// not be decrypted on this device and API keys must be re-entered.
+func SecretsUnavailable() bool {
+	if s, ok := Secrets.(SecretStatus); ok {
+		return s.SecretsUnavailable()
+	}
+	return false
+}
+
 // secretFields visits every secret of the settings by a stable name.
 func (s *Settings) secretFields(visit func(name string, value *string)) {
 	visit("llm", &s.LLM.APIKey)

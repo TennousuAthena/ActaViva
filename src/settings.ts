@@ -93,9 +93,9 @@ export function SettingsPage({ tab = "general" }: { tab?: string }) {
             <option value="light">${tr("浅色")}</option>
             <option value="dark">${tr("深色")}</option>
           </select>
-          <label class="lbl" for="mac-login">${tr("登录时打开")}</label>
+          ${!s.portable && html`<label class="lbl" for="mac-login">${tr("登录时打开")}</label>
           <div><input id="mac-login" type="checkbox" class="toggle" checked=${s.open_at_login} title=${tr("登录后自动处理新录音")}
-            onChange=${async (e: Event) => { const on = (e.target as HTMLInputElement).checked; try { await Library.setOpenAtLogin(on); setS({ ...s, open_at_login: on }); } catch (x) { fail(x); load(); } }} /></div>
+            onChange=${async (e: Event) => { const on = (e.target as HTMLInputElement).checked; try { await Library.setOpenAtLogin(on); setS({ ...s, open_at_login: on }); } catch (x) { fail(x); load(); } }} /></div>`}
           ${st && !st.speech && html`<span class="lbl">${tr("区分说话人")}</span><span class="signal" data-tone="error" title=${NO_ENGINE}><${Icon} of=${I.error} />${tr("不可用")}</span>`}
           <span class="lbl">${tr("录音库")}</span><div class="row wrap"><span class="path grow">${homeShort(s.home)}</span>
             <button class="btn sm quiet" onClick=${() => Library.openLibraryFolder().catch(fail)}><${Icon} of=${I.folder} />${folderLabel()}</button></div>

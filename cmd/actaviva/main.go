@@ -67,6 +67,9 @@ const (
 // Keep MyGo state separate from the recording library, even if creating
 // the state directory fails. Only a production GUI launch migrates it.
 func appFolders(opening bool) string {
+	if isPortable() {
+		return ""
+	}
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return ""
@@ -288,6 +291,7 @@ func cliLaunch(args []string) bool {
 func main() {
 	extendPath()
 	cli := cliLaunch(os.Args[1:])
+	initPortable(cli)
 	var previous string
 	if os.Getenv("MYGO_GENERATE") == "" {
 		previous = appFolders(!cli)

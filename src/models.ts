@@ -69,6 +69,8 @@ export function ModelsPanel({ s, saved }: { s: PublicSettings; saved: (p: Public
   const selected = new Set(["notes", "ask", "insight"].map(use => s.llm_uses[use] || s.llms[0]?.id));
   const unavailable = offline(s.asr) || s.llms.some(v => selected.has(v.id) && offline(v));
   return html`
+    ${s.secrets_unavailable && html`<div class="processing-note" role="alert" data-tone="info">
+      <${Signal} tone="info" text=${tr("已保存的 API Key 无法在此电脑解密，请重新填写。原加密文件已保留。")} /></div>`}
     ${audio && s.privacy.text && (s.privacy.local ? !unavailable : s.llm_backup && s.llms.length > 1) && html`<div class="processing-note" role="status" data-tone=${s.privacy.local ? "good" : "info"}>
       <${Signal} tone=${s.privacy.local ? "good" : "info"} text=${s.privacy.text} /></div>`}
     <section class="set" id="set-asr">

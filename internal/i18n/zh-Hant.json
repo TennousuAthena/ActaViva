@@ -1392,5 +1392,12 @@
  "缺少运行库": "缺少系統函式庫",
  "需要 WebKitGTK 6.0 才能打开界面。请安装系统运行库后重试（Ubuntu/Debian：libwebkitgtk-6.0-4，Fedora：webkitgtk6.0，Arch：webkitgtk-6.0）。": "需要 WebKitGTK 6.0 才能開啟介面。請安裝系統函式庫後重試（Ubuntu/Debian：libwebkitgtk-6.0-4，Fedora：webkitgtk6.0，Arch：webkitgtk-6.0）。",
  "需要 GTK 4.14 或更高版本才能打开界面。请安装系统运行库后重试（Ubuntu/Debian：libgtk-4-1，Fedora/Arch：gtk4）。": "需要 GTK 4.14 以上版本才能開啟介面。請安裝系統函式庫後重試（Ubuntu/Debian：libgtk-4-1，Fedora/Arch：gtk4）。",
- "无法打开界面": "無法開啟介面"
+ "无法打开界面": "無法開啟介面",
+ "无法写入数据目录": "無法寫入資料目錄",
+ "绿色版需要在程序旁的 data 文件夹保存数据。当前位置为只读，请将整个文件夹移动到可写位置后再打开。": "可攜版需要在程式旁的 data 資料夾儲存資料。目前位置為唯讀，請將整個資料夾移動到可寫位置後再開啟。",
+ "缺少 WebView2 运行时": "缺少 WebView2 執行階段",
+ "需要安装 Microsoft Edge WebView2 运行时才能打开界面。安装完成后请重新打开「记得」。": "需要安裝 Microsoft Edge WebView2 執行階段才能開啟介面。安裝完成後請重新開啟「記得」。",
+ "下载 WebView2": "下載 WebView2",
+ "绿色版不支持登录时打开": "可攜版不支援登入時開啟",
+ "已保存的 API Key 无法在此电脑解密，请重新填写。原加密文件已保留。": "已儲存的 API Key 無法在此電腦解密，請重新填寫。原加密檔案已保留。"
 }

@@ -1392,5 +1392,12 @@
  "缺少运行库": "Missing libraries",
  "需要 WebKitGTK 6.0 才能打开界面。请安装系统运行库后重试（Ubuntu/Debian：libwebkitgtk-6.0-4，Fedora：webkitgtk6.0，Arch：webkitgtk-6.0）。": "WebKitGTK 6.0 is required to open the window. Install it and try again (Ubuntu/Debian: libwebkitgtk-6.0-4, Fedora: webkitgtk6.0, Arch: webkitgtk-6.0).",
  "需要 GTK 4.14 或更高版本才能打开界面。请安装系统运行库后重试（Ubuntu/Debian：libgtk-4-1，Fedora/Arch：gtk4）。": "GTK 4.14 or later is required to open the window. Install it and try again (Ubuntu/Debian: libgtk-4-1, Fedora/Arch: gtk4).",
- "无法打开界面": "Cannot open window"
+ "无法打开界面": "Cannot open window",
+ "无法写入数据目录": "Cannot write data folder",
+ "绿色版需要在程序旁的 data 文件夹保存数据。当前位置为只读，请将整个文件夹移动到可写位置后再打开。": "The portable edition stores data in the data folder next to ActaViva.exe. This location is read-only; move the entire folder to a writable location and try again.",
+ "缺少 WebView2 运行时": "WebView2 Runtime required",
+ "需要安装 Microsoft Edge WebView2 运行时才能打开界面。安装完成后请重新打开「记得」。": "Microsoft Edge WebView2 Runtime is required to open the window. Install it and reopen ActaViva.",
+ "下载 WebView2": "Download WebView2",
+ "绿色版不支持登录时打开": "Open at login is not available in the portable edition",
+ "已保存的 API Key 无法在此电脑解密，请重新填写。原加密文件已保留。": "Saved API keys could not be decrypted on this PC. Enter them again; the original encrypted file was kept."
 }

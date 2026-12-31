@@ -699,13 +699,15 @@ type PublicSettings struct {
 	Privacy   core.ModelPrivacy `json:"privacy"`
 	ASR       PublicASR         `json:"asr"`
 	// Keys are the saved keys by service, masked.
-	Keys         map[string]string `json:"keys"`
-	ExportFolder string            `json:"export_folder"`
-	WatchFolders []string          `json:"watch_folders"`
-	Home         string            `json:"home"`
-	Inbox        string            `json:"inbox"`
-	OpenAtLogin  bool              `json:"open_at_login"`
-	VocabAutofix bool              `json:"vocab_autofix"`
+	Keys               map[string]string `json:"keys"`
+	ExportFolder       string            `json:"export_folder"`
+	WatchFolders       []string          `json:"watch_folders"`
+	Home               string            `json:"home"`
+	Inbox              string            `json:"inbox"`
+	OpenAtLogin        bool              `json:"open_at_login"`
+	Portable           bool              `json:"portable"`
+	SecretsUnavailable bool              `json:"secrets_unavailable"`
+	VocabAutofix       bool              `json:"vocab_autofix"`
 	// ModelHub is where the built-in transcription's models download from:
 	// "" (automatic), "huggingface" or "mirror".
 	ModelHub string `json:"model_hub"`
@@ -753,7 +755,8 @@ func publicSettings() PublicSettings {
 			Consent: s.ASR.Notice().Accepted(s.ASR.Consent), Reach: core.ReachOf(core.ProviderOf(s.ASR.Provider), s.ASR.BaseURL, s.ASR.Model),
 			LanguageSupport: core.ASRLanguageSupport(s.ASR, s.Language)},
 		Keys: keys, ExportFolder: s.Export.Folder, WatchFolders: s.Watch.Folders, Home: core.Home, Inbox: core.InboxDir(),
-		OpenAtLogin: mygo.App.OpenAtLogin(), VocabAutofix: s.Autofix(), ModelHub: s.ModelHub, Agent: s.Agent}
+		OpenAtLogin: !isPortable() && mygo.App.OpenAtLogin(), Portable: isPortable(), SecretsUnavailable: core.SecretsUnavailable(),
+		VocabAutofix: s.Autofix(), ModelHub: s.ModelHub, Agent: s.Agent}
 }
 
 // Settings are the current settings.
@@ -896,6 +899,9 @@ func (Library) OpenInbox() error { return mygo.Shell.OpenPath(core.InboxDir()) }
 
 // SetOpenAtLogin starts the app when the user logs in, so the queue keeps running.
 func (Library) SetOpenAtLogin(on bool) error {
+	if isPortable() {
+		return i18n.Error("绿色版不支持登录时打开")
+	}
 	if err := mygo.App.SetOpenAtLogin(on); err != nil {
 		log.Printf("open at login: %v", err)
 		switch runtime.GOOS {

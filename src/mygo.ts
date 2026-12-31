@@ -658,6 +658,8 @@ export interface PublicSettings {
   home: string;
   inbox: string;
   open_at_login: boolean;
+  portable: boolean;
+  secrets_unavailable: boolean;
   vocab_autofix: boolean;
   /**
    * ModelHub is where the built-in transcription's models download from:

@@ -91,6 +91,13 @@ var (
 	moveOnce             sync.Once
 )
 
+// DisableLegacyMove prevents migrating an older Jide library into Home
+// (used by Windows portable mode, which never reads or migrates host libraries).
+func DisableLegacyMove() {
+	oldHome = ""
+	defaultHome = ""
+}
+
 // moveOldLibrary moves a library kept under the old name, once, before
 // anything reads its settings or makes its folders. Only the library in its
 // default place moves: never while tests run or point Home elsewhere, nor
@@ -392,6 +399,12 @@ func writePrivate(path string, raw []byte) error {
 	}
 	defer os.Remove(f.Name())
 	err = restrictSettings(f.Name())
+	// When Secrets stores all keys separately (e.g. Windows portable DPAPI),
+	// settings.json holds no secrets, so non-NTFS volumes (FAT32/exFAT) may
+	// still save ordinary settings when ACLs are unsupported.
+	if err != nil && Secrets != nil {
+		err = nil
+	}
 	if err == nil {
 		_, err = f.Write(raw)
 	}

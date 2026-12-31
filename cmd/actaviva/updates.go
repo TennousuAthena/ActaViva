@@ -49,6 +49,9 @@ func signedInstaller(ctx context.Context, version string) installFunc {
 	if version == core.Version || !mygo.Updater.Enabled() {
 		return nil
 	}
+	if runtime.GOOS == "windows" && (isPortable() || isMSIManaged()) {
+		return nil
+	}
 	if runtime.GOOS == "linux" {
 		// Even a privileged launch must leave system packages to their manager.
 		exe, err := os.Executable()
