@@ -74,6 +74,24 @@ test("a newly queued recording not yet in status triggers immediate refresh", ()
   const cur = baseStatus([]);
   const started = change({ id: "rec-new", status: "processing", stage: "prepare", stage_label: "准备音频", progress: 0 });
   expect(shouldRefreshStatusNow(cur, started)).toBe(true);
+  expect(shouldRefreshStatusNow(null, started)).toBe(true);
+});
+
+test("100 consecutive changes to settled recordings outside the queue never trigger immediate refresh", () => {
+  const cur = baseStatus([job("active-1", "processing", "transcribe", 0.5)]);
+  let immediateCount = 0;
+  for (let i = 0; i < 100; i++) {
+    const ev = change({
+      id: `done-${i}`,
+      status: i % 3 === 0 ? "ready" : i % 3 === 1 ? "failed" : "ready",
+      title: `renamed-${i}`,
+      deleted: i === 99,
+    });
+    if (shouldRefreshStatusNow(cur, ev)) immediateCount++;
+    expect(applyRecordingChange(cur, ev)).toBe(cur);
+  }
+  expect(immediateCount).toBe(0);
+  expect(shouldRefreshStatusNow(null, change({ id: "done-0", status: "ready" }))).toBe(false);
 });
 
 test("no-audio metadata is hidden while queued or processing and shown once settled without audio", () => {

@@ -31,14 +31,16 @@ export function applyRecordingChange(cur: Status | null, c: Change): Status | nu
 
 /**
  * Returns true when a recording change should refresh Status immediately rather
- * than waiting for the 600 ms debounce: terminal states (ready, failed, deleted)
- * or a newly queued/processing job not yet present in the sidebar queue.
+ * than waiting for the 600 ms debounce: a job currently in the sidebar queue
+ * finishing/failing/being deleted, or a newly queued/processing job entering it.
+ * Changes to already-settled recordings outside the queue stay debounced.
  */
 export function shouldRefreshStatusNow(cur: Status | null, c: Change): boolean {
   if (!c.id) return false;
-  if (c.deleted || !isActive(c.status)) return true;
-  if (!cur) return true;
-  return !cur.queue.some((x) => x.id === c.id);
+  const inQueue = cur ? cur.queue.some((x) => x.id === c.id) : false;
+  const active = !c.deleted && isActive(c.status);
+  if (active) return !inQueue;
+  return inQueue;
 }
 
 /**
