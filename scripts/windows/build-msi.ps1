@@ -1,4 +1,4 @@
-# Builds Windows x64 and ARM64 MSI packages using pinned WiX Toolset 5.0.2.
+# Builds and ICE-validates Windows x64 and ARM64 MSI packages using pinned WiX Toolset 5.0.2.
 # Run on windows-2022 after cross-compiling build/windows-amd64 and build/windows-arm64.
 param(
     [string]$BinariesRoot = 'build',
@@ -86,7 +86,7 @@ try {
 </Wix>
 "@ | Set-Content -LiteralPath $probeWxs -Encoding utf8
     Invoke-Logged 'Probe Scope=perUserOrMachine in WiX 5.0.2' 'wix-probe.log' `
-        $wix @('build', '-arch', 'x64', $probeWxs, '-o', $probeMsi)
+        $wix @('build', '-arch', 'x64', '-pdbtype', 'none', $probeWxs, '-o', $probeMsi)
 
     # Convert resources/icon.png into a PNG-compressed Windows ICO (supported Vista+).
     Write-BuildStep 'Generate AppIcon.ico, License.rtf and .msi-managed marker'
@@ -130,12 +130,11 @@ try {
             throw "Missing compiled Windows binary in $binDir"
         }
         $outMsi = Join-Path $OutDir ("ActaViva-$Version-windows-$($t.Label).msi")
-        # Suppress only ICE61 because Pride Versioning keeps 3-segment versions (e.g. 0.9.1 RC -> 0.9.1 final)
-        # so AllowSameVersionUpgrades="yes" is intentional. All other ICE checks stay active.
+        $pdbPath = Join-Path $work ("ActaViva-$Version-windows-$($t.Label).wixpdb")
+
         Invoke-Logged "Build $outMsi (arch=$($t.WixArch))" "wix-build-$($t.Label).log" $wix @(
             'build',
             '-arch', $t.WixArch,
-            '-sice', 'ICE61',
             '-ext', "WixToolset.UI.wixext/$wixVersion",
             '-ext', "WixToolset.Util.wixext/$wixVersion",
             '-d', "Version=$Version",
@@ -144,13 +143,25 @@ try {
             '-d', "IconPath=$icoPath",
             '-d', "LicenseRtf=$licenseRtf",
             '-d', "MSIMarkerPath=$msiMarker",
+            '-pdb', $pdbPath,
             $wxs,
             '-o', $outMsi
         )
+
+        # WiX 5 does not run ICE validation during `wix build`; run `wix msi validate` explicitly.
+        # Suppress only ICE61 because Pride Versioning keeps 3-segment versions (e.g. 0.9.1 RC -> 0.9.1 final)
+        # so AllowSameVersionUpgrades="yes" is intentional. Every other ICE error fails the build; warnings print.
+        Invoke-Logged "ICE validate $outMsi (-sice ICE61)" "wix-validate-$($t.Label).log" $wix @(
+            'msi', 'validate',
+            '-sice', 'ICE61',
+            '-pdb', $pdbPath,
+            $outMsi
+        )
+
         $item = Get-Item -LiteralPath $outMsi
-        Write-BuildStep "Built $($item.Name) ($($item.Length) bytes)"
+        Write-BuildStep "Built and validated $($item.Name) ($($item.Length) bytes)"
     }
-    Write-BuildStep 'ALL MSI BUILDS SUCCEEDED'
+    Write-BuildStep 'ALL MSI BUILDS AND ICE VALIDATIONS SUCCEEDED'
 } catch {
     $errMsg = "[build-msi] FAILED at step '$($script:CurrentStep)' (line $($_.InvocationInfo.ScriptLineNumber)): $($_.Exception.Message)"
     Write-Host $errMsg

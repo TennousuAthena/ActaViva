@@ -27,7 +27,6 @@
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
     <Property Id="ARPHELPLINK" Value="https://actaviva.kiwi.moe" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/TennousuAthena/ActaViva" />
-    <Property Id="ARPNOMODIFY" Value="1" />
 
     <!-- Detect previous per-user NSIS EXE installations (0.8.4 and 0.9.1-rc.1)
          and previous MSI install locations. MSI's own uninstall key uses its
