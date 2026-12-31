@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -41,24 +42,34 @@ var RecordingChanged = mygo.NewEvent[Change]("recording:changed")
 var Navigate = mygo.NewEvent[string]("navigate")
 
 var (
-	appMenu       *mygo.Menu
-	mainWindow    *mygo.Window
-	windowMu      sync.Mutex
-	pendingNav    string
-	pageReady     bool
-	mediaBase     string
-	mediaMu       sync.Mutex
-	mediaServer   *http.Server
-	processing    bool
-	badgeMu       sync.RWMutex
-	setBadgeCount = mygo.App.SetBadgeCount
-	badgeOnce     sync.Once
-	badgeCh       = make(chan int, 1)
+	appMenu                *mygo.Menu
+	mainWindow             *mygo.Window
+	windowMu               sync.Mutex
+	pendingNav             string
+	pageReady              bool
+	mediaBase              string
+	mediaMu                sync.Mutex
+	mediaServer            *http.Server
+	processing             bool
+	shuttingDown           atomic.Bool
+	badgeMu                sync.RWMutex
+	setBadgeCount          = mygo.App.SetBadgeCount
+	badgeOnce              sync.Once
+	badgeCh                = make(chan int, 1)
+	notifyMu               sync.RWMutex
+	notificationsSupported = mygo.NotificationsSupported
 
 	bgMu     sync.Mutex
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
 )
+
+func canNotify() bool {
+	notifyMu.RLock()
+	fn := notificationsSupported
+	notifyMu.RUnlock()
+	return fn != nil && fn()
+}
 
 // MARK: - Changes, coalesced
 
@@ -82,6 +93,7 @@ func startDesktopLoops(runRecover bool) {
 }
 
 func startDesktopLoopsWithIntervals(runRecover bool, flushEvery, touchEvery time.Duration) {
+	shuttingDown.Store(false)
 	bgMu.Lock()
 	if bgCancel != nil {
 		bgMu.Unlock()
@@ -109,8 +121,9 @@ func startDesktopLoopsWithIntervals(runRecover bool, flushEvery, touchEvery time
 }
 
 // stopDesktopLoops cancels and waits for background pollers and startup
-// recovery before core.Close tears down the database.
-func stopDesktopLoops() {
+// recovery before core.Close tears down the database. It returns false if ctx
+// expires while a goroutine is still running.
+func stopDesktopLoops(ctx context.Context) bool {
 	bgMu.Lock()
 	cancel := bgCancel
 	bgCancel = nil
@@ -118,7 +131,17 @@ func stopDesktopLoops() {
 	if cancel != nil {
 		cancel()
 	}
-	bgWG.Wait()
+	done := make(chan struct{})
+	go func() {
+		bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func flushChanges(ctx context.Context, every time.Duration) {
@@ -289,20 +312,22 @@ func currentMediaBase() string {
 	return mediaBase
 }
 
-func stopMedia() {
+// stopMedia drains active media HTTP requests before core.Close. Returns false
+// if ctx expires while a request handler is still running.
+func stopMedia(ctx context.Context) bool {
 	mediaMu.Lock()
 	srv := mediaServer
 	mediaServer = nil
 	mediaBase = ""
 	mediaMu.Unlock()
 	if srv == nil {
-		return
+		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		_ = srv.Close()
+		return false
 	}
+	return true
 }
 
 // MARK: - Window
@@ -408,9 +433,10 @@ func openDeepLink(raw string) {
 }
 
 func notifyReady(rec *core.Recording) {
-	if rec == nil || !mygo.NotificationsSupported() {
+	if rec == nil || shuttingDown.Load() {
 		return
 	}
+	id := rec.ID
 	title, body := tr("纪要已生成"), rec.Title
 	switch rec.NotesStatus {
 	case "failed":
@@ -421,13 +447,17 @@ func notifyReady(rec *core.Recording) {
 	if rec.Status == "failed" {
 		title, body = tr("处理失败"), tr("%s：%s", rec.Title, rec.Error)
 	}
-	n := mygo.NewNotification(mygo.NotificationOptions{ID: "rec/" + rec.ID, Title: title, Body: body})
-	id := rec.ID
-	n.OnClick(func() {
-		navigate("#/r/" + id)
-		n.Close()
-	})
+	// Run NotificationsSupported (onMainValue) and Show off the pipeline worker
+	// goroutine so Queue.Stop() waiting on OnQuit (main thread) can never deadlock.
 	go func() {
+		if shuttingDown.Load() || !canNotify() {
+			return
+		}
+		n := mygo.NewNotification(mygo.NotificationOptions{ID: "rec/" + id, Title: title, Body: body})
+		n.OnClick(func() {
+			navigate("#/r/" + id)
+			n.Close()
+		})
 		if err := n.Show(); err != nil {
 			log.Printf("notification: %v", err)
 		}

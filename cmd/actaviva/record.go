@@ -821,10 +821,21 @@ func recoverLive(ctx context.Context) {
 			log.Printf("live: recovering %s: %v", dir, err)
 			continue
 		}
-		if mygo.NotificationsSupported() {
-			n := mygo.NewNotification(mygo.NotificationOptions{ID: "live/" + id, Title: tr("已恢复上次的录音"), Body: tr("应用退出时未停止的录音")})
-			n.OnClick(func() { navigate("#/r/" + id); n.Close() })
-			go func() { _ = n.Show() }()
+		if ctx.Err() != nil || shuttingDown.Load() {
+			return
 		}
+		// Never call mygo.NotificationsSupported (onMainValue) inside the waited
+		// recoverLive goroutine: OnQuit runs on the main thread and waits on bgWG.
+		recID := id
+		go func() {
+			if shuttingDown.Load() || !canNotify() {
+				return
+			}
+			n := mygo.NewNotification(mygo.NotificationOptions{ID: "live/" + recID, Title: tr("已恢复上次的录音"), Body: tr("应用退出时未停止的录音")})
+			n.OnClick(func() { navigate("#/r/" + recID); n.Close() })
+			if err := n.Show(); err != nil {
+				log.Printf("notification: %v", err)
+			}
+		}()
 	}
 }

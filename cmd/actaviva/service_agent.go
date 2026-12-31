@@ -70,19 +70,21 @@ func serveAgents() {
 	go func() { _ = srv.Serve(ln) }()
 }
 
-func stopAgents() {
+// stopAgents drains active MCP HTTP requests before core.Close. Returns false
+// if ctx expires while a request handler is still running.
+func stopAgents(ctx context.Context) bool {
 	agents.Lock()
 	srv := agents.server
 	agents.server, agents.addr, agents.err = nil, "", ""
 	agents.Unlock()
 	if srv == nil {
-		return
+		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		_ = srv.Close()
+		return false
 	}
+	return true
 }
 
 func stopAgentsLocked() {

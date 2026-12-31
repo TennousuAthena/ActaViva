@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
@@ -269,14 +271,75 @@ func (Library) SetAppearance(value string) error {
 
 func tr(text string, a ...any) string { return i18n.T(text, a...) }
 
+const shutdownTimeout = 5 * time.Second
+
 func shutdownApp() {
+	_ = shutdownAppWithTimeout(shutdownTimeout)
+}
+
+// shutdownAppWithTimeout stops all DB-using background loops, HTTP servers and
+// the processing queue under a single bounded deadline. It closes core.DB only
+// when every subsystem drained cleanly; on timeout it logs and leaves core.DB
+// non-nil for process exit so no still-running goroutine can panic on a nil DB.
+func shutdownAppWithTimeout(timeout time.Duration) bool {
+	shuttingDown.Store(true)
 	updates.stop()
-	stopDesktopLoops()
-	stopMedia()
-	stopAgents()
-	core.Queue.Stop()
-	core.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		timedOut []string
+	)
+	record := func(name string, ok bool) {
+		if ok {
+			return
+		}
+		mu.Lock()
+		timedOut = append(timedOut, name)
+		mu.Unlock()
+	}
+
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		record("desktop loops", stopDesktopLoops(ctx))
+	}()
+	go func() {
+		defer wg.Done()
+		record("media server", stopMedia(ctx))
+	}()
+	go func() {
+		defer wg.Done()
+		record("agent server", stopAgents(ctx))
+	}()
+	go func() {
+		defer wg.Done()
+		done := make(chan struct{})
+		go func() {
+			core.Queue.Stop()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			record("queue", false)
+		}
+	}()
+	wg.Wait()
+
+	closedDB := false
+	if len(timedOut) == 0 {
+		core.Close()
+		closedDB = true
+	} else {
+		slices.Sort(timedOut)
+		log.Printf("shutdown: timed out after %s waiting for %s; leaving DB open for process exit", timeout, strings.Join(timedOut, ", "))
+	}
 	cleanupPortableHostWebViewDir()
+	return closedDB
 }
 
 // File associations and deep links are desktop launches. Everything else
