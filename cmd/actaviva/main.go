@@ -275,6 +275,9 @@ const shutdownTimeout = 5 * time.Second
 
 func shutdownApp() {
 	_ = shutdownAppWithTimeout(shutdownTimeout)
+	if sessionEnding.Load() && postSessionEndQuit != nil {
+		postSessionEndQuit()
+	}
 }
 
 // shutdownAppWithTimeout stops all DB-using background loops, HTTP servers and

@@ -126,9 +126,19 @@ func configurePortablePaths(dataDir string) {
 }
 
 var (
-	user32DLL       = windows.NewLazySystemDLL("user32.dll")
-	procMessageBoxW = user32DLL.NewProc("MessageBoxW")
+	user32DLL           = windows.NewLazySystemDLL("user32.dll")
+	procMessageBoxW     = user32DLL.NewProc("MessageBoxW")
+	procPostQuitMessage = user32DLL.NewProc("PostQuitMessage")
 )
+
+// finishSessionEndingExit posts WM_QUIT to the main UI thread when Windows
+// closes the app via WM_ENDSESSION (including MSI Restart Manager with
+// ENDSESSION_CLOSEAPP). MyGo's Windows wmEndSession handler runs Terminating()
+// (endSession/finish/Exiting) without calling PostQuitMessage(0), which leaves
+// Backend.Run()'s GetMessageW loop blocked after every window is destroyed.
+func finishSessionEndingExit() {
+	_, _, _ = procPostQuitMessage.Call(0)
+}
 
 func showNativeWin32Error(title, msg string) {
 	const (

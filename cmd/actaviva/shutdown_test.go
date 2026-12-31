@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"actaviva/internal/core"
 )
 
@@ -261,5 +263,68 @@ func TestShutdownTimeoutLeavesDBOpenWhileHandlerStillRuns(t *testing.T) {
 	case <-handlerDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for released handler to finish")
+	}
+}
+
+func TestSessionEndingQuitSignalsExit(t *testing.T) {
+	origPost := postSessionEndQuit
+	origHome, origVP, origDB := core.Home, core.VoiceprintDir, core.DB
+	t.Cleanup(func() {
+		postSessionEndQuit = origPost
+		sessionEnding.Store(false)
+		core.Close()
+		core.Home, core.VoiceprintDir, core.DB = origHome, origVP, origDB
+	})
+
+	core.Home = t.TempDir()
+	core.VoiceprintDir = t.TempDir()
+	core.DB = nil
+	if err := core.Open(); err != nil {
+		t.Fatalf("core.Open: %v", err)
+	}
+
+	called := 0
+	postSessionEndQuit = func() { called++ }
+	sessionEnding.Store(false)
+
+	// Simulate WM_ENDSESSION (e.g. MSI Restart Manager) when idle (not recording).
+	holdQuit(&mygo.QuitEvent{SessionEnding: true})
+	if !sessionEnding.Load() {
+		t.Fatal("expected sessionEnding to be set on SessionEnding quit event")
+	}
+	shutdownApp()
+	if called != 1 {
+		t.Fatalf("expected postSessionEndQuit called once on session ending, got %d", called)
+	}
+}
+
+func TestNormalQuitDoesNotSignalSessionEndExit(t *testing.T) {
+	origPost := postSessionEndQuit
+	origHome, origVP, origDB := core.Home, core.VoiceprintDir, core.DB
+	t.Cleanup(func() {
+		postSessionEndQuit = origPost
+		sessionEnding.Store(false)
+		core.Close()
+		core.Home, core.VoiceprintDir, core.DB = origHome, origVP, origDB
+	})
+
+	core.Home = t.TempDir()
+	core.VoiceprintDir = t.TempDir()
+	core.DB = nil
+	if err := core.Open(); err != nil {
+		t.Fatalf("core.Open: %v", err)
+	}
+
+	called := 0
+	postSessionEndQuit = func() { called++ }
+	sessionEnding.Store(false)
+
+	holdQuit(&mygo.QuitEvent{SessionEnding: false})
+	if sessionEnding.Load() {
+		t.Fatal("normal quit must not set sessionEnding")
+	}
+	shutdownApp()
+	if called != 0 {
+		t.Fatalf("expected postSessionEndQuit not called on normal quit, got %d", called)
 	}
 }

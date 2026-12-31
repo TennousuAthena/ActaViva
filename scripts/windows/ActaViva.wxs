@@ -90,19 +90,24 @@
                   Condition="ALLUSERS = 1 AND PREV_MSI_MACHINE_DIR AND NOT Installed" />
 
     <!-- Interactive installs prompt to close a running ActaViva; silent installs
-         request a graceful close via WM_CLOSE without reboot prompts. -->
+         request a graceful close via WM_CLOSE (waiting up to 10s for shutdown).
+         If ActaViva still refuses to exit (e.g. active recording or modal prompt),
+         RebootPrompt="yes" ensures Windows Installer signals reboot-required (3010)
+         instead of returning 0 while an older process remains running. -->
     <util:CloseApplication Id="CloseActaVivaUI"
                            Target="ActaViva.exe"
                            Condition="UILevel >= 3"
                            CloseMessage="yes"
+                           Timeout="10"
                            PromptToContinue="yes"
                            Description="ActaViva is running. Close it to continue."
-                           RebootPrompt="no" />
+                           RebootPrompt="yes" />
     <util:CloseApplication Id="CloseActaVivaSilent"
                            Target="ActaViva.exe"
                            Condition="UILevel &lt; 3"
                            CloseMessage="yes"
-                           RebootPrompt="no" />
+                           Timeout="10"
+                           RebootPrompt="yes" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="ActaViva" />

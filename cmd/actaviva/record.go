@@ -760,6 +760,9 @@ func toggleRecording() {
 // recording is saved; a logout or shutdown only closes the files, saved
 // the next time the app opens.
 func holdQuit(e *mygo.QuitEvent) {
+	if e.SessionEnding {
+		sessionEnding.Store(true)
+	}
 	live.Lock()
 	recording, done := live.dir != "", live.done
 	saving := live.saving

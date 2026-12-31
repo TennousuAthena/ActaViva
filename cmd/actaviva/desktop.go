@@ -52,6 +52,8 @@ var (
 	mediaServer            *http.Server
 	processing             bool
 	shuttingDown           atomic.Bool
+	sessionEnding          atomic.Bool
+	postSessionEndQuit     = finishSessionEndingExit
 	badgeMu                sync.RWMutex
 	setBadgeCount          = mygo.App.SetBadgeCount
 	badgeOnce              sync.Once
@@ -94,6 +96,7 @@ func startDesktopLoops(runRecover bool) {
 
 func startDesktopLoopsWithIntervals(runRecover bool, flushEvery, touchEvery time.Duration) {
 	shuttingDown.Store(false)
+	sessionEnding.Store(false)
 	bgMu.Lock()
 	if bgCancel != nil {
 		bgMu.Unlock()
