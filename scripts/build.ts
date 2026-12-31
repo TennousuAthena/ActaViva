@@ -1,9 +1,11 @@
-// MyGo has no Debian maintainer-script hook. Finish only the DEBs just built,
-// leaving the signed update archives and every other package untouched.
+// MyGo has no Debian maintainer-script hook or unified installer naming. Finish
+// DEBs and rename installers to ActaViva-<version>-<os>-<arch>[-<type>].<ext>,
+// leaving signed update archives and manifests' signatures intact.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { renameTargetInstallers, rewriteChecksumsFile } from "./naming";
 
 const args = process.argv.slice(2);
 function option(name: string, fallback: string) {
@@ -11,12 +13,19 @@ function option(name: string, fallback: string) {
   if (i < 0) return fallback;
   return args[i].includes("=") ? args[i].slice(args[i].indexOf("=") + 1) : args[i + 1];
 }
-const host = process.platform + "/" + (process.arch === "x64" ? "amd64" : process.arch);
-const targets = option("platform", host).split(",").filter(p => p.startsWith("linux/"));
-if (targets.length && !Bun.which("dpkg-deb")) throw new Error("Building Linux packages requires dpkg-deb (dpkg)");
+const goos = process.platform === "win32" ? "windows" : process.platform;
+const host = goos + "/" + (process.arch === "x64" ? "amd64" : process.arch);
+const allTargets = option("platform", host).split(",").filter(Boolean);
+const linuxTargets = allTargets.filter(p => p.startsWith("linux/"));
+if (linuxTargets.length && !Bun.which("dpkg-deb")) throw new Error("Building Linux packages requires dpkg-deb (dpkg)");
+const version = readFileSync(join(import.meta.dir, "../internal/core/about.go"), "utf8").match(/const Version = "([^"]+)"/)?.[1];
+if (!version) throw new Error("Unable to read core.Version from internal/core/about.go");
+
 execFileSync("mygo", ["build", ...args], { stdio: "inherit" });
-for (const target of targets) {
-  const dir = join(option("o", "build"), target.replace("/", "-"));
+
+const outRoot = option("o", "build");
+for (const target of linuxTargets) {
+  const dir = join(outRoot, target.replace("/", "-"));
   const debs = readdirSync(dir).filter(s => s.endsWith(".deb"));
   if (debs.length !== 1) throw new Error("Expected one Debian package in " + dir);
   const file = join(dir, debs[0]);
@@ -43,3 +52,12 @@ for (const target of targets) {
     renameSync(output, file);
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
+
+const allRenamed = new Map<string, string>();
+for (const target of allTargets) {
+  const dir = join(outRoot, target.replace("/", "-"));
+  for (const [prev, next] of renameTargetInstallers(dir, target, version)) {
+    allRenamed.set(prev, next);
+  }
+}
+rewriteChecksumsFile(join(outRoot, "SHA256SUMS"), allRenamed);

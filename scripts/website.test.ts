@@ -60,6 +60,36 @@ test('choose native architecture and distribution from browser data', async () =
   })!;
   expect(preferredDownload(withAppImage, await detectTarget({ userAgent: 'X11; Linux x86_64' }))?.format).toBe('AppImage');
   expect(preferredDownload(withAppImage, await detectTarget({ userAgent: 'Linux aarch64' }))?.format).toBe('AppImage');
+
+  const unifiedTag = 'v0.9.1';
+  const unifiedNames = [
+    'ActaViva-0.9.1-macos-arm64.dmg',
+    'ActaViva-0.9.1-windows-x64.msi', 'ActaViva-0.9.1-windows-arm64.msi',
+    'ActaViva-0.9.1-windows-x64-portable.zip', 'ActaViva-0.9.1-windows-arm64-portable.zip',
+    'ActaViva-0.9.1-linux-x64.deb', 'ActaViva-0.9.1-linux-arm64.deb',
+    'ActaViva-0.9.1-linux-x64.rpm', 'ActaViva-0.9.1-linux-arm64.rpm',
+    'ActaViva-0.9.1-linux-x64.AppImage', 'ActaViva-0.9.1-linux-arm64.AppImage',
+    'ActaViva-0.9.1-unsigned.hap',
+  ];
+  const unified = stableRelease({
+    draft: false, prerelease: false, tag_name: unifiedTag,
+    assets: unifiedNames.map(name => ({ name, state: 'uploaded', size: 100, browser_download_url: github + '/releases/download/' + unifiedTag + '/' + name })),
+  })!;
+  expect(unified.downloads).toHaveLength(12);
+  expect(preferredDownload(unified, await detectTarget({ userAgent: 'Macintosh; Intel Mac OS X 10_15_7' }))?.url).toEndWith('/ActaViva-0.9.1-macos-arm64.dmg');
+  expect(preferredDownload(unified, await detectTarget({ userAgent: 'Windows NT 10.0; Win64; x64' }))?.url).toEndWith('/ActaViva-0.9.1-windows-x64.msi');
+  expect(preferredDownload(unified, await detectTarget({ userAgent: 'Windows NT 10.0; ARM64' }))?.url).toEndWith('/ActaViva-0.9.1-windows-arm64.msi');
+  expect(preferredDownload(unified, await detectTarget({ userAgent: 'X11; Ubuntu; Linux x86_64' }))?.url).toEndWith('/ActaViva-0.9.1-linux-x64.deb');
+  expect(preferredDownload(unified, await detectTarget({ userAgent: 'Linux aarch64; Fedora' }))?.url).toEndWith('/ActaViva-0.9.1-linux-arm64.rpm');
+  expect(preferredDownload(unified, await detectTarget({ userAgent: 'X11; Linux x86_64' }))?.url).toEndWith('/ActaViva-0.9.1-linux-x64.AppImage');
+  expect(preferredDownload(unified, await detectTarget({ userAgent: 'OpenHarmony; PC' }))?.url).toEndWith('/ActaViva-0.9.1-unsigned.hap');
+
+  const futureHap = stableRelease({
+    draft: false, prerelease: false, tag_name: 'v0.9.2',
+    assets: [{ name: 'ActaViva-0.9.2-harmonyos-arm64-unsigned.hap', state: 'uploaded', size: 100,
+      browser_download_url: github + '/releases/download/v0.9.2/ActaViva-0.9.2-harmonyos-arm64-unsigned.hap' }],
+  })!;
+  expect(preferredDownload(futureHap, await detectTarget({ userAgent: 'OpenHarmony; PC' }))?.url).toEndWith('/ActaViva-0.9.2-harmonyos-arm64-unsigned.hap');
 });
 
 test('mobile, unsupported and missing packages leave the choice to the visitor', async () => {

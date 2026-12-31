@@ -44,7 +44,7 @@ trap finish EXIT
 trap 'log "Failed at line $LINENO (exit $?)"' ERR
 
 previous="$PWD/previous/actaviva_0.8.4_amd64.deb"
-mapfile -t candidates < <(find "$PWD/candidate" -type f -name 'actaviva_*_amd64.deb')
+mapfile -t candidates < <(find "$PWD/candidate" -type f -name 'ActaViva-*-linux-x64.deb')
 [[ ${#candidates[@]} == 1 ]]
 candidate=${candidates[0]}
 for package in "$previous" "$candidate"; do

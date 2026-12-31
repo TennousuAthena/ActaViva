@@ -139,11 +139,18 @@ jobs:
         if: matrix.name == 'Linux'
         run: |
           for arch in amd64 arm64; do
-            deps="$(dpkg-deb -f build/linux-"$arch"/*.deb Depends)"
+            label="$arch"
+            if [ "$arch" = amd64 ]; then label=x64; fi
+            deb="build/linux-$arch/ActaViva-"*"-linux-$label.deb"
+            rpm="build/linux-$arch/ActaViva-"*"-linux-$label.rpm"
+            appimg=(build/linux-"$arch"/ActaViva-*-linux-"$label".AppImage)
+            test "${#appimg[@]}" -eq 1 && test -x "${appimg[0]}"
+            test ! -e build/linux-"$arch"/PKGBUILD
+            deps="$(dpkg-deb -f $deb Depends)"
             grep -Fq gstreamer1.0-plugins-good <<< "$deps"
             grep -Fq gstreamer1.0-libav <<< "$deps"
             pkg="$(mktemp -d)"
-            dpkg-deb -R build/linux-"$arch"/*.deb "$pkg"
+            dpkg-deb -R $deb "$pkg"
             for script in postinst prerm; do
               test -x "$pkg/DEBIAN/$script"
               cmp "scripts/debian/$script" "$pkg/DEBIAN/$script"
@@ -152,7 +159,7 @@ jobs:
             (cd "$pkg" && md5sum --quiet --check DEBIAN/md5sums)
           done
           dir="$(mktemp -d)"
-          dpkg-deb -x build/linux-amd64/*.deb "$dir"
+          dpkg-deb -x build/linux-amd64/ActaViva-*-linux-x64.deb "$dir"
           export ACTAVIVA_HOME="$dir/library" ACTAVIVA_VOICEPRINTS="$dir/voices"
           version="$("$dir/usr/bin/actaviva" --version)"
           echo "$version"
@@ -160,32 +167,31 @@ jobs:
           "$dir/usr/bin/actaviva" list
           sudo apt-get update && sudo apt-get install -y rpm xvfb xdotool x11-utils openbox dbus-x11 libwebkitgtk-6.0-4
           for arch in amd64 arm64; do
-            rpm -qp --requires build/linux-"$arch"/*.rpm > "$dir/rpm-deps"
+            label="$arch"
+            if [ "$arch" = amd64 ]; then label=x64; fi
+            rpm -qp --requires build/linux-"$arch"/ActaViva-*-linux-"$label".rpm > "$dir/rpm-deps"
             grep -Fxq gstreamer1-plugins-good "$dir/rpm-deps"
             grep -Fxq gstreamer1-plugin-libav "$dir/rpm-deps"
-            appimg=(build/linux-"$arch"/*.AppImage)
-            test "${#appimg[@]}" -eq 1 && test -x "${appimg[0]}"
-            test ! -e build/linux-"$arch"/PKGBUILD
           done
           xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$dir/usr/bin/actaviva"
           appdir="$dir/appimage"
           mkdir -p "$appdir"
-          APPIMAGE_EXTRACT_AND_RUN=1 build/linux-amd64/*.AppImage --version
-          APPIMAGE_EXTRACT_AND_RUN=1 ACTAVIVA_HOME="$appdir/library" ACTAVIVA_VOICEPRINTS="$appdir/voices" build/linux-amd64/*.AppImage list
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$(realpath build/linux-amd64/*.AppImage)"
+          APPIMAGE_EXTRACT_AND_RUN=1 build/linux-amd64/ActaViva-*-linux-x64.AppImage --version
+          APPIMAGE_EXTRACT_AND_RUN=1 ACTAVIVA_HOME="$appdir/library" ACTAVIVA_VOICEPRINTS="$appdir/voices" build/linux-amd64/ActaViva-*-linux-x64.AppImage list
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$(realpath build/linux-amd64/ActaViva-*-linux-x64.AppImage)"
       - uses: actions/upload-artifact@v7
         with:
           name: ActaViva-${{ matrix.name }}
           if-no-files-found: error
           path: |
-            build/*/*.dmg
+            build/*/ActaViva-*.dmg
             build/*/*-setup-*.exe
-            build/*/*.deb
-            build/*/*.rpm
-            build/*/*.AppImage
+            build/*/ActaViva-*.deb
+            build/*/ActaViva-*.rpm
+            build/*/ActaViva-*.AppImage
             build/darwin-*/*.tar.gz
-            build/windows-*/*.tar.gz
-            build/*/update-*.json
+            build/darwin-*/update-*.json
+            build/linux-*/update-*.json
 
   upgrade:
     name: Upgrade 0.8.4 on ${{ matrix.platform }}

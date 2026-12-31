@@ -47,7 +47,7 @@ export struct About {
     if (page === 'github') { return this.project.github }
     const version = this.updates.result?.version || ''
     if (page === 'download' && /^\d+\.\d+\.\d+$/.test(version)) {
-      return this.project.releases + '/download/v' + version + '/ActaViva-' + version + '-unsigned.hap'
+      return this.project.releases + '/tag/v' + version
     }
     return this.project.releases
   }

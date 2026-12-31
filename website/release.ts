@@ -5,7 +5,7 @@ export const github = 'https://github.com/' + repository;
 export const latestURL = 'https://api.github.com/repos/' + repository + '/releases/latest';
 
 type Architecture = 'x64' | 'arm64';
-type PackageType = 'DMG' | 'EXE' | 'DEB' | 'RPM' | 'AppImage' | 'tar.gz' | 'HAP';
+type PackageType = 'DMG' | 'MSI' | 'ZIP' | 'EXE' | 'DEB' | 'RPM' | 'AppImage' | 'tar.gz' | 'HAP';
 export type Target = { platform?: Platform; arch?: Architecture | 'unsupported'; linux?: 'DEB' | 'RPM' | 'AppImage' };
 type Installer = { platform: Platform; format: PackageType; arch: Architecture };
 export type Download = (Installer | { platform: Exclude<Platform, 'linux'>; format: 'store' }) & { url: string };
@@ -60,12 +60,20 @@ export async function detectTarget(browser: Browser): Promise<Target> {
 // an extension alone, and never construct a download URL for a missing asset.
 function packagesFor(version: string) {
   const packages = new Map<string, Installer>();
+  // Unified naming (0.9.1+) and legacy naming (0.8.4 and earlier).
+  packages.set('actaviva-' + version + '-macos-arm64.dmg', { platform: 'mac', format: 'DMG', arch: 'arm64' });
   packages.set('actaviva-' + version + '-arm64.dmg', { platform: 'mac', format: 'DMG', arch: 'arm64' });
   const hap = { platform: 'harmony', format: 'HAP', arch: 'arm64' } as const;
+  packages.set('actaviva-' + version + '-harmonyos-arm64-unsigned.hap', hap);
   packages.set('actaviva-' + version + '-unsigned.hap', hap);
   packages.set('actaviva-unsigned.hap', hap);
   for (const [arch, cpu, rpm, appimage] of [['x64', 'amd64', 'x86_64', 'x86_64'], ['arm64', 'arm64', 'aarch64', 'arm64']] as const) {
+    packages.set('actaviva-' + version + '-windows-' + arch + '.msi', { platform: 'windows', format: 'MSI', arch });
+    packages.set('actaviva-' + version + '-windows-' + arch + '-portable.zip', { platform: 'windows', format: 'ZIP', arch });
     packages.set('actaviva-setup-' + version + '-' + cpu + '.exe', { platform: 'windows', format: 'EXE', arch });
+    packages.set('actaviva-' + version + '-linux-' + arch + '.deb', { platform: 'linux', format: 'DEB', arch });
+    packages.set('actaviva-' + version + '-linux-' + arch + '.rpm', { platform: 'linux', format: 'RPM', arch });
+    packages.set('actaviva-' + version + '-linux-' + arch + '.appimage', { platform: 'linux', format: 'AppImage', arch });
     packages.set('actaviva_' + version + '_' + cpu + '.deb', { platform: 'linux', format: 'DEB', arch });
     packages.set('actaviva-' + version + '-1.' + rpm + '.rpm', { platform: 'linux', format: 'RPM', arch });
     packages.set('actaviva-' + version + '-linux-' + appimage + '.appimage', { platform: 'linux', format: 'AppImage', arch });
@@ -119,6 +127,11 @@ export function preferredDownload(release: Release, target: Target): Download | 
   if (store) return store;
   if (!target.arch || target.arch === 'unsupported') return;
   const matching = choices.filter(item => item.format !== 'store' && item.arch === target.arch);
+  if (target.platform === 'windows') {
+    return matching.find(item => item.format === 'MSI')
+      ?? matching.find(item => item.format === 'EXE')
+      ?? matching.find(item => item.format === 'ZIP');
+  }
   if (target.platform === 'linux') {
     return matching.find(item => item.format === target.linux)
       ?? matching.find(item => item.format === 'AppImage')

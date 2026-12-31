@@ -15,7 +15,7 @@ const support = tr('支持平台', '支援平台', 'Platforms');
 const retry = tr('重试', '重試', 'Retry');
 const signing = tr('未签名 HAP，安装前需自行签名。', '未簽署的 HAP，安裝前需自行簽署。', 'Sign the unsigned HAP before installing it.');
 const stores = { mac: 'Mac App Store', windows: 'Microsoft Store', harmony: 'AppGallery' };
-const formatOrder = ['store', 'DEB', 'RPM', 'AppImage', 'tar.gz', 'DMG', 'EXE', 'HAP'];
+const formatOrder = ['store', 'MSI', 'ZIP', 'EXE', 'DEB', 'RPM', 'AppImage', 'tar.gz', 'DMG', 'HAP'];
 
 function packageOrder(a: Download, b: Download) {
   const format = formatOrder.indexOf(a.format) - formatOrder.indexOf(b.format);
@@ -35,7 +35,8 @@ function packageLabel(file: Download) {
   if (file.format === 'store') return stores[file.platform];
   if (file.format === 'HAP') return tr('未签名 HAP', '未簽署的 HAP', 'Unsigned HAP');
   const chip = file.platform === 'mac' ? tr('Apple 芯片', 'Apple 晶片', 'Apple silicon') : file.arch === 'arm64' ? 'ARM64' : 'x64';
-  return chip + ' · ' + file.format;
+  const format = file.format === 'ZIP' ? tr('绿色版 ZIP', '可攜版 ZIP', 'Portable ZIP') : file.format;
+  return chip + ' · ' + format;
 }
 
 function DownloadLink({ file, primary = false }: { file: Download; primary?: boolean }) {

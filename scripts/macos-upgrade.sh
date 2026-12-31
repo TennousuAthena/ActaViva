@@ -59,7 +59,7 @@ install_and_launch() {
 }
 
 images=()
-while IFS= read -r image; do images+=("$image"); done < <(find candidate -type f -name 'actaviva-*-arm64.dmg')
+while IFS= read -r image; do images+=("$image"); done < <(find candidate -type f -name 'ActaViva-*-macos-arm64.dmg')
 [[ ${#images[@]} == 1 ]]
 install_and_launch previous/actaviva-0.8.4-arm64.dmg "$old"
 [[ ! -e $state/$new ]]

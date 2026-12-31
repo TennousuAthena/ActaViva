@@ -30,7 +30,7 @@
 
 Windows、Linux 和HarmonyOS 版仍在实验阶段。Windows 和 Linux 导入音视频需要 FFmpeg，macOS 仅在系统无法解码时需要。单独导入 JSON 原文无需 FFmpeg。
 
-Ubuntu 请使用 24.04 LTS 或更高版本。22.04 的默认软件源缺少所需运行库。在仅含对应架构 DEB 包的目录中运行 `sudo apt install ./actaviva_*.deb`，可一并安装 AAC 播放插件。
+Ubuntu 请使用 24.04 LTS 或更高版本。22.04 的默认软件源缺少所需运行库。在仅含对应架构 DEB 包的目录中运行 `sudo apt install ./ActaViva-*-linux-*.deb`，可一并安装 AAC 播放插件。
 
 Ubuntu 24.04 请使用 DEB。它为 WebKitGTK 的网页进程沙箱配置所需的 AppArmor 权限。AppImage 无法安装系统策略；如果系统限制非特权用户命名空间且未放行 bubblewrap，AppImage 和 RPM 版可能无法打开窗口。AppImage 同样依赖系统的 GTK 4.14+、WebKitGTK 6.0，播放 M4A 音频还需要 GStreamer AAC 插件（Debian/Ubuntu：`gstreamer1.0-libav`，Fedora：`gstreamer1-plugin-libav`）。如果没有安装 FUSE（`libfuse2`），可加上 `--appimage-extract-and-run`（或设置 `APPIMAGE_EXTRACT_AND_RUN=1`）运行。命令行也可直接通过 AppImage 调用（例如 `./ActaViva-*.AppImage list`）。
 

@@ -30,7 +30,7 @@ Download the stable release for your device from the [website](https://actaviva.
 
 Windows, Linux and HarmonyOS support is experimental. Media import requires FFmpeg on Windows and Linux. On macOS it is optional for formats the system cannot read. Transcript JSON works without FFmpeg.
 
-On Ubuntu, use 24.04 LTS or later. The default 22.04 repositories lack the required libraries. In a directory with only the matching DEB, run `sudo apt install ./actaviva_*.deb` to install the AAC playback dependencies.
+On Ubuntu, use 24.04 LTS or later. The default 22.04 repositories lack the required libraries. In a directory with only the matching DEB, run `sudo apt install ./ActaViva-*-linux-*.deb` to install the AAC playback dependencies.
 
 Use the DEB on Ubuntu 24.04. It provides the AppArmor permission WebKitGTK needs to sandbox its web process. An AppImage cannot install system policy, so on systems that restrict unprivileged user namespaces without allowing bubblewrap, AppImage and RPM may fail to open a window. The AppImage also relies on system GTK 4.14+, WebKitGTK 6.0 and GStreamer AAC plugins (`gstreamer1.0-libav` on Debian/Ubuntu, `gstreamer1-plugin-libav` on Fedora) for M4A playback. If FUSE (`libfuse2`) is not installed, run the AppImage with `--appimage-extract-and-run` (or `APPIMAGE_EXTRACT_AND_RUN=1`). You can invoke the CLI directly through the AppImage (for example, `./ActaViva-*.AppImage list`).
 
