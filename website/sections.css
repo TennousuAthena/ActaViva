@@ -13,10 +13,12 @@
 .headline-end { white-space: nowrap; }
 .scenario { font-size: 1.08em; margin: 0 .035em; vertical-align: baseline; }
 .scenario:lang(en) { font-size: 1.03em; margin: 0; }
-.scenario::after {
-  content: ''; position: absolute; inset: auto -.025em -.13em; height: .13em; background: currentColor;
-  mask: url('./underline.svg') center / 100% 100% no-repeat; transform-origin: left;
-  pointer-events: none;
+@supports (mask: url("") center / contain no-repeat) {
+  .scenario::after {
+    content: ''; position: absolute; inset: auto -.025em -.13em; height: .13em; background: currentColor;
+    mask: url('./underline.svg') center / 100% 100% no-repeat; transform-origin: left;
+    pointer-events: none;
+  }
 }
 .scenario button { position: absolute; inset: 0; width: 100%; }
 /* Share one grid cell so even the longest translation reserves its space. */
@@ -89,7 +91,7 @@
 /* Both slopes start in the mist below the opening panorama. The grid follows
    the real section heights across translations, while anchoring the left slope
    and lakeshore to the collapsed FAQ height so opening questions never shifts them. */
-@supports (mask-mode: luminance) {
+@supports (mask: url("") center / contain no-repeat) {
   main {
     display: grid; position: relative; grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'hero' 'models' 'features' 'voices' 'integrations' 'faq' 'download';
@@ -102,12 +104,12 @@
   }
   main::before {
     grid-area: models; right: 0; bottom: max(-10vw, -220px); width: var(--slope);
-    mask: url('./pass.webp') right / 100% 100% no-repeat luminance;
+    mask: url('./pass.avif') right / 100% 100% no-repeat;
   }
   main::after {
     grid-row: models-start / integrations-end; left: 0; bottom: calc(max(-3vw, -64px) - var(--faq-base));
     width: calc(.8 * var(--slope));
-    mask: url('./river.webp') left / 100% 100% no-repeat luminance;
+    mask: url('./river.avif') left / 100% 100% no-repeat;
   }
   .stage { z-index: 2; }
   .features, .integrations, .get { position: relative; isolation: isolate; }
@@ -116,7 +118,7 @@
   .features, .integrations { background: none; }
   .features::after, .integrations::after {
     content: ''; position: absolute; inset: 0; z-index: -2; pointer-events: none;
-    background: var(--subtle); mask: url('./mist.webp') center / 100% 100% no-repeat luminance;
+    background: var(--subtle); mask: url('./mist.avif') center / 100% 100% no-repeat;
   }
   .features::before, .integrations::before, .get::before {
     content: ''; position: absolute; top: 0; z-index: -1; pointer-events: none;
@@ -124,18 +126,18 @@
   }
   .features::before {
     right: 0; width: min(33.333%, 800px); aspect-ratio: 12 / 11; transform: translateY(-24%);
-    mask: url('./summit.webp') center / contain no-repeat luminance;
+    mask: url('./summit.avif') center / contain no-repeat;
   }
   .integrations::before, .get::before {
-    left: 0; aspect-ratio: 27 / 23; mask: url('./inlet.webp') center / contain no-repeat luminance;
+    left: 0; aspect-ratio: 27 / 23; mask: url('./inlet.avif') center / contain no-repeat;
   }
   .integrations::before {
     top: calc(100% + var(--faq-base)); width: min(37.5%, 900px); transform: translateY(-55%);
   }
   .get::before { content: none; }
   @media (max-width: 1280px) {
-    main::before { mask-image: url('./pass-small.webp'); }
-    main::after { mask-image: url('./river-small.webp'); }
+    main::before { mask-image: url('./pass-small.avif'); }
+    main::after { mask-image: url('./river-small.avif'); }
   }
   @media (max-width: 1080px) {
     main { --slope: 5.5%; }

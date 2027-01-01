@@ -87,17 +87,23 @@ h1:lang(en) { font-size: clamp(48px, 5.4vw, 96px); font-weight: 620; letter-spac
 .release-status { margin-top: 12px; color: var(--muted); font-size: 14px; text-wrap: balance; }
 .platforms { margin-top: 4px; display: flex; gap: 20px; color: var(--muted); justify-content: center; }
 .platforms button { display: inline-flex; font-size: 14px; align-items: center; gap: 4px; padding-block: 8px; white-space: nowrap; }
-.harmony-mark::before {
-  content: ''; width: 18px; height: 18px; background: currentColor;
-  mask: url('./harmonyos.svg') center / contain no-repeat;
-}
 .stage { position: relative; margin-top: clamp(40px, 3.5vw, 80px); }
 .landscape {
   position: absolute; inset-inline: 0; top: max(-15vw, -328px); height: min(43.75vw, 1032px);
-  background: var(--mountains); pointer-events: none;
-  mask: url('./horizon.webp') no-repeat center / 100% 100% luminance;
+  pointer-events: none;
 }
-@supports not (mask-mode: luminance) { .landscape { display: none; } }
+/* Precompute opacity in the image. iOS WebKit can skip luminance conversion
+   for masks larger than 512 × 512 device pixels in area. */
+@supports (mask: url("") center / contain no-repeat) {
+  .harmony-mark::before {
+    content: ''; width: 18px; height: 18px; background: currentColor;
+    mask: url('./harmonyos.svg') center / contain no-repeat;
+  }
+  .landscape {
+    background: var(--mountains);
+    mask: url('./horizon.avif') no-repeat center / 100% 100%;
+  }
+}
 .window {
   display: block; position: relative; margin-inline: auto; cursor: zoom-in; overflow: hidden;
   border-radius: clamp(12px, 1.4vw, 24px); box-shadow: 0 16px 56px var(--shadow);
@@ -213,7 +219,7 @@ dialog::backdrop { background: rgb(8 15 28 / 52%); }
 }
 @media (max-width: 840px) {
   .stage { margin-top: 15vw; }
-  .landscape { mask-image: url('./horizon-small.webp'); }
+  .landscape { mask-image: url('./horizon-small.avif'); }
   h1 { font-size: 6vw; }
   .models, .features { padding-block: 72px; }
   .model-panel { grid-template-columns: 1fr; margin-top: 40px; gap: 32px; }
