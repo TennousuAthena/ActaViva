@@ -306,7 +306,9 @@ check_rpm_cli_and_gui() {
     run_as_tester env ACTAVIVA_HOME="$probe_dir" ACTAVIVA_VOICEPRINTS="$voices_dir" /usr/bin/actaviva list
     test -f "$probe_dir/actaviva.db"
     log "Opening and closing RPM GUI via scripts/linux-close.sh (with CHECK_TINYASR_MAPPED=1)..."
-    run_as_tester env CHECK_TINYASR_MAPPED=1 xvfb-run -a dbus-run-session -- bash "$repo_dir/scripts/linux-close.sh" /usr/bin/actaviva
+    mkdir -p "$diag_dir/close-rpm"
+    chown tester:tester "$diag_dir/close-rpm"
+    run_as_tester env CHECK_TINYASR_MAPPED=1 CLOSE_DIAG_DIR="$diag_dir/close-rpm" xvfb-run -a dbus-run-session -- bash "$repo_dir/scripts/linux-close.sh" /usr/bin/actaviva
 }
 
 check_appimage_cli_and_gui() {
@@ -319,7 +321,9 @@ check_appimage_cli_and_gui() {
     fi
     run_as_tester env APPIMAGE_EXTRACT_AND_RUN=1 ACTAVIVA_HOME="$ai_home" ACTAVIVA_VOICEPRINTS="$ai_voices" "$appimg_work" list
     log "Opening and closing AppImage GUI via scripts/linux-close.sh (with CHECK_TINYASR_MAPPED=1)..."
-    run_as_tester env APPIMAGE_EXTRACT_AND_RUN=1 CHECK_TINYASR_MAPPED=1 xvfb-run -a dbus-run-session -- bash "$repo_dir/scripts/linux-close.sh" "$appimg_work"
+    mkdir -p "$diag_dir/close-appimage"
+    chown tester:tester "$diag_dir/close-appimage"
+    run_as_tester env APPIMAGE_EXTRACT_AND_RUN=1 CHECK_TINYASR_MAPPED=1 CLOSE_DIAG_DIR="$diag_dir/close-appimage" xvfb-run -a dbus-run-session -- bash "$repo_dir/scripts/linux-close.sh" "$appimg_work"
 }
 
 check_rpm_uninstall_and_library() {

@@ -356,6 +356,9 @@ func openMainWindow() *mygo.Window {
 		// Solid neutrals only (DESIGN.md): the page paints the sidebar itself.
 		BackgroundColor: "light-dark(#FFFFFF, #181818)",
 	})
+	mainWindow.OnClose(func(*mygo.CloseEvent) {
+		log.Printf("window: close requested pid=%d", os.Getpid())
+	})
 	mainWindow.OnClosed(func() {
 		windowMu.Lock()
 		mainWindow = nil

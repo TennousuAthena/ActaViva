@@ -76,16 +76,10 @@ jobs:
         shell: powershell
         run: ./scripts/windows-smoke.ps1
 
-  build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+  build-macos:
+    name: macOS
+    runs-on: macos-latest
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: macOS, os: macos-latest, platform: "darwin/arm64" }
-          - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -95,19 +89,9 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
-      - name: Prepare Rust desktop cross-compilation
-        if: runner.os == 'Linux'
-        run: |
-          tools="$RUNNER_TEMP/tinyasr-tools"
-          python3 -m venv "$tools"
-          "$tools/bin/pip" install --timeout 30 --retries 3 cargo-zigbuild==0.25.1 ziglang==0.17.1
-          ln -sf "$("$tools/bin/python" -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent / "zig")')" "$tools/bin/zig"
-          echo "$tools/bin" >> "$GITHUB_PATH"
-          rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
       # MLX compiles its Metal shaders with a toolchain Xcode doesn't come with.
       - name: Install the Metal toolchain
         id: xcode
-        if: runner.os == 'macOS'
         run: |
           echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
           xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
@@ -115,14 +99,12 @@ jobs:
       # The speech engine and its 40 packages take minutes to fetch and
       # compile; MyGo keeps a module's build under the hash of its sources.
       - name: Keep the built Swift modules
-        if: runner.os == 'macOS'
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/native-builds
           key: native-${{ hashFiles('modules/**') }}-${{ steps.xcode.outputs.build }}
           restore-keys: native-
       - name: Test recording and live audio mixing with synthetic samples
-        if: runner.os == 'macOS'
         run: swift test --package-path modules/recorder/swift
       - name: Verify the stable release tag
         if: (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && inputs.stable)
@@ -137,9 +119,53 @@ jobs:
         env:
           MYGO_NATIVE_CACHE: ${{ runner.temp }}/native-builds
           MYGO_UPDATER_PRIVATE_KEY: ${{ env.RELEASE_VERSION != '' && github.ref_type == 'tag' && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
-        run: bun run build -- -platform "${{ matrix.platform }}"
-      - name: Check AAC playback dependencies and the packaged command line
-        if: matrix.name == 'Linux'
+        run: bun run build -- -platform "darwin/arm64"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ActaViva-macOS
+          if-no-files-found: error
+          path: |
+            build/*/ActaViva-*.dmg
+            build/darwin-*/*.tar.gz
+            build/darwin-*/update-*.json
+
+  build-linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      uploaded: ${{ steps.mark-linux-uploaded.outputs.uploaded }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - name: Prepare Rust desktop cross-compilation
+        run: |
+          tools="$RUNNER_TEMP/tinyasr-tools"
+          python3 -m venv "$tools"
+          "$tools/bin/pip" install --timeout 30 --retries 3 cargo-zigbuild==0.25.1 ziglang==0.17.1
+          ln -sf "$("$tools/bin/python" -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent / "zig")')" "$tools/bin/zig"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+          rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+      - name: Verify the stable release tag
+        if: (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && inputs.stable)
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          flags="$(bun scripts/version.ts release "$RELEASE_TAG")"
+          echo "MYGO_LDFLAGS=$flags" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=${RELEASE_TAG#v}+${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ env.RELEASE_VERSION != '' && github.ref_type == 'tag' && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
+        run: bun run build -- -platform "linux/amd64,linux/arm64"
+      - name: Check packaged metadata before uploading Linux artifacts
         run: |
           for arch in amd64 arm64; do
             label="$arch"
@@ -161,6 +187,22 @@ jobs:
             cmp scripts/debian/actaviva-webkit "$pkg/usr/share/actaviva/actaviva-webkit"
             (cd "$pkg" && md5sum --quiet --check DEBIAN/md5sums)
           done
+      # Upload packages before runtime GUI checks so Fedora and 0.8.4 upgrade jobs
+      # still run even if the Ubuntu runtime check fails (the workflow still fails overall).
+      - id: upload-linux
+        uses: actions/upload-artifact@v7
+        with:
+          name: ActaViva-Linux
+          if-no-files-found: error
+          path: |
+            build/*/ActaViva-*.deb
+            build/*/ActaViva-*.rpm
+            build/*/ActaViva-*.AppImage
+            build/linux-*/update-*.json
+      - id: mark-linux-uploaded
+        run: echo "uploaded=true" >> "$GITHUB_OUTPUT"
+      - name: Check RPM dependencies, CLI, and window close for DEB and AppImage
+        run: |
           dir="$(mktemp -d)"
           dpkg-deb -x build/linux-amd64/ActaViva-*-linux-x64.deb "$dir"
           export ACTAVIVA_HOME="$dir/library" ACTAVIVA_VOICEPRINTS="$dir/voices"
@@ -183,24 +225,22 @@ jobs:
             grep -Fxq gstreamer1-plugins-good "$dir/rpm-deps"
             grep -Fxq gstreamer1-plugin-libav "$dir/rpm-deps"
           done
-          xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$dir/usr/bin/actaviva"
+          mkdir -p linux-close-diagnostics/deb linux-close-diagnostics/appimage
+          CLOSE_DIAG_DIR="$PWD/linux-close-diagnostics/deb" \
+            xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$dir/usr/bin/actaviva"
           appdir="$dir/appimage"
           mkdir -p "$appdir"
           APPIMAGE_EXTRACT_AND_RUN=1 build/linux-amd64/ActaViva-*-linux-x64.AppImage --version
           APPIMAGE_EXTRACT_AND_RUN=1 ACTAVIVA_HOME="$appdir/library" ACTAVIVA_VOICEPRINTS="$appdir/voices" build/linux-amd64/ActaViva-*-linux-x64.AppImage list
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$(realpath build/linux-amd64/ActaViva-*-linux-x64.AppImage)"
+          APPIMAGE_EXTRACT_AND_RUN=1 CLOSE_DIAG_DIR="$PWD/linux-close-diagnostics/appimage" \
+            xvfb-run -a dbus-run-session -- bash scripts/linux-close.sh "$(realpath build/linux-amd64/ActaViva-*-linux-x64.AppImage)"
       - uses: actions/upload-artifact@v7
+        if: failure()
         with:
-          name: ActaViva-${{ matrix.name }}
-          if-no-files-found: error
-          path: |
-            build/*/ActaViva-*.dmg
-            build/*/ActaViva-*.deb
-            build/*/ActaViva-*.rpm
-            build/*/ActaViva-*.AppImage
-            build/darwin-*/*.tar.gz
-            build/darwin-*/update-*.json
-            build/linux-*/update-*.json
+          name: linux-close-diagnostics
+          path: linux-close-diagnostics/
+          if-no-files-found: warn
+          retention-days: 7
 
   build-windows:
     name: Windows
@@ -351,30 +391,24 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  upgrade:
-    name: Upgrade 0.8.4 on ${{ matrix.platform }}
-    needs: build
+  upgrade-macos:
+    name: Upgrade 0.8.4 on macOS
+    needs: build-macos
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { platform: Linux, runner: ubuntu-24.04, previous: actaviva_0.8.4_amd64.deb }
-          - { platform: macOS, runner: macos-latest, previous: actaviva-0.8.4-arm64.dmg }
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          name: ActaViva-${{ matrix.platform }}
+          name: ActaViva-macOS
           path: candidate
       - name: Verify the published 0.8.4 package
         shell: bash
         env:
-          PACKAGE: ${{ matrix.previous }}
+          PACKAGE: actaviva-0.8.4-arm64.dmg
         run: |
           set -euo pipefail
           mkdir -p upgrade-diagnostics
@@ -387,20 +421,60 @@ jobs:
           done
           digest=$(tr -d '\r' < SHA256SUMS.txt | awk -v name="$PACKAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
           [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
-          if [[ $RUNNER_OS == macOS ]]; then
-            printf '%s  %s\n' "$digest" "$PACKAGE" | shasum -a 256 -c -
-          else
-            printf '%s  %s\n' "$digest" "$PACKAGE" | sha256sum -c -
-          fi
+          printf '%s  %s\n' "$digest" "$PACKAGE" | shasum -a 256 -c -
       - name: Replace the application from the disk image
-        if: runner.os == 'macOS'
         env:
           UPGRADE_RUNNER: ${{ runner.environment }}
         run: bash scripts/macos-upgrade.sh
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: upgrade-diagnostics-macOS
+          path: |
+            upgrade-diagnostics/install.log
+            upgrade-diagnostics/directories.txt
+            upgrade-diagnostics/registry.json
+            upgrade-diagnostics/package.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  upgrade-linux:
+    name: Upgrade 0.8.4 on Linux
+    needs: build-linux
+    if: >-
+      !cancelled() &&
+      needs.build-linux.outputs.uploaded == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ActaViva-Linux
+          path: candidate
+      - name: Verify the published 0.8.4 package
+        shell: bash
+        env:
+          PACKAGE: actaviva_0.8.4_amd64.deb
+        run: |
+          set -euo pipefail
+          mkdir -p upgrade-diagnostics
+          mkdir previous
+          cd previous
+          trap 'echo "Verification failed at line $LINENO" >> ../upgrade-diagnostics/install.log' ERR
+          url=https://github.com/TennousuAthena/ActaViva/releases/download/v0.8.4
+          for asset in SHA256SUMS.txt "$PACKAGE"; do
+            curl --proto '=https' --fail --silent --show-error --location --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 5 -o "$asset" "$url/$asset"
+          done
+          digest=$(tr -d '\r' < SHA256SUMS.txt | awk -v name="$PACKAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
+          [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
+          printf '%s  %s\n' "$digest" "$PACKAGE" | sha256sum -c -
       - name: Upgrade the system package
         env:
           UPGRADE_RUNNER: ${{ runner.environment }}
-        if: runner.os == 'Linux'
         run: |
           for attempt in 1 2 3; do
             if sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update && \
@@ -414,7 +488,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: upgrade-diagnostics-${{ matrix.platform }}
+          name: upgrade-diagnostics-Linux
           path: |
             upgrade-diagnostics/install.log
             upgrade-diagnostics/directories.txt
@@ -425,8 +499,11 @@ jobs:
 
   fedora-rpm:
     name: Fedora 45 RPM & AppImage
-    needs: build
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
+    needs: build-linux
+    if: >-
+      !cancelled() &&
+      needs.build-linux.outputs.uploaded == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
