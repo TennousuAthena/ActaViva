@@ -268,11 +268,12 @@ function Test-UninstallStateRecords {
     return $entry.KeyName
 }
 # Windows Installer's RegisterProduct writes ARP Uninstall keys for per-user MSIs
-# to HKCU for non-elevated standard users, and to HKLM64 (with UserData under the
-# current user's SID rather than S-1-5-18) when installed by an elevated admin
-# (Privileged=1, e.g. GitHub's runneradmin). Elevated per-user assertions verify
-# total ARP count == 1, valid ProductCode, UserData under $currentSid (not S-1-5-18),
-# and absence of legacy NSIS keys. Group 1 (non-admin) strictly enforces HKCU64 == 1.
+# to HKLM64 (with UserData under the installing user's SID rather than S-1-5-18)
+# for both elevated and non-admin per-user installs on Windows Server / Windows 10+.
+# Elevated per-user assertions verify total ARP count == 1 across all 4 hives, valid
+# ProductCode, UserData under $currentSid (not S-1-5-18), and absence of legacy NSIS
+# keys. Group 1 (non-admin) additionally verifies per-user context via MsiEnumProductsEx
+# and cross-account isolation from the administrator account.
 function Assert-UninstallState {
     param(
         [ValidateSet('ElevatedPerUser', 'PerMachine', 'None')][string]$Scope,
@@ -649,9 +650,12 @@ try {
     Reset-ActaVivaInstallState 'initial'
 
     # 1. NON-ADMINISTRATOR STANDARD USER (RUN FIRST):
-    #    1a. Fresh per-user install (strict HKCU64 == 1, HKLM == 0, Privileged unset)
+    #    1a. Fresh per-user install verified via MsiEnumProductsEx (per-user context,
+    #        actaviva_std SID), 4-hive total ARP == 1, UserData under actaviva_std SID,
+    #        and cross-account isolation verified from the administrator account
     #    1b. Disk-write failure rollback during 0.8.4 takeover (non-elevated NTFS Deny enforced)
     #    1c. 0.8.4 EXE -> 0.9.1 MSI in-place takeover & uninstall
+    #    Each independent sub-item continues on failure so one run reports all results.
     Invoke-TestGroup '1_NonAdmin_PerUser_Install_Takeover_And_DiskRollback' {
         $stdUser = 'actaviva_std'
         $stdPass = 'AvTest!9xK2#mQ7p'
@@ -664,10 +668,12 @@ try {
         & net user $stdUser /delete 2>$null | Out-Null
         & net user $stdUser $stdPass /add /y | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "net user add $stdUser failed ($LASTEXITCODE)" }
+        $stdSid = (New-Object Security.Principal.NTAccount($stdUser)).Translate([Security.Principal.SecurityIdentifier]).Value
         & icacls $stageDir /grant "${stdUser}:(OI)(CI)F" /T /Q | Out-Null
         Start-Service -Name 'seclogon' -ErrorAction SilentlyContinue
 
         $childScript = @'
+param([ValidateSet('Install1a', 'RemainingChecks')][string]$Phase = 'Install1a')
 $ErrorActionPreference = 'Stop'
 $stage = 'C:\Users\Public\actaviva-nonadmin'
 $logDir = "$stage\logs"
@@ -682,8 +688,86 @@ $hkcuWowBase = 'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion'
 $hklmBase = 'HKLM:\Software\Microsoft\Windows\CurrentVersion'
 $hklmWowBase = 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion'
 $userDir = Join-Path $env:LOCALAPPDATA 'Programs\ActaViva'
+$machineDir = Join-Path $env:ProgramFiles 'ActaViva'
 $userPrograms = [Environment]::GetFolderPath('Programs')
+$commonPrograms = [Environment]::GetFolderPath('CommonPrograms')
 $shell = New-Object -ComObject WScript.Shell
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public sealed class MsiProductRecord {
+    public string ProductCode;
+    public uint Context;
+    public string Sid;
+    public string ProductName;
+}
+
+public static class MsiScopeHelper {
+    public const uint MSIINSTALLCONTEXT_USERMANAGED   = 1;
+    public const uint MSIINSTALLCONTEXT_USERUNMANAGED = 2;
+    public const uint MSIINSTALLCONTEXT_MACHINE       = 4;
+    public const uint MSIINSTALLCONTEXT_ALL           = 7;
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiEnumProductsEx(
+        string szProductCode,
+        string szUserSid,
+        uint dwContext,
+        uint dwIndex,
+        StringBuilder szInstalledProductCode,
+        out uint pdwInstalledContext,
+        StringBuilder szSid,
+        ref uint pcchSid);
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiGetProductInfoEx(
+        string szProductCode,
+        string szUserSid,
+        uint dwContext,
+        string szProperty,
+        StringBuilder szValue,
+        ref uint pcchValue);
+
+    public static MsiProductRecord[] FindActaVivaProducts() {
+        var list = new List<MsiProductRecord>();
+        for (uint idx = 0; ; idx++) {
+            var codeBuf = new StringBuilder(64);
+            var sidBuf = new StringBuilder(256);
+            uint sidLen = (uint)sidBuf.Capacity;
+            uint ctx = 0;
+            uint rc = MsiEnumProductsEx(null, null, MSIINSTALLCONTEXT_ALL, idx, codeBuf, out ctx, sidBuf, ref sidLen);
+            if (rc == 259) break; // ERROR_NO_MORE_ITEMS
+            if (rc != 0) throw new InvalidOperationException("MsiEnumProductsEx failed with error " + rc);
+            string code = codeBuf.ToString();
+            string sid = sidBuf.ToString();
+            string querySid = (ctx == MSIINSTALLCONTEXT_MACHINE) ? null : sid;
+            string name = "";
+            foreach (string prop in new[] { "InstalledProductName", "ProductName" }) {
+                var nameBuf = new StringBuilder(256);
+                uint nameLen = (uint)nameBuf.Capacity;
+                uint nrc = MsiGetProductInfoEx(code, querySid, ctx, prop, nameBuf, ref nameLen);
+                if (nrc == 0 && nameBuf.Length > 0) {
+                    name = nameBuf.ToString();
+                    break;
+                }
+            }
+            if (string.Equals(name, "ActaViva", StringComparison.OrdinalIgnoreCase)) {
+                list.Add(new MsiProductRecord {
+                    ProductCode = code,
+                    Context = ctx,
+                    Sid = sid,
+                    ProductName = name
+                });
+            }
+        }
+        return list.ToArray();
+    }
+}
+"@
 
 function Log-Child([string]$msg) {
     $line = "[$([DateTime]::UtcNow.ToString('HH:mm:ss'))] [nonadmin] $msg"
@@ -695,25 +779,96 @@ function Get-Entries($base) {
         $_.PSChildName -in @($oldId, $newId) -or $_.GetValue('DisplayName') -eq 'ActaViva'
     }
 }
-function Dump-Hives($tag) {
+function Get-AllArpEntries {
+    $list = [Collections.Generic.List[hashtable]]::new()
     foreach ($pair in @(@('HKCU64', $hkcuBase), @('HKCU32', $hkcuWowBase), @('HKLM64', $hklmBase), @('HKLM32', $hklmWowBase))) {
-        $es = @(Get-Entries $pair[1])
-        foreach ($e in $es) {
-            Log-Child "[$tag] $($pair[0])\$($e.PSChildName) DisplayName='$($e.GetValue('DisplayName'))' InstallLocation='$($e.GetValue('InstallLocation'))'"
+        foreach ($e in @(Get-Entries $pair[1])) {
+            $list.Add(@{
+                Hive            = $pair[0]
+                KeyName         = $e.PSChildName
+                DisplayName     = [string]$e.GetValue('DisplayName')
+                InstallLocation = [string]$e.GetValue('InstallLocation')
+            })
         }
     }
+    return $list.ToArray()
 }
-function Assert-StrictNonAdminHKCU($tag) {
-    Dump-Hives $tag
-    $cu64 = @(Get-Entries $hkcuBase)
-    $cu32 = @(Get-Entries $hkcuWowBase)
-    $lm64 = @(Get-Entries $hklmBase)
-    $lm32 = @(Get-Entries $hklmWowBase)
-    if ($cu64.Count -ne 1 -or $cu32.Count -ne 0 -or $lm64.Count -ne 0 -or $lm32.Count -ne 0) {
-        throw "Non-admin uninstall entries mismatch ($tag): HKCU64=$($cu64.Count) HKCU32=$($cu32.Count) HKLM64=$($lm64.Count) HKLM32=$($lm32.Count)"
+function Get-ChildUserDataEntries {
+    $list = [Collections.Generic.List[hashtable]]::new()
+    $udRoot = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Installer\UserData'
+    if (Test-Path -LiteralPath $udRoot) {
+        foreach ($sidKey in @(Get-ChildItem -LiteralPath $udRoot -ErrorAction SilentlyContinue)) {
+            $prods = Join-Path $sidKey.PSPath 'Products'
+            if (-not (Test-Path -LiteralPath $prods)) { continue }
+            foreach ($p in @(Get-ChildItem -LiteralPath $prods -ErrorAction SilentlyContinue)) {
+                $props = Get-Item -LiteralPath (Join-Path $p.PSPath 'InstallProperties') -ErrorAction SilentlyContinue
+                if ($props -and $props.GetValue('DisplayName') -eq 'ActaViva') {
+                    $list.Add(@{ SID = $sidKey.PSChildName; ProductHex = $p.PSChildName })
+                }
+            }
+        }
     }
-    if ($cu64[0].PSChildName -notmatch '^\{[0-9A-Fa-f-]+\}$') {
-        throw "Non-admin HKCU entry is not an MSI ProductCode ($tag): $($cu64[0].PSChildName)"
+    return $list.ToArray()
+}
+function Dump-NonAdminState($tag) {
+    $msiProds = @([MsiScopeHelper]::FindActaVivaProducts())
+    $arp = @(Get-AllArpEntries)
+    $ud = @(Get-ChildUserDataEntries)
+    Log-Child "[$tag] MsiEnumProductsEx=$($msiProds.Count) ARP=$($arp.Count) UserData=$($ud.Count)"
+    foreach ($mp in $msiProds) {
+        Log-Child "  [MsiEnumProductsEx] code=$($mp.ProductCode) ctx=$($mp.Context) sid='$($mp.Sid)' name='$($mp.ProductName)'"
+    }
+    foreach ($a in $arp) {
+        Log-Child "  [ARP] $($a.Hive)\$($a.KeyName) DisplayName='$($a.DisplayName)' InstallLocation='$($a.InstallLocation)'"
+    }
+    foreach ($u in $ud) {
+        Log-Child "  [UserData] $($u.SID)\$($u.ProductHex)"
+    }
+}
+function Assert-NonAdminInstalled([string]$tag, [string]$userSid) {
+    Dump-NonAdminState $tag
+    $msiProds = @([MsiScopeHelper]::FindActaVivaProducts())
+    if ($msiProds.Count -ne 1) { throw "Expected 1 ActaViva product from MsiEnumProductsEx ($tag), found $($msiProds.Count)" }
+    $mp = $msiProds[0]
+    if ($mp.Context -notin @(1, 2)) { throw "Expected per-user MSI context (1 or 2) ($tag), got $($mp.Context)" }
+    if ($mp.Sid -ne $userSid) { throw "Expected MsiEnumProductsEx SID '$userSid' ($tag), got '$($mp.Sid)'" }
+    if ($mp.ProductCode -notmatch '^\{[0-9A-Fa-f-]+\}$') { throw "Unexpected ProductCode '$($mp.ProductCode)' ($tag)" }
+
+    $arp = @(Get-AllArpEntries)
+    $legacy = @($arp | Where-Object { $_.KeyName -in @($oldId, $newId) })
+    if ($legacy.Count -ne 0) { throw "Legacy NSIS Uninstall entry remained ($tag): $(($legacy | ForEach-Object { "$($_.Hive)\$($_.KeyName)" }) -join ', ')" }
+    if ($arp.Count -ne 1) { throw "Expected total ARP Uninstall count == 1 across all 4 hives ($tag), found $($arp.Count)" }
+    if ($arp[0].KeyName -ine $mp.ProductCode) { throw "ARP key '$($arp[0].KeyName)' != MsiEnumProductsEx ProductCode '$($mp.ProductCode)' ($tag)" }
+
+    $ud = @(Get-ChildUserDataEntries)
+    $ownUd = @($ud | Where-Object { $_.SID -eq $userSid })
+    $sysUd = @($ud | Where-Object { $_.SID -eq 'S-1-5-18' })
+    if ($ownUd.Count -ne 1) { throw "Expected 1 UserData record under $userSid ($tag), found $($ownUd.Count)" }
+    if ($sysUd.Count -ne 0) { throw "Unexpected per-machine S-1-5-18 UserData record ($tag)" }
+
+    if (-not (Test-Path -LiteralPath "$userDir\ActaViva.exe")) { throw "Non-admin exe missing in $userDir ($tag)" }
+    if (-not (Test-Path -LiteralPath "$userDir\.msi-managed")) { throw "Non-admin .msi-managed missing in $userDir ($tag)" }
+    if (Test-Path -LiteralPath "$machineDir\ActaViva.exe") { throw "Per-machine Program Files exe unexpectedly present ($tag)" }
+
+    $links = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+    if ($links.Count -ne 1 -or $shell.CreateShortcut($links[0].FullName).TargetPath -ne "$userDir\ActaViva.exe") {
+        throw "Non-admin Start Menu shortcut mismatch ($tag, count=$($links.Count))"
+    }
+    $commonLinks = @(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+    if ($commonLinks.Count -ne 0) { throw "Unexpected CommonPrograms shortcut during non-admin install ($tag, count=$($commonLinks.Count))" }
+}
+function Assert-NonAdminUninstalled([string]$tag, [string]$userSid) {
+    Dump-NonAdminState $tag
+    $msiProds = @([MsiScopeHelper]::FindActaVivaProducts())
+    if ($msiProds.Count -ne 0) { throw "Expected 0 ActaViva products from MsiEnumProductsEx after uninstall ($tag), found $($msiProds.Count)" }
+    $arp = @(Get-AllArpEntries)
+    if ($arp.Count -ne 0) { throw "Expected 0 ARP Uninstall entries across all 4 hives after uninstall ($tag), found $($arp.Count)" }
+    $ud = @(Get-ChildUserDataEntries)
+    $ownUd = @($ud | Where-Object { $_.SID -in @($userSid, 'S-1-5-18') })
+    if ($ownUd.Count -ne 0) { throw "Expected 0 UserData records under $userSid / S-1-5-18 after uninstall ($tag), found $($ownUd.Count)" }
+    if (Test-Path -LiteralPath "$userDir\ActaViva.exe") { throw "Non-admin exe remained after uninstall ($tag)" }
+    if (@(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -ne 0) {
+        throw "Non-admin Start Menu shortcut remained after uninstall ($tag)"
     }
 }
 function Run-WaitProc([string]$file, [string]$arguments, [string]$step, [int[]]$expect = @(0), [int]$timeoutSec = 120) {
@@ -737,30 +892,71 @@ function Run-Msi($act, $step, [int[]]$expect = @(0)) {
     $null = Run-WaitProc 'msiexec.exe' $msiArgs $step $expect 120
     return $lf
 }
+function Reset-NonAdminState([string]$reason) {
+    foreach ($mp in @([MsiScopeHelper]::FindActaVivaProducts())) {
+        $rl = "$logDir\NonAdmin_Reset_$reason.msi.log"
+        $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x $($mp.ProductCode) /qn /norestart /l*v `"$rl`"" -PassThru -ErrorAction SilentlyContinue
+        if ($p) {
+            if (-not $p.WaitForExit(90000)) { try { $p.Kill($true) } catch {} }
+            $p.Dispose()
+        }
+    }
+    if (Test-Path -LiteralPath "$userDir\Uninstall.exe") {
+        $p = Start-Process -FilePath "$userDir\Uninstall.exe" -ArgumentList '/S' -PassThru -ErrorAction SilentlyContinue
+        if ($p) {
+            if (-not $p.WaitForExit(60000)) { try { $p.Kill($true) } catch {} }
+            $p.Dispose()
+            Start-Sleep -Seconds 1
+        }
+    }
+    Remove-Item -LiteralPath "$hkcuBase\Uninstall\$oldId" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "$hkcuBase\Uninstall\$newId" -Recurse -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    $userDesktop = [Environment]::GetFolderPath('DesktopDirectory')
+    Remove-Item -LiteralPath (Join-Path $userDesktop 'ActaViva.lnk') -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $userDir) { Remove-Item -LiteralPath $userDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]$identity
 $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-Log-Child "whoami=$(whoami) sid=$($identity.User.Value) isAdmin=$isAdmin LOCALAPPDATA=$env:LOCALAPPDATA"
+$userSid = $identity.User.Value
+Log-Child "phase=$Phase whoami=$(whoami) sid=$userSid isAdmin=$isAdmin LOCALAPPDATA=$env:LOCALAPPDATA"
 if ($isAdmin) { throw 'Expected non-administrator user' }
 
-# 1a. Fresh non-admin per-user MSI install
-$freshLog = Run-Msi '/i' 'NonAdmin_Fresh_Install'
-$privMatch = Select-String -LiteralPath $freshLog -Pattern 'Property\(S\): Privileged = 1' -Quiet
-Log-Child "Privileged=1 in fresh log: $privMatch"
-if ($privMatch) { throw 'Non-admin install unexpectedly ran with Privileged=1' }
-if (-not (Test-Path -LiteralPath "$userDir\ActaViva.exe")) { throw 'Non-admin exe missing' }
-if (-not (Test-Path -LiteralPath "$userDir\.msi-managed")) { throw 'Non-admin .msi-managed missing' }
-Assert-StrictNonAdminHKCU 'fresh-install'
-$links = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
-if ($links.Count -ne 1 -or $shell.CreateShortcut($links[0].FullName).TargetPath -ne "$userDir\ActaViva.exe") {
-    throw "Non-admin Start Menu shortcut mismatch (count=$($links.Count))"
+if ($Phase -eq 'Install1a') {
+    $freshLog = Run-Msi '/i' 'NonAdmin_Fresh_Install'
+    $privMatch = Select-String -LiteralPath $freshLog -Pattern 'Property\(S\): Privileged = 1' -Quiet
+    Log-Child "Privileged=1 in fresh log: $privMatch"
+    if ($privMatch) { throw 'Non-admin install unexpectedly ran with Privileged=1' }
+    Assert-NonAdminInstalled '1a-fresh-install' $userSid
+    Log-Child 'PASS: 1a-install Non-admin fresh per-user install (left installed for admin isolation check)'
+    exit 0
 }
-$null = Run-Msi '/x' 'NonAdmin_Fresh_Uninstall'
-if (Test-Path -LiteralPath "$userDir\ActaViva.exe") { throw 'Non-admin exe remained after uninstall' }
-if (@(Get-Entries $hkcuBase).Count -ne 0) { throw 'Non-admin HKCU uninstall entry remained after uninstall' }
-if (@(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -ne 0) { throw 'Non-admin Start Menu shortcut remained' }
-Log-Child 'PASS: 1a Non-admin fresh per-user install & uninstall'
+
+# Phase RemainingChecks: run independent sub-items (1a-uninstall, 1b-disk-rollback, 1c-takeover)
+# so every sub-item reports its own PASS/FAIL in a single run.
+$subResults = [Collections.Generic.List[hashtable]]::new()
+function Run-SubItem([string]$name, [scriptblock]$body) {
+    Log-Child "--- SUB-ITEM START: $name ---"
+    try {
+        & $body
+        Log-Child "--- SUB-ITEM PASS: $name ---"
+        $subResults.Add(@{ Name = $name; Status = 'PASS'; Error = '' })
+    } catch {
+        $err = "line=$($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
+        Log-Child "--- SUB-ITEM FAIL: $name ($err) ---"
+        $subResults.Add(@{ Name = $name; Status = 'FAIL'; Error = $err })
+    }
+}
+
+# 1a-uninstall: uninstall the fresh 1a install and confirm complete removal
+Run-SubItem '1a_Fresh_Uninstall' {
+    $null = Run-Msi '/x' 'NonAdmin_Fresh_Uninstall'
+    Assert-NonAdminUninstalled '1a-fresh-uninstall' $userSid
+}
+Reset-NonAdminState 'after-1a'
 
 # 1b. Non-admin disk-write failure rollback during 0.8.4 takeover
 # Non-admin user lacks SeRestorePrivilege, so NTFS Deny Write,Delete on ActaViva.exe
@@ -768,61 +964,114 @@ Log-Child 'PASS: 1a Non-admin fresh per-user install & uninstall'
 # via parent directory) deterministically fails InstallFiles while RemoveFiles still
 # deletes Uninstall.exe and .mygo-files (which keep Allow FullControl), forcing a
 # real Windows Installer rollback.
-$null = Run-WaitProc $exe084 '/S' 'NonAdmin_Install_084' @(0) 120
-$oldExeHash = (Get-FileHash "$userDir\ActaViva.exe").Hash
-$oldUninstHash = (Get-FileHash "$userDir\Uninstall.exe").Hash
-if (-not (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId")) { throw 'Non-admin 0.8.4 Uninstall key missing' }
+Run-SubItem '1b_DiskWrite_Rollback' {
+    $null = Run-WaitProc $exe084 '/S' 'NonAdmin_Install_084_For_Rollback' @(0) 120
+    $exePath = "$userDir\ActaViva.exe"
+    $oldExeHash = (Get-FileHash $exePath).Hash
+    $oldUninstHash = (Get-FileHash "$userDir\Uninstall.exe").Hash
+    if (-not (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId")) { throw 'Non-admin 0.8.4 NSIS Uninstall key missing' }
+    $libDir1b = Join-Path $env:APPDATA 'ActaViva'
+    New-Item -ItemType Directory -Path $libDir1b -Force | Out-Null
+    $probe1b = Join-Path $libDir1b 'probe-1b.txt'
+    [IO.File]::WriteAllText($probe1b, 'nonadmin-1b-library-ok', $utf8NoBom)
 
-$everyoneSid = [Security.Principal.SecurityIdentifier]'S-1-1-0'
-$exePath = "$userDir\ActaViva.exe"
-$exeAcl = Get-Acl -LiteralPath $exePath
-$exeDenyUser = New-Object Security.AccessControl.FileSystemAccessRule($identity.User, 'Write,Delete', 'None', 'None', 'Deny')
-$exeDenyAll = New-Object Security.AccessControl.FileSystemAccessRule($everyoneSid, 'Write,Delete', 'None', 'None', 'Deny')
-$exeAcl.AddAccessRule($exeDenyUser)
-$exeAcl.AddAccessRule($exeDenyAll)
-Set-Acl -LiteralPath $exePath -AclObject $exeAcl
-
-$dirAcl = Get-Acl -LiteralPath $userDir
-$dirDenyDelChild = New-Object Security.AccessControl.FileSystemAccessRule($identity.User, 'DeleteSubdirectoriesAndFiles', 'None', 'None', 'Deny')
-$dirDenyDelChildAll = New-Object Security.AccessControl.FileSystemAccessRule($everyoneSid, 'DeleteSubdirectoriesAndFiles', 'None', 'None', 'Deny')
-$dirAcl.AddAccessRule($dirDenyDelChild)
-$dirAcl.AddAccessRule($dirDenyDelChildAll)
-Set-Acl -LiteralPath $userDir -AclObject $dirAcl
-
-try {
-    $rbLog = Run-Msi '/i' 'NonAdmin_Rollback_DiskWrite_Failure' @(1603)
-} finally {
-    $dirAcl.RemoveAccessRule($dirDenyDelChild) | Out-Null
-    $dirAcl.RemoveAccessRule($dirDenyDelChildAll) | Out-Null
-    Set-Acl -LiteralPath $userDir -AclObject $dirAcl
-    $exeAcl.RemoveAccessRule($exeDenyUser) | Out-Null
-    $exeAcl.RemoveAccessRule($exeDenyAll) | Out-Null
+    $everyoneSid = [Security.Principal.SecurityIdentifier]'S-1-1-0'
+    $exeAcl = Get-Acl -LiteralPath $exePath
+    $exeDenyUser = New-Object Security.AccessControl.FileSystemAccessRule($identity.User, 'Write,Delete', 'None', 'None', 'Deny')
+    $exeDenyAll = New-Object Security.AccessControl.FileSystemAccessRule($everyoneSid, 'Write,Delete', 'None', 'None', 'Deny')
+    $exeAcl.AddAccessRule($exeDenyUser)
+    $exeAcl.AddAccessRule($exeDenyAll)
     Set-Acl -LiteralPath $exePath -AclObject $exeAcl
-}
 
-$sawExecInstall = Select-String -LiteralPath $rbLog -Pattern 'Executing op: ActionStart\(Name=InstallFiles' -Quiet
-$sawFileCopy = Select-String -LiteralPath $rbLog -Pattern 'Executing op: FileCopy\(' -Quiet
-$sawRollback = Select-String -LiteralPath $rbLog -Pattern 'Executing op: ActionStart\(Name=Rollback|Rolling back action:|Action: Rollback' -Quiet
-if (-not ($sawExecInstall -and $sawFileCopy)) { throw "Non-admin disk-write rollback log did not execute deferred InstallFiles FileCopy (sawExecInstall=$sawExecInstall sawFileCopy=$sawFileCopy)" }
-if (-not $sawRollback) { throw 'Non-admin disk-write rollback log did not record actual Rollback execution' }
-if ((Get-FileHash $exePath).Hash -ne $oldExeHash) { throw 'Non-admin disk-write rollback altered 0.8.4 ActaViva.exe' }
-if (-not (Test-Path -LiteralPath "$userDir\Uninstall.exe") -or (Get-FileHash "$userDir\Uninstall.exe").Hash -ne $oldUninstHash) {
-    throw 'Non-admin disk-write rollback did not restore 0.8.4 Uninstall.exe'
-}
-if (Test-Path -LiteralPath "$userDir\.msi-managed") { throw 'Non-admin disk-write rollback left .msi-managed behind' }
-if (-not (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId")) { throw 'Non-admin disk-write rollback lost 0.8.4 Uninstall key' }
-Log-Child 'PASS: 1b Non-admin disk-write failure rollback restored 0.8.4 cleanly'
+    $dirAcl = Get-Acl -LiteralPath $userDir
+    $dirDenyDelChild = New-Object Security.AccessControl.FileSystemAccessRule($identity.User, 'DeleteSubdirectoriesAndFiles', 'None', 'None', 'Deny')
+    $dirDenyDelChildAll = New-Object Security.AccessControl.FileSystemAccessRule($everyoneSid, 'DeleteSubdirectoriesAndFiles', 'None', 'None', 'Deny')
+    $dirAcl.AddAccessRule($dirDenyDelChild)
+    $dirAcl.AddAccessRule($dirDenyDelChildAll)
+    Set-Acl -LiteralPath $userDir -AclObject $dirAcl
 
-# 1c. Non-admin 0.8.4 EXE -> 0.9.1 MSI in-place takeover
-$null = Run-Msi '/i' 'NonAdmin_Takeover_084'
-if ((Get-FileHash $exePath).Hash -eq $oldExeHash) { throw 'Non-admin takeover did not overwrite 0.8.4 exe' }
-if (Test-Path -LiteralPath "$userDir\Uninstall.exe") { throw 'Non-admin takeover left Uninstall.exe behind' }
-if (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId") { throw 'Non-admin takeover left dev.actaviva.app Uninstall key behind' }
-Assert-StrictNonAdminHKCU 'takeover-084'
-$null = Run-Msi '/x' 'NonAdmin_Takeover_Uninstall'
-if (Test-Path -LiteralPath $exePath) { throw 'Non-admin takeover uninstall left exe behind' }
-if (@(Get-Entries $hkcuBase).Count -ne 0) { throw 'Non-admin takeover uninstall left HKCU entry behind' }
-Log-Child 'PASS: 1c Non-admin 0.8.4 takeover & uninstall'
+    try {
+        $rbLog = Run-Msi '/i' 'NonAdmin_Rollback_DiskWrite_Failure' @(1603)
+    } finally {
+        try {
+            $dirAcl.RemoveAccessRule($dirDenyDelChild) | Out-Null
+            $dirAcl.RemoveAccessRule($dirDenyDelChildAll) | Out-Null
+            Set-Acl -LiteralPath $userDir -AclObject $dirAcl
+        } catch { Log-Child "warn: failed to restore dir ACL: $($_.Exception.Message)" }
+        try {
+            $exeAcl.RemoveAccessRule($exeDenyUser) | Out-Null
+            $exeAcl.RemoveAccessRule($exeDenyAll) | Out-Null
+            Set-Acl -LiteralPath $exePath -AclObject $exeAcl
+        } catch { Log-Child "warn: failed to restore exe ACL: $($_.Exception.Message)" }
+    }
+
+    Dump-NonAdminState '1b-after-rollback'
+    $sawExecInstall = Select-String -LiteralPath $rbLog -Pattern 'Executing op: ActionStart\(Name=InstallFiles' -Quiet
+    $sawFileCopy = Select-String -LiteralPath $rbLog -Pattern 'Executing op: FileCopy\(' -Quiet
+    $sawRollback = Select-String -LiteralPath $rbLog -Pattern 'Executing op: ActionStart\(Name=Rollback|Rolling back action:|Action: Rollback' -Quiet
+    if (-not ($sawExecInstall -and $sawFileCopy)) { throw "Non-admin disk-write rollback log did not execute deferred InstallFiles FileCopy (sawExecInstall=$sawExecInstall sawFileCopy=$sawFileCopy)" }
+    if (-not $sawRollback) { throw 'Non-admin disk-write rollback log did not record actual Rollback execution' }
+    if ((Get-FileHash $exePath).Hash -ne $oldExeHash) { throw 'Non-admin disk-write rollback altered 0.8.4 ActaViva.exe' }
+    if (-not (Test-Path -LiteralPath "$userDir\Uninstall.exe") -or (Get-FileHash "$userDir\Uninstall.exe").Hash -ne $oldUninstHash) {
+        throw 'Non-admin disk-write rollback did not restore 0.8.4 Uninstall.exe'
+    }
+    if (Test-Path -LiteralPath "$userDir\.msi-managed") { throw 'Non-admin disk-write rollback left .msi-managed behind' }
+    if (-not (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId")) { throw 'Non-admin disk-write rollback lost 0.8.4 Uninstall key' }
+    if (@([MsiScopeHelper]::FindActaVivaProducts()).Count -ne 0) { throw 'Non-admin disk-write rollback left MSI product registered' }
+    $arpAfterRb = @(Get-AllArpEntries)
+    if ($arpAfterRb.Count -ne 1 -or $arpAfterRb[0].KeyName -ne $oldId) {
+        throw "Non-admin disk-write rollback expected only $oldId ARP entry, found $($arpAfterRb.Count)"
+    }
+    $udAfterRb = @(Get-ChildUserDataEntries | Where-Object { $_.SID -in @($userSid, 'S-1-5-18') })
+    if ($udAfterRb.Count -ne 0) { throw "Non-admin disk-write rollback left $($udAfterRb.Count) UserData records behind" }
+    $linksAfterRb = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+    if ($linksAfterRb.Count -ne 1 -or $shell.CreateShortcut($linksAfterRb[0].FullName).TargetPath -ne $exePath) {
+        throw "Non-admin disk-write rollback damaged Start Menu shortcut (count=$($linksAfterRb.Count))"
+    }
+    if (-not (Test-Path -LiteralPath $probe1b) -or [IO.File]::ReadAllText($probe1b) -ne 'nonadmin-1b-library-ok') {
+        throw 'Non-admin disk-write rollback damaged library data'
+    }
+}
+Reset-NonAdminState 'after-1b'
+
+# 1c. Non-admin 0.8.4 EXE -> 0.9.1 MSI in-place takeover & uninstall
+Run-SubItem '1c_Takeover_084_And_Uninstall' {
+    $null = Run-WaitProc $exe084 '/S' 'NonAdmin_Install_084_For_Takeover' @(0) 120
+    $exePath = "$userDir\ActaViva.exe"
+    $oldExeHash = (Get-FileHash $exePath).Hash
+    if (-not (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId")) { throw 'Non-admin 0.8.4 NSIS Uninstall key missing before takeover' }
+    $libDir1c = Join-Path $env:APPDATA 'ActaViva'
+    New-Item -ItemType Directory -Path $libDir1c -Force | Out-Null
+    $probe1c = Join-Path $libDir1c 'probe-1c.txt'
+    [IO.File]::WriteAllText($probe1c, 'nonadmin-1c-library-ok', $utf8NoBom)
+
+    $null = Run-Msi '/i' 'NonAdmin_Takeover_084'
+    if ((Get-FileHash $exePath).Hash -eq $oldExeHash) { throw 'Non-admin takeover did not overwrite 0.8.4 exe' }
+    if (Test-Path -LiteralPath "$userDir\Uninstall.exe") { throw 'Non-admin takeover left Uninstall.exe behind' }
+    if (Test-Path -LiteralPath "$hkcuBase\Uninstall\$oldId") { throw 'Non-admin takeover left dev.actaviva.app Uninstall key behind' }
+    Assert-NonAdminInstalled '1c-takeover-084' $userSid
+    if (-not (Test-Path -LiteralPath $probe1c) -or [IO.File]::ReadAllText($probe1c) -ne 'nonadmin-1c-library-ok') {
+        throw 'Non-admin takeover damaged library data'
+    }
+
+    $null = Run-Msi '/x' 'NonAdmin_Takeover_Uninstall'
+    Assert-NonAdminUninstalled '1c-takeover-uninstall' $userSid
+    if (-not (Test-Path -LiteralPath $probe1c) -or [IO.File]::ReadAllText($probe1c) -ne 'nonadmin-1c-library-ok') {
+        throw 'Non-admin uninstall damaged library data'
+    }
+}
+Reset-NonAdminState 'after-1c'
+
+$failedSubs = @($subResults | Where-Object { $_.Status -ne 'PASS' })
+Log-Child '=== NON-ADMIN SUB-ITEM SUMMARY ==='
+foreach ($sr in $subResults) {
+    $l = "  [$($sr.Status)] $($sr.Name)"
+    if ($sr.Error) { $l += " -- $($sr.Error)" }
+    Log-Child $l
+}
+if ($failedSubs.Count -gt 0) {
+    throw "Non-admin sub-items failed: $(($failedSubs | ForEach-Object { $_.Name }) -join ', ')"
+}
 Log-Child 'ALL NON-ADMIN CHECKS PASSED'
 '@
         Set-Content -LiteralPath "$stageDir\run-nonadmin.ps1" -Value $childScript -Encoding utf8
@@ -848,10 +1097,11 @@ Log-Child 'ALL NON-ADMIN CHECKS PASSED'
         New-ItemProperty -LiteralPath $installerPolicyKey -Name 'DisableMSI' -PropertyType DWord -Value 0 -Force | Out-Null
         Write-Step "Set DisableMSI=0 for non-admin desktop simulation (origKeyExisted=$policyKeyExisted origValueExists=$origDisableMsiExists origValue=$origDisableMsiValue)"
 
-        try {
+        $invokeNonAdminPhase = {
+            param([string]$phaseName)
             $secPwd = ConvertTo-SecureString $stdPass -AsPlainText -Force
             $pwshExe = (Get-Command pwsh).Source
-            $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe, "-NoProfile -ExecutionPolicy Bypass -File `"$stageDir\run-nonadmin.ps1`"")
+            $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe, "-NoProfile -ExecutionPolicy Bypass -File `"$stageDir\run-nonadmin.ps1`" -Phase $phaseName")
             $psi.UseShellExecute = $false
             $psi.LoadUserProfile = $true
             $psi.UserName = $stdUser
@@ -864,18 +1114,55 @@ Log-Child 'ALL NON-ADMIN CHECKS PASSED'
                 $outTask = $proc.StandardOutput.ReadToEndAsync()
                 $errTask = $proc.StandardError.ReadToEndAsync()
                 if (-not $proc.WaitForExit(240000)) {
-                    Dump-RelevantProcesses 'non-admin helper timeout (240s)'
+                    Dump-RelevantProcesses "non-admin $phaseName timeout (240s)"
                     $proc.Kill($true)
-                    throw 'Non-admin helper timed out after 240s'
+                    throw "Non-admin helper ($phaseName) timed out after 240s"
                 }
                 $null = [Threading.Tasks.Task]::WaitAll(@($outTask, $errTask), 10000)
                 $stdOut = if ($outTask.IsCompletedSuccessfully) { $outTask.Result } else { Read-TextShared "$stageDir\logs\nonadmin-child.log" }
                 $stdErr = if ($errTask.IsCompletedSuccessfully) { $errTask.Result } else { '' }
-                Set-Content -LiteralPath "$logs\nonadmin.log" -Value ($stdOut + "`n--- STDERR ---`n" + $stdErr) -Encoding utf8
+                [IO.File]::AppendAllText("$logs\nonadmin.log", "=== PHASE $phaseName ===`r`n$stdOut`r`n--- STDERR ---`r`n$stdErr`r`n", $utf8NoBom)
                 foreach ($line in ($stdOut -split "`r?`n")) { if ($line) { Write-Step "  $line" } }
-                if ($stdErr.Trim()) { Write-Step "  [nonadmin stderr] $($stdErr.Trim())" }
-                Assert-True ($proc.ExitCode -eq 0) "Non-admin test failed with exit $($proc.ExitCode)"
+                if ($stdErr.Trim()) { Write-Step "  [nonadmin $phaseName stderr] $($stdErr.Trim())" }
+                return $proc.ExitCode
             } finally { $proc.Dispose() }
+        }
+
+        $nonAdminFailures = [Collections.Generic.List[string]]::new()
+        try {
+            $rc1 = & $invokeNonAdminPhase 'Install1a'
+            if ($rc1 -ne 0) {
+                $nonAdminFailures.Add("Install1a exited $rc1")
+            } else {
+                # Admin-side cross-account isolation check while actaviva_std has ActaViva installed:
+                # administrator's Start Menu, CommonPrograms, %LOCALAPPDATA%\Programs, and Program Files
+                # must NOT contain ActaViva, and UserData must belong only to actaviva_std's SID.
+                try {
+                    $adminMenuLinks = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+                    $commonMenuLinks = @(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
+                    Assert-True ($adminMenuLinks.Count -eq 0) "Admin Start Menu unexpectedly has ActaViva shortcut during non-admin install (count=$($adminMenuLinks.Count))"
+                    Assert-True ($commonMenuLinks.Count -eq 0) "Common Start Menu unexpectedly has ActaViva shortcut during non-admin install (count=$($commonMenuLinks.Count))"
+                    Assert-True (-not (Test-Path -LiteralPath (Join-Path $defaultUserDir 'ActaViva.exe'))) "Admin LOCALAPPDATA\\Programs unexpectedly has ActaViva.exe during non-admin install"
+                    Assert-True (-not (Test-Path -LiteralPath (Join-Path $defaultMachineDir 'ActaViva.exe'))) "Program Files unexpectedly has ActaViva.exe during non-admin install"
+                    $adminViewUd = @(Get-UserDataRecords)
+                    $stdUd = @($adminViewUd | Where-Object { $_.SID -eq $stdSid })
+                    $adminUd = @($adminViewUd | Where-Object { $_.SID -eq $currentSid })
+                    $sysUd = @($adminViewUd | Where-Object { $_.SID -eq 'S-1-5-18' })
+                    Assert-True ($stdUd.Count -eq 1) "Admin view expected 1 UserData record under actaviva_std SID $stdSid, found $($stdUd.Count)"
+                    Assert-True ($adminUd.Count -eq 0) "Admin view unexpectedly found UserData under admin SID $currentSid"
+                    Assert-True ($sysUd.Count -eq 0) "Admin view unexpectedly found per-machine S-1-5-18 UserData during non-admin install"
+                    Write-Step "PASS: Admin cross-account isolation verified (admin Start Menu=0, CommonPrograms=0, admin LOCALAPPDATA=absent, UserData only under $stdSid)"
+                } catch {
+                    $nonAdminFailures.Add("AdminIsolationCheck: $($_.Exception.Message)")
+                }
+            }
+
+            $rc2 = & $invokeNonAdminPhase 'RemainingChecks'
+            if ($rc2 -ne 0) {
+                $nonAdminFailures.Add("RemainingChecks exited $rc2")
+            }
+
+            Assert-True ($nonAdminFailures.Count -eq 0) ("Non-admin group failed: " + ($nonAdminFailures -join '; '))
         } finally {
             if ($origDisableMsiExists) {
                 New-ItemProperty -LiteralPath $installerPolicyKey -Name 'DisableMSI' -PropertyType DWord -Value $origDisableMsiValue -Force | Out-Null
