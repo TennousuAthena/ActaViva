@@ -21,6 +21,7 @@ jobs:
   check:
     name: Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -31,7 +32,9 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - name: Install ffmpeg, for the audio tests
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: |
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --fix-missing ffmpeg
       - name: gofmt
         run: |
           unformatted="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
@@ -49,6 +52,7 @@ jobs:
   windows-tests:
     name: Windows native tests
     runs-on: windows-2022
+    timeout-minutes: 25
     env:
       CGO_ENABLED: "0"
     steps:
@@ -69,6 +73,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -89,7 +94,7 @@ jobs:
         run: |
           tools="$RUNNER_TEMP/tinyasr-tools"
           python3 -m venv "$tools"
-          "$tools/bin/pip" install cargo-zigbuild==0.25.1 ziglang==0.17.1
+          "$tools/bin/pip" install --timeout 30 --retries 3 cargo-zigbuild==0.25.1 ziglang==0.17.1
           ln -sf "$("$tools/bin/python" -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent / "zig")')" "$tools/bin/zig"
           echo "$tools/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
@@ -157,7 +162,8 @@ jobs:
           echo "$version"
           if [ -n "${RELEASE_VERSION:-}" ]; then test "$version" = "actaviva $RELEASE_VERSION"; fi
           "$dir/usr/bin/actaviva" list
-          sudo apt-get update && sudo apt-get install -y rpm xvfb xdotool x11-utils openbox dbus-x11 libwebkitgtk-6.0-4
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --fix-missing rpm xvfb xdotool x11-utils openbox dbus-x11 libwebkitgtk-6.0-4
           for arch in amd64 arm64; do
             label="$arch"
             if [ "$arch" = amd64 ]; then label=x64; fi
@@ -187,6 +193,7 @@ jobs:
   build-windows:
     name: Windows
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -200,12 +207,10 @@ jobs:
         run: |
           tools="$RUNNER_TEMP/tinyasr-tools"
           python3 -m venv "$tools"
-          "$tools/bin/pip" install cargo-zigbuild==0.25.1 ziglang==0.17.1
+          "$tools/bin/pip" install --timeout 30 --retries 3 cargo-zigbuild==0.25.1 ziglang==0.17.1
           ln -sf "$("$tools/bin/python" -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent / "zig")')" "$tools/bin/zig"
           echo "$tools/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm
-      - name: Install NSIS, for the Windows installers
-        run: sudo apt-get update && sudo apt-get install -y nsis
       - name: Verify the stable release tag
         if: (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && inputs.stable)
         env:
@@ -216,15 +221,19 @@ jobs:
           echo "MYGO_LDFLAGS=$flags" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION=${RELEASE_TAG#v}+${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
       - name: Build
-        env:
-          MYGO_UPDATER_PRIVATE_KEY: ${{ env.RELEASE_VERSION != '' && github.ref_type == 'tag' && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
-        run: bun run build -- -platform "windows/amd64,windows/arm64"
+        run: bun run build -- -platform "windows/amd64,windows/arm64" -skip-installer
+      - name: Verify Windows portable ZIPs and absence of setup EXE / update manifests
+        run: |
+          for arch in x64 arm64; do
+            zips=(build/windows-*/ActaViva-*-windows-"$arch"-portable.zip)
+            test "${#zips[@]}" -eq 1 && test -f "${zips[0]}"
+          done
+          test -z "$(find build -maxdepth 2 \( -name '*-setup-*.exe' -o -name 'update-windows-*.json' \) -print)"
       - uses: actions/upload-artifact@v7
         with:
           name: ActaViva-Windows
           if-no-files-found: error
           path: |
-            build/*/*-setup-*.exe
             build/*/ActaViva-*-portable.zip
       - uses: actions/upload-artifact@v7
         with:
@@ -241,12 +250,23 @@ jobs:
     name: Windows MSI
     needs: build-windows
     runs-on: windows-2022
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           name: ActaViva-Windows-Binaries
           path: build
+      - name: Verify stable release version embedded in Windows binary
+        if: (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && inputs.stable)
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          $expected = "actaviva $($env:RELEASE_TAG.TrimStart('v'))+$($env:GITHUB_SHA.Substring(0, 7))"
+          $actual = (& build\windows-amd64\ActaViva.exe --version).Trim()
+          Write-Host "Windows binary version: $actual (expected: $expected)"
+          if ($actual -ne $expected) { throw "Stable version mismatch: got '$actual', expected '$expected'" }
       - name: Build x64 and ARM64 MSI packages with WiX 5.0.2
         shell: pwsh
         run: ./scripts/windows/build-msi.ps1 -BinariesRoot build -OutDir build/windows-msi -LogDir build/windows-msi-logs
@@ -261,8 +281,10 @@ jobs:
         if: always()
         with:
           name: ActaViva-Windows-MSI
-          if-no-files-found: warn
-          path: build/windows-msi/ActaViva-*-windows-*.msi
+          if-no-files-found: error
+          path: |
+            build/windows-msi/ActaViva-*-windows-x64.msi
+            build/windows-msi/ActaViva-*-windows-arm64.msi
 
   windows-msi-tests:
     name: Windows MSI & Portable E2E
@@ -295,8 +317,8 @@ jobs:
           fetch_verified() {
             local tag=$1 asset=$2 sums="SHA256SUMS-$1.txt"
             local url="https://github.com/TennousuAthena/ActaViva/releases/download/$tag"
-            curl --proto '=https' --fail --silent --show-error --location --retry 3 -o "$sums" "$url/SHA256SUMS.txt"
-            curl --proto '=https' --fail --silent --show-error --location --retry 3 -o "$asset" "$url/$asset"
+            curl --proto '=https' --fail --silent --show-error --location --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 5 -o "$sums" "$url/SHA256SUMS.txt"
+            curl --proto '=https' --fail --silent --show-error --location --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 5 -o "$asset" "$url/$asset"
             local digest
             digest=$(tr -d '\r' < "$sums" | awk -v name="$asset" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
             [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
@@ -349,7 +371,7 @@ jobs:
           trap 'echo "Verification failed at line $LINENO" >> ../upgrade-diagnostics/install.log' ERR
           url=https://github.com/TennousuAthena/ActaViva/releases/download/v0.8.4
           for asset in SHA256SUMS.txt "$PACKAGE"; do
-            curl --proto '=https' --fail --silent --show-error --location --retry 3 -o "$asset" "$url/$asset"
+            curl --proto '=https' --fail --silent --show-error --location --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 5 -o "$asset" "$url/$asset"
           done
           digest=$(tr -d '\r' < SHA256SUMS.txt | awk -v name="$PACKAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
           [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
@@ -368,61 +390,13 @@ jobs:
           UPGRADE_RUNNER: ${{ runner.environment }}
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xdotool x11-utils openbox dbus-x11 jq wmctrl busybox-static
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --fix-missing xvfb xdotool x11-utils openbox dbus-x11 jq wmctrl busybox-static
           xvfb-run -a dbus-run-session -- bash scripts/linux-upgrade.sh
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: upgrade-diagnostics-${{ matrix.platform }}
-          path: |
-            upgrade-diagnostics/install.log
-            upgrade-diagnostics/directories.txt
-            upgrade-diagnostics/registry.json
-            upgrade-diagnostics/package.txt
-          if-no-files-found: warn
-          retention-days: 7
-
-  windows-upgrade:
-    name: Upgrade 0.8.4 on Windows
-    needs: build-windows
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
-    runs-on: windows-2022
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: ActaViva-Windows
-          path: candidate
-      - name: Verify the published 0.8.4 package
-        shell: bash
-        env:
-          PACKAGE: actaviva-setup-0.8.4-amd64.exe
-        run: |
-          set -euo pipefail
-          mkdir -p upgrade-diagnostics
-          mkdir previous
-          cd previous
-          trap 'echo "Verification failed at line $LINENO" >> ../upgrade-diagnostics/install.log' ERR
-          url=https://github.com/TennousuAthena/ActaViva/releases/download/v0.8.4
-          for asset in SHA256SUMS.txt "$PACKAGE"; do
-            curl --proto '=https' --fail --silent --show-error --location --retry 3 -o "$asset" "$url/$asset"
-          done
-          digest=$(tr -d '\r' < SHA256SUMS.txt | awk -v name="$PACKAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2); if ($2 == name) print $1}')
-          [[ $digest =~ ^[a-fA-F0-9]{64}$ ]]
-          printf '%s  %s\n' "$digest" "$PACKAGE" | sha256sum -c -
-      - name: Upgrade the per-user installation
-        shell: pwsh
-        env:
-          UPGRADE_RUNNER: ${{ runner.environment }}
-        run: ./scripts/windows-upgrade.ps1
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: upgrade-diagnostics-Windows
           path: |
             upgrade-diagnostics/install.log
             upgrade-diagnostics/directories.txt

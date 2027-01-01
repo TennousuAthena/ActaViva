@@ -1320,19 +1320,29 @@ Log-Child 'ALL NON-ADMIN CHECKS PASSED'
         Assert-True ($commonLinks.Count -eq 1) "Expected 1 per-machine Start Menu shortcut, found $($commonLinks.Count)"
         Assert-True ($userLinksDuringMachine.Count -eq 0) "Unexpected per-user Start Menu shortcut during per-machine install ($($userLinksDuringMachine.Count))"
         Assert-True ($shell.CreateShortcut($commonLinks[0].FullName).TargetPath -eq (Join-Path $defaultMachineDir 'ActaViva.exe')) "Per-machine Start Menu shortcut target mismatch: $($shell.CreateShortcut($commonLinks[0].FullName).TargetPath)"
-        Assert-True ((Read-Reg 'HKLM:\Software\Classes\actaviva\shell\open\command' '') -eq "`"$defaultMachineDir\ActaViva.exe`" `"%1`"") 'Per-machine URL handler missing'
+        Assert-True ((Read-Reg 'HKLM:\Software\Classes\actaviva\shell\open\command' '') -eq "`"$defaultMachineDir\ActaViva.exe`" `"%1`"") 'Per-machine actaviva URL handler missing'
+        Assert-True ((Read-Reg 'HKLM:\Software\Classes\jide\shell\open\command' '') -eq "`"$defaultMachineDir\ActaViva.exe`" `"%1`"") 'Per-machine jide URL handler missing'
         Invoke-Msi '/x' $CandidateMSI 'ALLUSERS=1' 'Fresh_PerMachine_Uninstall'
         $null = Assert-UninstallState -Scope None -Context 'after Fresh_PerMachine_Uninstall'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $defaultMachineDir 'ActaViva.exe'))) 'Per-machine MSI exe remained after uninstall'
         Assert-True (@(Get-ChildItem -LiteralPath $commonPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -eq 0) 'Per-machine Start Menu shortcut remained after uninstall'
+        Assert-True (-not (Test-Path -LiteralPath 'HKLM:\Software\Classes\actaviva')) 'Per-machine actaviva URL handler remained after uninstall'
+        Assert-True (-not (Test-Path -LiteralPath 'HKLM:\Software\Classes\jide')) 'Per-machine jide URL handler remained after uninstall'
         Assert-OtherStartupUntouched 'after fresh per-machine uninstall'
     }
 
-    # 5. IN-PLACE TAKEOVER FROM 0.8.4 (DEFAULT & CUSTOM DIR, LOGIN ENABLED/DISABLED)
+    # 5. IN-PLACE TAKEOVER FROM 0.8.4 (DEFAULT & CUSTOM DIR, LOGIN ENABLED/DISABLED/ABSENT)
     Invoke-TestGroup '5_Takeover_084_Default_And_Custom' {
-        foreach ($loc in 'default', 'custom') {
-            $loginMode = if ($loc -eq 'default') { 'enabled' } else { 'disabled' }
-            $fx = Join-Path $root "takeover-084-$loc"
+        $takeoverCases = @(
+            @{ Loc = 'default'; Mode = 'enabled'  },
+            @{ Loc = 'custom';  Mode = 'disabled' },
+            @{ Loc = 'default'; Mode = 'absent'   }
+        )
+        foreach ($tc in $takeoverCases) {
+            $loc = $tc.Loc
+            $loginMode = $tc.Mode
+            $tag = "$loc-$loginMode"
+            $fx = Join-Path $root "takeover-084-$tag"
             $homeDir = "$fx\library"; $vpDir = "$fx\voices"; $cfgDir = "$fx\config"
             $dir = if ($loc -eq 'custom') { "$fx\Studio App" } else { $defaultUserDir }
             $exe = "$dir\ActaViva.exe"
@@ -1344,7 +1354,7 @@ Log-Child 'ALL NON-ADMIN CHECKS PASSED'
             [IO.File]::WriteAllText("$homeDir\settings.json", '{"guide":"done","agent_net":"off","languages":true,"auto_check_updates":false}')
 
             $opt = if ($loc -eq 'custom') { "/S /D=$dir" } else { '/S' }
-            Invoke-Proc $Previous084Exe $opt "Install_084_$loc"
+            Invoke-Proc $Previous084Exe $opt "Install_084_$tag"
             $sc = $shell.CreateShortcut("$desktop\ActaViva.lnk"); $sc.TargetPath = $exe; $sc.Save()
             $userKeepFile = "$dir\user-keep.txt"
             $userKeepSub = "$dir\user-sub\keep.txt"
@@ -1358,65 +1368,102 @@ Log-Child 'ALL NON-ADMIN CHECKS PASSED'
             $oldExeHash = (Get-FileHash $exe).Hash
             $oldSqliteHash = (Get-FileHash "$dir\Sqlitecore.dll").Hash
             Open-And-Close-GUI $exe $homeDir $vpDir $cfgDir $false "$cfgDir\$oldId\window-state.json"
+            Assert-True (-not (Test-Path -LiteralPath "$cfgDir\$newId")) "New window-state dir unexpectedly existed before takeover ($tag)"
 
             $stateFile = "$cfgDir\$oldId\window-state.json"
             $st = Get-Content $stateFile -Raw | ConvertFrom-Json -AsHashtable
+            Assert-True ($st.main.width -gt 0 -and $st.main.height -gt 0) "Missing original window dimensions ($tag)"
             $st['upgradeProbe'] = $st.main
             $st | ConvertTo-Json -Depth 5 | Set-Content $stateFile -Encoding utf8NoBOM
 
-            $flag = [byte[]]::new(12); $flag[0] = if ($loginMode -eq 'enabled') { 2 } else { 3 }
-            New-ItemProperty "$hkcuBase\Run" -Name $oldId -PropertyType String -Value $loginCmd -Force | Out-Null
-            New-ItemProperty "$hkcuBase\Explorer\StartupApproved\Run" -Name $oldId -PropertyType Binary -Value $flag -Force | Out-Null
+            $flag = $null
+            if ($loginMode -ne 'absent') {
+                $flag = [byte[]]::new(12); $flag[0] = if ($loginMode -eq 'enabled') { 2 } else { 3 }
+                New-ItemProperty "$hkcuBase\Run" -Name $oldId -PropertyType String -Value $loginCmd -Force | Out-Null
+                New-ItemProperty "$hkcuBase\Explorer\StartupApproved\Run" -Name $oldId -PropertyType Binary -Value $flag -Force | Out-Null
+            } else {
+                Remove-ItemProperty "$hkcuBase\Run" -Name $oldId -ErrorAction SilentlyContinue
+                Remove-ItemProperty "$hkcuBase\Run" -Name $newId -ErrorAction SilentlyContinue
+                Remove-ItemProperty "$hkcuBase\Explorer\StartupApproved\Run" -Name $oldId -ErrorAction SilentlyContinue
+                Remove-ItemProperty "$hkcuBase\Explorer\StartupApproved\Run" -Name $newId -ErrorAction SilentlyContinue
+            }
 
             # Per-machine MSI must refuse while current user has legacy per-user EXE.
-            Invoke-Msi '/i' $CandidateMSI 'ALLUSERS=1' "Block_PerMachine_Over_084_$loc" @(1603)
-            Assert-True ((Get-FileHash $exe).Hash -eq $oldExeHash) 'Blocked per-machine MSI modified old EXE'
+            if ($loginMode -ne 'absent') {
+                Invoke-Msi '/i' $CandidateMSI 'ALLUSERS=1' "Block_PerMachine_Over_084_$tag" @(1603)
+                Assert-True ((Get-FileHash $exe).Hash -eq $oldExeHash) 'Blocked per-machine MSI modified old EXE'
+            }
 
             # Per-user MSI takes over in place.
-            Invoke-Msi '/i' $CandidateMSI '' "Takeover_084_$loc"
-            $null = Assert-UninstallState -Scope ElevatedPerUser -Context "after Takeover_084_$loc"
-            Assert-True ((Get-FileHash $exe).Hash -ne $oldExeHash) "ActaViva.exe not overwritten ($loc)"
-            Assert-True ((Get-FileHash "$dir\Sqlitecore.dll").Hash -ne $oldSqliteHash -or (Test-Path "$dir\tinyasr.dll")) "DLLs not updated ($loc)"
-            Assert-True (Test-Path -LiteralPath "$dir\.msi-managed") "MSI marker missing ($loc)"
-            Assert-True (-not (Test-Path -LiteralPath "$dir\Uninstall.exe")) "Legacy Uninstall.exe remained ($loc)"
-            Assert-True (-not (Test-Path -LiteralPath "$dir\.mygo-files")) "Legacy .mygo-files remained ($loc)"
+            Invoke-Msi '/i' $CandidateMSI '' "Takeover_084_$tag"
+            $null = Assert-UninstallState -Scope ElevatedPerUser -Context "after Takeover_084_$tag"
+            Assert-True ((Get-FileHash $exe).Hash -ne $oldExeHash) "ActaViva.exe not overwritten ($tag)"
+            Assert-True ((Get-FileHash "$dir\Sqlitecore.dll").Hash -ne $oldSqliteHash -or (Test-Path "$dir\tinyasr.dll")) "DLLs not updated ($tag)"
+            Assert-True (Test-Path -LiteralPath "$dir\.msi-managed") "MSI marker missing ($tag)"
+            Assert-True (-not (Test-Path -LiteralPath "$dir\Uninstall.exe")) "Legacy Uninstall.exe remained ($tag)"
+            Assert-True (-not (Test-Path -LiteralPath "$dir\.mygo-files")) "Legacy .mygo-files remained ($tag)"
             if ($loc -eq 'custom') {
                 Assert-True ((Test-Path -LiteralPath $userKeepFile) -and (Get-FileHash $userKeepFile).Hash -eq $userKeepHash) 'Custom dir user file deleted during takeover'
                 Assert-True ((Test-Path -LiteralPath $userKeepSub) -and (Get-FileHash $userKeepSub).Hash -eq $userKeepSubHash) 'Custom dir user subfolder file deleted during takeover'
                 Assert-True (-not (Test-Path -LiteralPath "$defaultUserDir\ActaViva.exe")) 'Custom-dir takeover also created default dir copy'
             }
             $smLinks = @(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File)
-            Assert-True ($smLinks.Count -eq 1 -and $shell.CreateShortcut($smLinks[0].FullName).TargetPath -eq $exe) "Start Menu shortcut mismatch ($loc)"
+            Assert-True ($smLinks.Count -eq 1 -and $smLinks[0].Name -eq 'ActaViva.lnk' -and $shell.CreateShortcut($smLinks[0].FullName).TargetPath -eq $exe) "Start Menu shortcut mismatch ($tag)"
+            foreach ($scheme in 'actaviva', 'jide') {
+                Assert-True ((Read-Reg "HKCU:\Software\Classes\$scheme\shell\open\command" '') -eq "`"$exe`" `"%1`"") "URL handler $scheme mismatch after takeover ($tag)"
+            }
             foreach ($ext in $extensions) {
-                Assert-True ($null -ne (Read-Reg "HKCU:\Software\Classes\.$ext\OpenWithProgids" "$newId.$ext")) "Missing new OpenWith $ext"
-                Assert-True ($null -eq (Read-Reg "HKCU:\Software\Classes\.$ext\OpenWithProgids" "$oldId.$ext")) "Duplicate old OpenWith $ext"
+                Assert-True (Test-Path -LiteralPath "HKCU:\Software\Classes\$newId.$ext") "Missing new ProgID $newId.$ext ($tag)"
+                Assert-True (-not (Test-Path -LiteralPath "HKCU:\Software\Classes\$oldId.$ext")) "Legacy ProgID $oldId.$ext remained ($tag)"
+                Assert-True ($null -ne (Read-Reg "HKCU:\Software\Classes\.$ext\OpenWithProgids" "$newId.$ext")) "Missing new OpenWith $ext ($tag)"
+                Assert-True ($null -eq (Read-Reg "HKCU:\Software\Classes\.$ext\OpenWithProgids" "$oldId.$ext")) "Duplicate old OpenWith $ext ($tag)"
             }
 
             Open-And-Close-GUI $exe $homeDir $vpDir $cfgDir $true "$cfgDir\$newId\window-state.json"
-            Assert-True (-not (Test-Path -LiteralPath $stateFile)) 'Old window-state.json not migrated'
+            Assert-True (-not (Test-Path -LiteralPath $stateFile)) "Old window-state.json not migrated ($tag)"
             $after = Get-Content "$cfgDir\$newId\window-state.json" -Raw | ConvertFrom-Json
-            Assert-True ($after.upgradeProbe.width -eq $st.main.width) 'Migrated window state lost'
-            Assert-True ((Read-Reg "$hkcuBase\Run" $newId) -eq $loginCmd) "Login command not migrated ($loc)"
-            Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $oldId)) "Old login Run value remained ($loc)"
-            Assert-True (((Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $newId) -join ',') -eq ($flag -join ',')) "Login approval state changed ($loc)"
-            Assert-True ((Get-FileHash $probe).Hash -eq $probeHash) "Library probe changed ($loc)"
+            Assert-True ($after.upgradeProbe.width -eq $st.main.width -and $after.upgradeProbe.height -eq $st.main.height) "Migrated window state width/height lost ($tag)"
+            Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $oldId)) "Old login Run value remained ($tag)"
+            Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $oldId)) "Old login StartupApproved value remained ($tag)"
+            if ($loginMode -eq 'absent') {
+                Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $newId)) "Login Run was enabled unexpectedly ($tag)"
+                Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $newId)) "Login StartupApproved was created unexpectedly ($tag)"
+            } else {
+                Assert-True ((Read-Reg "$hkcuBase\Run" $newId) -eq $loginCmd) "Login command not migrated ($tag)"
+                Assert-True (((Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $newId) -join ',') -eq ($flag -join ',')) "Login approval state changed ($tag)"
+            }
+            Assert-True ((Get-FileHash $probe).Hash -eq $probeHash) "Library probe changed ($tag)"
 
-            Invoke-Msi '/x' $CandidateMSI '' "Uninstall_After_084_$loc"
-            $null = Assert-UninstallState -Scope None -Context "after Uninstall_After_084_$loc"
-            Assert-True (-not (Test-Path -LiteralPath $exe)) "Exe remained after MSI uninstall ($loc)"
-            Assert-True (-not (Test-Path -LiteralPath "$desktop\ActaViva.lnk")) "Desktop shortcut remained after MSI uninstall ($loc)"
-            Assert-True (@(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -eq 0) "Start Menu shortcut remained after MSI uninstall ($loc)"
+            Invoke-Msi '/x' $CandidateMSI '' "Uninstall_After_084_$tag"
+            $null = Assert-UninstallState -Scope None -Context "after Uninstall_After_084_$tag"
+            Assert-True (-not (Test-Path -LiteralPath $exe)) "Exe remained after MSI uninstall ($tag)"
+            Assert-True (-not (Test-Path -LiteralPath "$desktop\ActaViva.lnk")) "Desktop shortcut remained after MSI uninstall ($tag)"
+            Assert-True (@(Get-ChildItem -LiteralPath $userPrograms -Filter '*ActaViva*.lnk' -Recurse -File).Count -eq 0) "Start Menu shortcut remained after MSI uninstall ($tag)"
             if ($loc -eq 'custom') {
                 Assert-True ((Test-Path -LiteralPath $userKeepFile) -and (Get-FileHash $userKeepFile).Hash -eq $userKeepHash) 'Custom dir user file deleted during MSI uninstall'
                 Assert-True ((Test-Path -LiteralPath $userKeepSub) -and (Get-FileHash $userKeepSub).Hash -eq $userKeepSubHash) 'Custom dir user subfolder file deleted during MSI uninstall'
+                foreach ($appFile in 'ActaViva.exe', 'Sqlitecore.dll', 'tinyasr.dll', '.msi-managed') {
+                    Assert-True (-not (Test-Path -LiteralPath (Join-Path $dir $appFile))) "App file $appFile remained in custom dir after uninstall"
+                }
+            } else {
+                Assert-True (-not (Test-Path -LiteralPath $dir)) "Default install dir remained after MSI uninstall ($tag)"
             }
-            Assert-True ((Get-FileHash $probe).Hash -eq $probeHash) "Library changed on uninstall ($loc)"
-            Assert-True (Test-Path -LiteralPath "$cfgDir\$newId\window-state.json") "Window state deleted on uninstall ($loc)"
-            Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $newId)) "Login Run value remained after MSI uninstall ($loc)"
-            Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $newId)) "Login StartupApproved value remained after MSI uninstall ($loc)"
-            Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $oldId)) "Legacy login Run value remained after MSI uninstall ($loc)"
-            Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $oldId)) "Legacy login StartupApproved value remained after MSI uninstall ($loc)"
-            Assert-OtherStartupUntouched "after 0.8.4 takeover uninstall ($loc)"
+            foreach ($scheme in 'actaviva', 'jide') {
+                Assert-True (-not (Test-Path -LiteralPath "HKCU:\Software\Classes\$scheme")) "URL handler $scheme remained after MSI uninstall ($tag)"
+            }
+            foreach ($id in $oldId, $newId) {
+                foreach ($ext in $extensions) {
+                    Assert-True (-not (Test-Path -LiteralPath "HKCU:\Software\Classes\$id.$ext")) "ProgID $id.$ext remained after MSI uninstall ($tag)"
+                    Assert-True ($null -eq (Read-Reg "HKCU:\Software\Classes\.$ext\OpenWithProgids" "$id.$ext")) "OpenWith $id.$ext remained after MSI uninstall ($tag)"
+                }
+            }
+            Assert-True ((Get-FileHash $probe).Hash -eq $probeHash) "Library changed on uninstall ($tag)"
+            Assert-True (Test-Path -LiteralPath "$cfgDir\$newId\window-state.json") "Window state deleted on uninstall ($tag)"
+            Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $newId)) "Login Run value remained after MSI uninstall ($tag)"
+            Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $newId)) "Login StartupApproved value remained after MSI uninstall ($tag)"
+            Assert-True ($null -eq (Read-Reg "$hkcuBase\Run" $oldId)) "Legacy login Run value remained after MSI uninstall ($tag)"
+            Assert-True ($null -eq (Read-Reg "$hkcuBase\Explorer\StartupApproved\Run" $oldId)) "Legacy login StartupApproved value remained after MSI uninstall ($tag)"
+            Assert-OtherStartupUntouched "after 0.8.4 takeover uninstall ($tag)"
         }
     }
 

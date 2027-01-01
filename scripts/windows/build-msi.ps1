@@ -52,17 +52,76 @@ function Invoke-Logged([string]$stepName, [string]$logFileName, [string]$exe, [s
     return $exitCode
 }
 
+function Invoke-LoggedRetry(
+    [string]$stepName,
+    [string]$logFileName,
+    [string]$exe,
+    [string[]]$arguments,
+    [int]$MaxAttempts = 3,
+    [int]$TimeoutSec = 180,
+    [scriptblock]$BeforeRetry = $null
+) {
+    $logPath = Join-Path $LogDir $logFileName
+    $lastErr = ''
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        if ($attempt -gt 1) {
+            Write-BuildStep "Retry $attempt/$MaxAttempts for '$stepName' after 5s"
+            Start-Sleep -Seconds 5
+            if ($BeforeRetry) { & $BeforeRetry }
+        }
+        Write-BuildStep "$stepName (attempt $attempt/$MaxAttempts, timeout ${TimeoutSec}s)"
+        $psi = [Diagnostics.ProcessStartInfo]::new($exe)
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        foreach ($a in $arguments) { [void]$psi.ArgumentList.Add($a) }
+        $proc = [Diagnostics.Process]::Start($psi)
+        $exitCode = -1
+        $combined = ''
+        try {
+            $outTask = $proc.StandardOutput.ReadToEndAsync()
+            $errTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+                try { $proc.Kill($true) } catch {}
+                $lastErr = "timed out after ${TimeoutSec}s"
+                $combined = "[build-msi] TIMEOUT after ${TimeoutSec}s on attempt $attempt"
+            } else {
+                $null = [Threading.Tasks.Task]::WaitAll(@($outTask, $errTask), 10000)
+                $exitCode = $proc.ExitCode
+                $stdOut = if ($outTask.IsCompletedSuccessfully) { $outTask.Result } else { '' }
+                $stdErr = if ($errTask.IsCompletedSuccessfully) { $errTask.Result } else { '' }
+                $combined = ($stdOut + "`n" + $stdErr).Trim()
+                $lastErr = "exit code $exitCode"
+            }
+        } finally {
+            $proc.Dispose()
+        }
+        if ($combined) {
+            $combined | Set-Content -LiteralPath $logPath -Encoding utf8
+            Write-Host $combined
+        } else {
+            Set-Content -LiteralPath $logPath -Value '(no output)' -Encoding utf8
+        }
+        Add-Content -LiteralPath $summaryLog -Value "  attempt=$attempt exit=$exitCode log=$logFileName"
+        if ($exitCode -eq 0) { return 0 }
+    }
+    throw "Step '$stepName' failed after $MaxAttempts attempts ($lastErr; see $logPath)"
+}
+
 try {
     $toolDir = Join-Path $work 'tools'
-    Invoke-Logged "Install pinned WiX CLI $wixVersion" 'dotnet-install-wix.log' `
-        'dotnet' @('tool', 'install', '--tool-path', $toolDir, 'wix', '--version', $wixVersion)
+    Invoke-LoggedRetry "Install pinned WiX CLI $wixVersion" 'dotnet-install-wix.log' `
+        'dotnet' @('tool', 'install', '--tool-path', $toolDir, 'wix', '--version', $wixVersion) `
+        -MaxAttempts 3 -TimeoutSec 180 -BeforeRetry {
+            Remove-Item -LiteralPath $toolDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     $wix = Join-Path $toolDir 'wix.exe'
     Invoke-Logged 'Check WiX CLI version' 'wix-version.log' $wix @('--version')
 
     foreach ($ext in "WixToolset.UI.wixext/$wixVersion", "WixToolset.Util.wixext/$wixVersion") {
         $safeExt = ($ext -replace '[^a-zA-Z0-9._-]', '_')
-        Invoke-Logged "Add pinned WiX extension $ext" "wix-ext-$safeExt.log" `
-            $wix @('extension', 'add', '-g', $ext)
+        Invoke-LoggedRetry "Add pinned WiX extension $ext" "wix-ext-$safeExt.log" `
+            $wix @('extension', 'add', '-g', $ext) -MaxAttempts 3 -TimeoutSec 180
     }
 
     # Verify Scope="perUserOrMachine" support directly in WiX 5.0.2 with a minimal probe.
