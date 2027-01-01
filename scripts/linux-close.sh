@@ -112,6 +112,15 @@ if (( rendered != 1 )); then
     exit 1
 fi
 
+if [[ "${CHECK_TINYASR_MAPPED:-0}" == "1" ]]; then
+    step="verify-tinyasr-mapped"
+    if ! grep -Fq 'libtinyasr.so' "/proc/$owner_pid/maps"; then
+        echo "Expected libtinyasr.so to be mapped in /proc/$owner_pid/maps ($target)" >&2
+        exit 1
+    fi
+    echo "linux-close.sh: verified libtinyasr.so mapped in pid=$owner_pid"
+fi
+
 step="verify-lock-held"
 # A successful process before closing would make the release check vacuous.
 if "$target" process >"$root/busy.log" 2>&1; then

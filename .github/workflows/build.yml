@@ -404,3 +404,50 @@ jobs:
             upgrade-diagnostics/package.txt
           if-no-files-found: warn
           retention-days: 7
+
+  fedora-rpm:
+    name: Fedora 45 RPM & AppImage
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.stable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ActaViva-Linux
+          path: candidate-linux
+      - name: Install and run x64 RPM and AppImage in a pinned Fedora 45 container
+        # Only this test container relaxes Docker's seccomp/AppArmor/SYS_ADMIN confinement
+        # so WebKitGTK 6.0's own bubblewrap sandbox can create user/mount/PID namespaces
+        # inside the container on Ubuntu 24.04; the app's sandbox stays enabled.
+        run: |
+          set -euo pipefail
+          mkdir -p fedora-diagnostics
+          image="fedora:45"
+          for attempt in 1 2 3; do
+            if timeout 180 docker pull "$image"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
+          docker run --rm \
+            --shm-size=512m \
+            --security-opt seccomp=unconfined \
+            --security-opt apparmor=unconfined \
+            --cap-add SYS_ADMIN \
+            -v "$PWD:/repo:ro" \
+            -v "$PWD/candidate-linux:/artifacts:ro" \
+            -v "$PWD/fedora-diagnostics:/diagnostics" \
+            "$image" \
+            bash /repo/scripts/linux-fedora.sh /repo /artifacts /diagnostics
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fedora-rpm-diagnostics
+          path: fedora-diagnostics/
+          if-no-files-found: warn
+          retention-days: 7
