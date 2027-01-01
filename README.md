@@ -40,8 +40,9 @@ Windows, Linux and HarmonyOS support is experimental. Media import requires FFmp
 **Linux**
 
 - **DEB (preferred on Ubuntu 24.04+)**: Run `sudo apt install ./ActaViva-*-linux-*.deb` to install the AAC playback plugins and the AppArmor rule WebKitGTK’s sandbox needs (Ubuntu 22.04 repositories lack GTK 4.14 and WebKitGTK 6.0).
+- **RPM (Fedora)**: Run `sudo dnf install ./ActaViva-*-linux-x64.rpm` (use the ARM64 filename on ARM64) to install with dependencies from default repositories.
 - **AppImage**: Uses your system’s GTK 4.14+, WebKitGTK 6.0 and GStreamer AAC decoder (`gstreamer1.0-libav` on Debian/Ubuntu, `gstreamer1-plugin-libav` on Fedora) for M4A playback. Without FUSE, run with `--appimage-extract-and-run` (or `APPIMAGE_EXTRACT_AND_RUN=1`).
-- **Testing coverage**: Tested on Ubuntu 24.04 (including ARM64 DEB and AppImage in a test environment) and Debian 13; Linux ARM64 RPM has not been runtime-tested, and Fedora has not been tested yet.
+- **Testing coverage**: Tested in container and VM environments on Ubuntu 24.04 (including ARM64 DEB and AppImage), Debian 13 and Fedora 45 (x64); Linux ARM64 RPM has not been runtime-tested.
 
 ### Updates
 

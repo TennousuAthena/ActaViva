@@ -40,8 +40,9 @@ Windows、Linux 和 HarmonyOS 版仍在实验阶段。Windows 和 Linux 导入�
 **Linux**
 
 - **DEB（Ubuntu 24.04+ 首选）**：运行 `sudo apt install ./ActaViva-*-linux-*.deb`，自动安装 AAC 播放插件和 WebKitGTK 沙箱所需的 AppArmor 规则（Ubuntu 22.04 源缺少 GTK 4.14 与 WebKitGTK 6.0）。
+- **RPM（Fedora）**：运行 `sudo dnf install ./ActaViva-*-linux-x64.rpm`（ARM64 换成对应文件名），从默认软件源安装所需依赖。
 - **AppImage**：需系统已有 GTK 4.14+、WebKitGTK 6.0 及 AAC 解码组件（Debian/Ubuntu：`gstreamer1.0-libav`；Fedora：`gstreamer1-plugin-libav`）。无 FUSE 时可加 `--appimage-extract-and-run`（或 `APPIMAGE_EXTRACT_AND_RUN=1`）运行。
-- **测试范围**：已在 Ubuntu 24.04（含 ARM64 测试环境下的 DEB 和 AppImage）与 Debian 13 实测；Linux ARM64 RPM 未实际运行过，Fedora 暂未实测。
+- **测试范围**：已在容器和虚拟机测试环境中实测 Ubuntu 24.04（含 ARM64 的 DEB 和 AppImage）、Debian 13 与 Fedora 45（x64）；Linux ARM64 RPM 未实际运行过。
 
 ### 版本更新
 
