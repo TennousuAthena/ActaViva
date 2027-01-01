@@ -33,8 +33,14 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Install ffmpeg, for the audio tests
         run: |
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --fix-missing ffmpeg
+          for attempt in 1 2 3; do
+            if sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update && \
+               sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y ffmpeg; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
       - name: gofmt
         run: |
           unformatted="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
@@ -162,8 +168,14 @@ jobs:
           echo "$version"
           if [ -n "${RELEASE_VERSION:-}" ]; then test "$version" = "actaviva $RELEASE_VERSION"; fi
           "$dir/usr/bin/actaviva" list
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --fix-missing rpm xvfb xdotool x11-utils openbox dbus-x11 libwebkitgtk-6.0-4
+          for attempt in 1 2 3; do
+            if sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update && \
+               sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y rpm xvfb xdotool x11-utils openbox dbus-x11 libwebkitgtk-6.0-4; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
           for arch in amd64 arm64; do
             label="$arch"
             if [ "$arch" = amd64 ]; then label=x64; fi
@@ -390,8 +402,14 @@ jobs:
           UPGRADE_RUNNER: ${{ runner.environment }}
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --fix-missing xvfb xdotool x11-utils openbox dbus-x11 jq wmctrl busybox-static
+          for attempt in 1 2 3; do
+            if sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update && \
+               sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y xvfb xdotool x11-utils openbox dbus-x11 jq wmctrl busybox-static; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
           xvfb-run -a dbus-run-session -- bash scripts/linux-upgrade.sh
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -420,12 +438,26 @@ jobs:
           name: ActaViva-Linux
           path: candidate-linux
       - name: Install and run x64 RPM and AppImage in a pinned Fedora 45 container
-        # Only this test container relaxes Docker's seccomp/AppArmor/SYS_ADMIN confinement
-        # so WebKitGTK 6.0's own bubblewrap sandbox can create user/mount/PID namespaces
-        # inside the container on Ubuntu 24.04; the app's sandbox stays enabled.
+        # Only this test container relaxes Docker's seccomp, AppArmor, and masked
+        # /proc (systempaths=unconfined) so WebKitGTK 6.0's own bubblewrap sandbox
+        # can mount /proc inside its unprivileged user/PID namespace without needing
+        # SYS_ADMIN; the application's own sandbox stays enabled.
         run: |
           set -euo pipefail
-          mkdir -p fedora-diagnostics
+          mkdir -p fedora-diagnostics fedora-synth
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            for attempt in 1 2 3; do
+              if sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update && \
+                 sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y ffmpeg; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then exit 1; fi
+              sleep 5
+            done
+          fi
+          ffmpeg -y -v error -f lavfi -i sine=frequency=440:duration=0.5 \
+            -ac 1 -ar 16000 -c:a aac -b:a 64k -movflags +faststart \
+            fedora-synth/sample.m4a
           image="fedora:45"
           for attempt in 1 2 3; do
             if timeout 180 docker pull "$image"; then
@@ -438,12 +470,13 @@ jobs:
             --shm-size=512m \
             --security-opt seccomp=unconfined \
             --security-opt apparmor=unconfined \
-            --cap-add SYS_ADMIN \
+            --security-opt systempaths=unconfined \
             -v "$PWD:/repo:ro" \
             -v "$PWD/candidate-linux:/artifacts:ro" \
+            -v "$PWD/fedora-synth:/synth:ro" \
             -v "$PWD/fedora-diagnostics:/diagnostics" \
             "$image" \
-            bash /repo/scripts/linux-fedora.sh /repo /artifacts /diagnostics
+            bash /repo/scripts/linux-fedora.sh /repo /artifacts /diagnostics /synth/sample.m4a
       - uses: actions/upload-artifact@v7
         if: always()
         with:
