@@ -119,23 +119,39 @@ test('prefer an official store listing only from the same stable release', () =>
   }
 });
 
-test('a missing latest release, an API limit and an offline browser never trigger a second endpoint', async () => {
+test('use validated site downloads first, then the original GitHub links only on fallback', async () => {
   const original = globalThis.fetch;
-  const calls: unknown[] = [];
+  const path = '/api/releases/latest';
+  const calls: string[] = [];
+  let local = () => Response.json(data);
+  let upstream = () => Response.json(data);
   try {
-    for (const status of [404, 403, 0, 200]) {
-      globalThis.fetch = (async (url: string, init: RequestInit) => {
-        calls.push([url, init.credentials]);
-        if (!status) throw new TypeError('offline');
-        return Response.json(data, { status });
-      }) as typeof fetch;
-      if (status === 404) expect(await latestStable()).toBeNull();
-      else if (status === 200) expect(await latestStable()).toEqual(release);
-      else await expect(latestStable()).rejects.toThrow();
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      calls.push(url);
+      expect(init.credentials).toBe('omit');
+      expect(init.referrerPolicy).toBe('no-referrer');
+      return url === path ? local() : upstream();
+    }) as typeof fetch;
+    const proxy = await latestStable();
+    expect(proxy.downloads.map(d => d.url)).toEqual(filenames.map(name => '/download/' + tag + '/' + name));
+    expect(calls.splice(0)).toEqual([path]);
+    for (local of [() => new Response('', { status: 503 }), () => Response.json({ ...data, prerelease: true }),
+      () => Response.json({ ...data, assets: [{ ...data.assets[0], browser_download_url: 'https://example.org' }] }),
+      () => { throw new DOMException('Expired', 'TimeoutError'); }]) {
+      expect(await latestStable()).toEqual(release);
+      expect(calls.splice(0)).toEqual([path, latestURL]);
     }
+    for (const status of [404, 403, 0]) {
+      upstream = () => { if (!status) throw new TypeError('offline'); return new Response('', { status }); };
+      await expect(latestStable()).rejects.toThrow();
+      expect(calls.splice(0)).toEqual([path, latestURL]);
+    }
+    const request = new AbortController();
+    local = () => { request.abort(); throw new TypeError('aborted'); };
+    await expect(latestStable(request.signal)).rejects.toThrow();
+    expect(calls).toEqual([path]);
   } finally { globalThis.fetch = original; }
   expect(latestURL).toBe('https://api.github.com/repos/TennousuAthena/ActaViva/releases/latest');
-  expect(calls).toEqual(Array(4).fill([latestURL, 'omit']));
 });
 
 test('the static site advertises the repository card before JavaScript starts', () => {

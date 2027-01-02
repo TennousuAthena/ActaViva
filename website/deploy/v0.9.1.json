@@ -1,0 +1,98 @@
+{
+  "tag_name": "v0.9.1",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-linux-arm64.AppImage",
+      "name": "ActaViva-0.9.1-linux-arm64.AppImage",
+      "digest": "sha256:cd8e52f41c532197e7034423261717ac7ff6f7be53e26f16cd80478617c386b0",
+      "size": 9353736,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-linux-arm64.deb",
+      "name": "ActaViva-0.9.1-linux-arm64.deb",
+      "digest": "sha256:7360a4be2eee74f5550c09820b320b00171b234deee8ba4725fe5f1ec8edcb0c",
+      "size": 8364822,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-linux-arm64.rpm",
+      "name": "ActaViva-0.9.1-linux-arm64.rpm",
+      "digest": "sha256:5b6b20b0471d26632b1970a9ec7a0656db3ac7a396557087f2ea8dd29a9380b6",
+      "size": 8580109,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-linux-x64.AppImage",
+      "name": "ActaViva-0.9.1-linux-x64.AppImage",
+      "digest": "sha256:33045cf1c76f31293f085aa45e717cca71b878a05fd4f75b2bd47c6f65606a23",
+      "size": 10144248,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-linux-x64.deb",
+      "name": "ActaViva-0.9.1-linux-x64.deb",
+      "digest": "sha256:e4b803e8c64a303d8f6ad37226d58419c30b7f96f5448b3175336d0353327a69",
+      "size": 9196652,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-linux-x64.rpm",
+      "name": "ActaViva-0.9.1-linux-x64.rpm",
+      "digest": "sha256:180379a8318a0b711d7277a5e7350fc4987c8c94b54be20e06f36666e4c60caf",
+      "size": 9370974,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-macos-arm64.dmg",
+      "name": "ActaViva-0.9.1-macos-arm64.dmg",
+      "digest": "sha256:99b51e3bf5d0cd7d716232556ac815e95d2cc16c12351f0cbb0efd256080d418",
+      "size": 13183488,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-unsigned.hap",
+      "name": "ActaViva-0.9.1-unsigned.hap",
+      "digest": "sha256:dc9786e84562283951ee6bcebcd6746a0a98751bec1279d980f5d2ce8aef8a9e",
+      "size": 9970880,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-windows-arm64-portable.zip",
+      "name": "ActaViva-0.9.1-windows-arm64-portable.zip",
+      "digest": "sha256:c321225814c5fa3201c5fb90927b50bf4b4135a7520e94349452cdb320969b30",
+      "size": 8455672,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-windows-arm64.msi",
+      "name": "ActaViva-0.9.1-windows-arm64.msi",
+      "digest": "sha256:4749e438dfd70015f3270679820b1cf352473710086923de441571507a67d6fd",
+      "size": 7733248,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-windows-x64-portable.zip",
+      "name": "ActaViva-0.9.1-windows-x64-portable.zip",
+      "digest": "sha256:c919bc2569007fd71fa017ef082ca2981db12d54a412f10ea8e936d2c64ecb5f",
+      "size": 9428872,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/ActaViva-0.9.1-windows-x64.msi",
+      "name": "ActaViva-0.9.1-windows-x64.msi",
+      "digest": "sha256:f4fb9ec97761db1d50933efce272ff28a848d5ebffff09153bab266b1792852c",
+      "size": 8511488,
+      "state": "uploaded"
+    },
+    {
+      "browser_download_url": "https://github.com/TennousuAthena/ActaViva/releases/download/v0.9.1/SHA256SUMS.txt",
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:7f5e2e22d4150476c3e94cbb3cd83077c95d736dec9fd9bf0201edddcf758cda",
+      "size": 1187,
+      "state": "uploaded"
+    }
+  ]
+}

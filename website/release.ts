@@ -58,7 +58,7 @@ export async function detectTarget(browser: Browser): Promise<Target> {
 
 // Accept the release packagers' exact filenames. Never infer an installer from
 // an extension alone, and never construct a download URL for a missing asset.
-function packagesFor(version: string) {
+export function packagesFor(version: string) {
   const packages = new Map<string, Installer>();
   // Unified naming (0.9.1+) and legacy naming (0.8.4 and earlier).
   packages.set('actaviva-' + version + '-macos-arm64.dmg', { platform: 'mac', format: 'DMG', arch: 'arm64' });
@@ -83,16 +83,18 @@ function packagesFor(version: string) {
 }
 
 // Optional standalone Markdown links in the published release notes, never arbitrary redirects.
-const stores: [Exclude<Platform, 'linux'>, RegExp][] = [
+export const stores: [Exclude<Platform, 'linux'>, RegExp][] = [
   ['harmony', /^\[AppGallery\]\((https:\/\/appgallery\.huawei\.com\/app\/C\d+)\)\s*$/m],
   ['mac', /^\[Mac App Store\]\((https:\/\/apps\.apple\.com\/(?:[a-z]{2}\/)?app\/(?:[a-z0-9-]+\/)?id\d+)\)\s*$/im],
   ['windows', /^\[Microsoft Store\]\((https:\/\/apps\.microsoft\.com\/detail\/[a-z0-9]+)\)\s*$/im],
 ];
 
+export const stableTag = /^v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/;
+
 export function stableRelease(data: unknown): Release | null {
   if (!data || typeof data !== 'object') throw new Error('Invalid GitHub response');
   const { tag_name: tag, draft, prerelease, assets, body } = data as Record<string, unknown>;
-  if (draft !== false || prerelease !== false || typeof tag !== 'string' || !/^v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(tag)) return null;
+  if (draft !== false || prerelease !== false || typeof tag !== 'string' || !stableTag.test(tag)) return null;
   if (!Array.isArray(assets)) throw new Error('Invalid release assets');
   const downloads: Download[] = [];
   if (typeof body === 'string') for (const [platform, pattern] of stores) {
@@ -112,13 +114,39 @@ export function stableRelease(data: unknown): Release | null {
   return { tag, downloads };
 }
 
-export async function latestStable(signal?: AbortSignal) {
-  const response = await fetch(latestURL, {
-    signal, credentials: 'omit', referrerPolicy: 'no-referrer', headers: { Accept: 'application/vnd.github+json' },
+export const releasePath = '/api/releases/latest';
+
+async function readRelease(url: string, signal?: AbortSignal) {
+  const response = await fetch(url, {
+    signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+    headers: { Accept: 'application/vnd.github+json' },
   });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error('GitHub ' + response.status);
-  return stableRelease(await response.json());
+  if (!response.ok) throw new Error('Release lookup ' + response.status);
+  const release = stableRelease(await response.json());
+  if (!release?.downloads.length) throw new Error('No stable downloads');
+  return release;
+}
+
+export async function latestStable(signal?: AbortSignal) {
+  // Leave half the picker's eight-second deadline for a direct GitHub lookup.
+  const request = new AbortController();
+  const cancel = () => request.abort();
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timeout = setTimeout(cancel, 4000);
+  try {
+    const release = await readRelease(releasePath, request.signal);
+    for (const file of release.downloads) {
+      if (file.format !== 'store') file.url = file.url.replace(github + '/releases/download/', '/download/');
+    }
+    return release;
+  } catch {
+    signal?.throwIfAborted();
+    return readRelease(latestURL, signal);
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', cancel);
+  }
 }
 
 export function preferredDownload(release: Release, target: Target): Download | undefined {

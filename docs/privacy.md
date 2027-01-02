@@ -1,6 +1,6 @@
 # ActaViva Privacy Policy
 
-Updated December 29, 2026
+Updated January 2, 2027
 
 ## Recordings and voiceprints
 
@@ -27,6 +27,8 @@ On HarmonyOS PC, **Export library** saves an unencrypted file at the location yo
 The export also records skipped items, including affected recording titles, dates, relative filenames and the reasons for omission. If a read fails partway through a file, the export may contain a fragment that will be ignored on restore. Protect these files as carefully as the original library.
 
 The iPhone and iPad apps do not check GitHub for updates. On desktop you can check GitHub for stable releases manually. Automatic checks are off by default. If you enable them during setup or in Settings → About, ActaViva checks when you enable the feature, at startup and daily while running. You can turn it off in About. GitHub sees your network address and may see the platform and architecture when ActaViva requests update metadata. ActaViva compares versions locally and downloads the update only when you request it. These requests contain no recordings, transcripts, notes, voiceprints or credentials. External websites have their own privacy policies.
+
+The website uses Cloudflare to serve release information and installers. Cloudflare sees your network address and the files you request. Our Worker does not log visitor details or forward your address or cookies to GitHub. If the lookup or download fails, your browser may connect directly to GitHub, which then sees your network address and request.
 
 ## Managing your data
 

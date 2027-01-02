@@ -1,0 +1,10 @@
+{
+  "name": "actaviva-site-worker",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@cloudflare/workers-types": "5.20261227.1",
+    "vite": "8.4.6"
+  }
+}
